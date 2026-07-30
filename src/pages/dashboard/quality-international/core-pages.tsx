@@ -5493,6 +5493,10 @@ export function QiCompanySettingsPage() {
     letterhead_footer: "",
     letterhead_logo_url: "",
     letterhead_show_gst: true,
+    letterhead_primary_color: "#0a3d4c",
+    letterhead_accent_color: "#c9a227",
+    letterhead_signatory_name: "",
+    letterhead_signatory_designation: "",
     bank_name: "",
     bank_account_name: "",
     bank_account_number: "",
@@ -7123,6 +7127,34 @@ export function QiCompanySettingsPage() {
               placeholder="Confidentiality / contact footer"
             />
           </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Authorized Signatory Name
+            <input
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+              value={settings.letterhead_signatory_name ?? ""}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  letterhead_signatory_name: e.target.value,
+                })
+              }
+              placeholder="e.g. Ramesh Kumar"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Authorized Signatory Designation
+            <input
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+              value={settings.letterhead_signatory_designation ?? ""}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  letterhead_signatory_designation: e.target.value,
+                })
+              }
+              placeholder="e.g. Director — Training"
+            />
+          </label>
           <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 sm:col-span-2">
             <input
               type="checkbox"
@@ -7136,6 +7168,64 @@ export function QiCompanySettingsPage() {
               }
             />
             Show GST number on letterhead
+          </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Letterhead Primary Color
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="color"
+                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
+                value={settings.letterhead_primary_color || "#0a3d4c"}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    letterhead_primary_color: e.target.value,
+                  })
+                }
+              />
+              <input
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                value={settings.letterhead_primary_color ?? ""}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    letterhead_primary_color: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <span className="mt-1 block font-normal text-slate-500">
+              Header band and headings on certificates.
+            </span>
+          </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Letterhead Accent Color
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="color"
+                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
+                value={settings.letterhead_accent_color || "#c9a227"}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    letterhead_accent_color: e.target.value,
+                  })
+                }
+              />
+              <input
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                value={settings.letterhead_accent_color ?? ""}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    letterhead_accent_color: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <span className="mt-1 block font-normal text-slate-500">
+              Borders, rules, and seal highlights on certificates.
+            </span>
           </label>
           <button
             type="button"

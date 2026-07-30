@@ -371,6 +371,10 @@ export type CompanySettings = {
   letterhead_footer: string | null;
   letterhead_logo_url: string | null;
   letterhead_show_gst: boolean;
+  letterhead_primary_color: string | null;
+  letterhead_accent_color: string | null;
+  letterhead_signatory_name: string | null;
+  letterhead_signatory_designation: string | null;
   bank_name: string | null;
   bank_account_name: string | null;
   bank_account_number: string | null;

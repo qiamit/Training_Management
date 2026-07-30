@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   EmptyState,
@@ -13,6 +13,13 @@ import {
   externalMeetingHref,
   meetingPlatformLabel,
 } from "@/lib/meetings/links";
+import {
+  certificatePdfFileName,
+  htmlStringToPdfBlob,
+  printCertificateHtml,
+  triggerBlobDownload,
+  withCertificatePrintStyles,
+} from "@/lib/certificates/html-to-pdf";
 import { supabase } from "@/lib/supabase/client";
 import type {
   Assessment,
@@ -1989,8 +1996,12 @@ export function IndividualCertificatesPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [viewCert, setViewCert] = useState<{
     title: string;
+    html: string | null;
     url: string;
   } | null>(null);
+  const viewUrlRef = useRef<string | null>(null);
+  const viewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const [viewFrameLoadCount, setViewFrameLoadCount] = useState(0);
   const [detailBusyId, setDetailBusyId] = useState<string | null>(null);
   const [trainingDetail, setTrainingDetail] = useState<{
     certificate: Certificate;
@@ -2152,12 +2163,84 @@ export function IndividualCertificatesPage() {
     }
   }
 
+  /** Object URLs are revoked here so only one preview URL is ever alive. */
+  function replaceViewUrl(url: string | null) {
+    if (viewUrlRef.current) URL.revokeObjectURL(viewUrlRef.current);
+    viewUrlRef.current = url;
+  }
+
+  useEffect(() => () => replaceViewUrl(null), []);
+
+  function closeViewCert() {
+    replaceViewUrl(null);
+    setViewCert(null);
+  }
+
+  /** Printing the host page would output the dashboard, so print the certificate. */
+  function printViewCert() {
+    if (!viewCert) return;
+
+    if (viewCert.html == null) {
+      viewFrameRef.current?.contentWindow?.print();
+      return;
+    }
+
+    void printCertificateHtml(viewCert.html).catch((e) =>
+      setError(
+        e instanceof Error ? e.message : "Could not print the certificate.",
+      ),
+    );
+  }
+
+  useEffect(() => {
+    if (!viewCert) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() !== "p") return;
+      event.preventDefault();
+      printViewCert();
+    };
+
+    // The shortcut is captured in both documents because focus may sit inside
+    // the preview frame, which never bubbles keys to the host document.
+    const frameDoc = viewFrameRef.current?.contentDocument ?? null;
+    document.addEventListener("keydown", onKeyDown);
+    frameDoc?.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      frameDoc?.removeEventListener("keydown", onKeyDown);
+    };
+  }, [viewCert, viewFrameLoadCount]);
+
   async function viewCertificate(cert: Certificate) {
     setError(null);
     setBusyId(cert.id);
     try {
-      const url = await getSignedUrl(cert);
-      setViewCert({ title: cert.title, url });
+      const signedUrl = await getSignedUrl(cert);
+      // A re-issued certificate reuses nothing but the row, so never read a
+      // cached copy of the file.
+      const res = await fetch(signedUrl, { cache: "no-store" });
+      if (!res.ok) throw new Error("Could not open certificate.");
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const sourceBlob = await res.blob();
+      const isPdf =
+        contentType.includes("pdf") ||
+        Boolean(cert.storage_path?.toLowerCase().endsWith(".pdf"));
+
+      // Storage serves certificate HTML as plain text, so it is re-typed before
+      // preview — otherwise the browser shows markup instead of the certificate.
+      const html = isPdf
+        ? null
+        : withCertificatePrintStyles(await sourceBlob.text());
+      const previewBlob = isPdf
+        ? sourceBlob
+        : new Blob([html ?? ""], { type: "text/html;charset=utf-8" });
+
+      const objectUrl = URL.createObjectURL(previewBlob);
+      replaceViewUrl(objectUrl);
+      setViewCert({ title: cert.title, html, url: objectUrl });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open certificate.");
     } finally {
@@ -2170,20 +2253,24 @@ export function IndividualCertificatesPage() {
     setBusyId(cert.id);
     try {
       const url = await getSignedUrl(cert);
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) throw new Error("Download failed.");
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const fileName =
-        cert.storage_path?.split("/").pop() ||
-        `${cert.title.replace(/[^\w\-]+/g, "_")}.html`;
-      a.href = objectUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objectUrl);
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const sourceBlob = await res.blob();
+      const fileName = certificatePdfFileName(cert.title, cert.storage_path);
+
+      // Already a PDF in storage — download as-is.
+      if (
+        contentType.includes("pdf") ||
+        cert.storage_path?.toLowerCase().endsWith(".pdf")
+      ) {
+        triggerBlobDownload(sourceBlob, fileName);
+        return;
+      }
+
+      const html = await sourceBlob.text();
+      const pdfBlob = await htmlStringToPdfBlob(html);
+      triggerBlobDownload(pdfBlob, fileName);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not download certificate.",
@@ -2487,6 +2574,13 @@ export function IndividualCertificatesPage() {
               {viewCert.title}
             </h2>
             <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={printViewCert}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Print
+              </button>
               <a
                 href={viewCert.url}
                 target="_blank"
@@ -2498,17 +2592,29 @@ export function IndividualCertificatesPage() {
               <button
                 type="button"
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
-                onClick={() => setViewCert(null)}
+                onClick={closeViewCert}
                title="Close" aria-label="Close">
                   ×
                 </button>
             </div>
           </div>
-          <iframe
-            title={viewCert.title}
-            src={viewCert.url}
-            className="min-h-0 w-full flex-1 bg-slate-100"
-          />
+          {viewCert.html != null ? (
+            <iframe
+              ref={viewFrameRef}
+              title={viewCert.title}
+              srcDoc={viewCert.html}
+              onLoad={() => setViewFrameLoadCount((count) => count + 1)}
+              className="min-h-0 w-full flex-1 bg-slate-100"
+            />
+          ) : (
+            <iframe
+              ref={viewFrameRef}
+              title={viewCert.title}
+              src={viewCert.url}
+              onLoad={() => setViewFrameLoadCount((count) => count + 1)}
+              className="min-h-0 w-full flex-1 bg-slate-100"
+            />
+          )}
         </div>
       ) : null}
     </div>

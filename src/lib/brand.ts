@@ -29,7 +29,7 @@ export const BRAND = {
   addressDisplay:
     "Plot No 7A, Avinash Logistic Park, SKS Road, Siltara Industrial Area, Phase - II, Raipur, Chhattisgarh 493221, India",
   footerLine:
-    "Committed to quality excellence in training and competence.",
+    "Committed to quality excellence in training and compliance.",
 } as const;
 
 export function brandMapsUrl() {

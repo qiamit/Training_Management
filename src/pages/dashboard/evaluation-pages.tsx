@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EmptyState,
   PageHeader,
@@ -8,6 +8,10 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
+import {
+  printCertificateHtml,
+  withCertificatePrintStyles,
+} from "@/lib/certificates/html-to-pdf";
 import { supabase } from "@/lib/supabase/client";
 import type {
   Certificate,
@@ -34,8 +38,11 @@ type CertificateLetterhead = {
   addressLine2: string;
   email: string;
   mobile: string;
+  website: string;
   primaryColor: string;
   accentColor: string;
+  signatoryName: string;
+  signatoryDesignation: string;
 };
 
 type EvalRow = TraineeEvaluation & {
@@ -45,6 +52,7 @@ type EvalRow = TraineeEvaluation & {
   trainee_name: string;
   trainee_email: string | null;
   trainee_mobile: string | null;
+  trainee_org_name: string | null;
 };
 
 function resolveTrainingCode(req?: TrainingRequest | null): string {
@@ -308,6 +316,44 @@ function EffectivenessRow({
   );
 }
 
+/**
+ * Laurel half-wreath drawn as inline SVG. Colours are inlined as presentation
+ * attributes because html2canvas serialises the SVG on its own and never sees
+ * the document stylesheet, so CSS-driven fills would be lost in the PDF.
+ */
+function laurelBranchSvg(leaf: string, stem: string): string {
+  const p0 = { x: 98, y: 152 };
+  const p1 = { x: -4, y: 112 };
+  const p2 = { x: 18, y: 12 };
+  const at = (t: number) => ({
+    x: (1 - t) ** 2 * p0.x + 2 * (1 - t) * t * p1.x + t ** 2 * p2.x,
+    y: (1 - t) ** 2 * p0.y + 2 * (1 - t) * t * p1.y + t ** 2 * p2.y,
+  });
+  const slope = (t: number) => {
+    const dx = 2 * (1 - t) * (p1.x - p0.x) + 2 * t * (p2.x - p1.x);
+    const dy = 2 * (1 - t) * (p1.y - p0.y) + 2 * t * (p2.y - p1.y);
+    return (Math.atan2(dy, dx) * 180) / Math.PI;
+  };
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const leaves: string[] = [];
+  const count = 8;
+  for (let i = 0; i < count; i += 1) {
+    const t = 0.1 + (i * 0.82) / (count - 1);
+    const { x, y } = at(t);
+    const angle = slope(t);
+    const size = 1 - i * 0.06;
+    for (const [tilt, opacity] of [
+      [46, 1],
+      [-42, 0.82],
+    ] as const) {
+      leaves.push(
+        `<ellipse rx="${round(12.5 * size)}" ry="${round(5.2 * size)}" fill="${leaf}" opacity="${opacity}" transform="translate(${round(x)} ${round(y)}) rotate(${round(angle + tilt)}) translate(${round(12 * size)} 0)" />`,
+      );
+    }
+  }
+  return `<path d="M${p0.x} ${p0.y} Q${p1.x} ${p1.y} ${p2.x} ${p2.y}" fill="none" stroke="${stem}" stroke-width="2.4" stroke-linecap="round" />${leaves.join("")}`;
+}
+
 type ProgrammeEvalGroup = {
   training_request_id: string;
   training_code: string;
@@ -352,6 +398,8 @@ export function QiEvaluationPage() {
     html: string;
     openUrl: string | null;
   } | null>(null);
+  const viewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const [viewFrameLoadCount, setViewFrameLoadCount] = useState(0);
   const [letterhead, setLetterhead] = useState<CertificateLetterhead>({
     companyName: BRAND.shortName,
     tagline: "",
@@ -364,8 +412,11 @@ export function QiEvaluationPage() {
     addressLine2: "",
     email: "",
     mobile: "",
+    website: BRAND.websiteLabel,
     primaryColor: "#0b3d4a",
     accentColor: "#d4a017",
+    signatoryName: "",
+    signatoryDesignation: "",
   });
   const [sendLinkRow, setSendLinkRow] = useState<EvalRow | null>(null);
   const [sendPapers, setSendPapers] = useState<ProgrammeTrainingAsset[]>([]);
@@ -444,7 +495,7 @@ export function QiEvaluationPage() {
         userIds.length
           ? supabase
               .from("profiles")
-              .select("id, full_name, email, mobile")
+              .select("id, full_name, email, mobile, org_id, role")
               .in("id", userIds)
           : Promise.resolve({ data: [] as Profile[] }),
         programmeIds.length
@@ -466,6 +517,31 @@ export function QiEvaluationPage() {
 
     const personById = new Map(
       ((people ?? []) as Profile[]).map((p) => [p.id, p]),
+    );
+
+    // Resolve employer names for org learners; ignore platform / independent orgs.
+    const orgIds = [
+      ...new Set(
+        [
+          ...((people ?? []) as Profile[])
+            .filter((p) => isOrgLearnerRole(p.role) && p.org_id)
+            .map((p) => p.org_id as string),
+          ...requests
+            .map((r) => r.org_id)
+            .filter((id): id is string => Boolean(id)),
+        ],
+      ),
+    ];
+    const { data: orgs } = orgIds.length
+      ? await supabase
+          .from("organizations")
+          .select("id, name, type")
+          .in("id", orgIds)
+      : { data: [] as Array<{ id: string; name: string; type: string }> };
+    const orgNameById = new Map(
+      ((orgs ?? []) as Array<{ id: string; name: string; type: string }>)
+        .filter((o) => o.type === "tenant")
+        .map((o) => [o.id, o.name.trim()]),
     );
     const progById = new Map(
       ((programmes ?? []) as Array<{ id: string; title: string }>).map((p) => [
@@ -544,6 +620,12 @@ export function QiEvaluationPage() {
       (e) => {
         const req = reqById.get(e.training_request_id);
         const person = personById.get(e.user_id);
+        const isOrgLearner = isOrgLearnerRole(person?.role);
+        const traineeOrgName = isOrgLearner
+          ? (person?.org_id && orgNameById.get(person.org_id)) ||
+            (req?.org_id && orgNameById.get(req.org_id)) ||
+            null
+          : null;
         return {
           ...e,
           programme_title:
@@ -555,6 +637,7 @@ export function QiEvaluationPage() {
           trainee_name: person?.full_name?.trim() || person?.email || "Trainee",
           trainee_email: person?.email ?? null,
           trainee_mobile: person?.mobile ?? null,
+          trainee_org_name: traineeOrgName,
         };
       },
     );
@@ -598,7 +681,7 @@ export function QiEvaluationPage() {
       const { data: settingsData } = await supabase
         .from("company_settings")
         .select(
-          "letterhead_company_name, letterhead_tagline, letterhead_header, letterhead_footer, letterhead_logo_url, letterhead_show_gst, theme_primary_color, theme_accent_color",
+          "letterhead_company_name, letterhead_tagline, letterhead_header, letterhead_footer, letterhead_logo_url, letterhead_show_gst, letterhead_primary_color, letterhead_accent_color, letterhead_signatory_name, letterhead_signatory_designation",
         )
         .eq("org_id", platform.id)
         .maybeSingle();
@@ -628,9 +711,13 @@ export function QiEvaluationPage() {
         addressLine2: line2,
         email: platform.contact_email?.trim() || "",
         mobile: platform.contact_phone?.trim() || "",
-        // Dedicated letterhead palette (avoid theme purple)
-        primaryColor: "#0a3d4c",
-        accentColor: "#c9a227",
+        website: BRAND.websiteLabel,
+        // Letterhead keeps its own palette so the dashboard theme colour never
+        // bleeds into printed documents.
+        primaryColor: s?.letterhead_primary_color?.trim() || "#0a3d4c",
+        accentColor: s?.letterhead_accent_color?.trim() || "#c9a227",
+        signatoryName: s?.letterhead_signatory_name?.trim() || "",
+        signatoryDesignation: s?.letterhead_signatory_designation?.trim() || "",
       });
     })();
   }, []);
@@ -938,6 +1025,7 @@ export function QiEvaluationPage() {
 
   function buildCertificateHtml(args: {
     traineeName: string;
+    organizationName?: string | null;
     programmeTitle: string;
     score: number | null;
     maxScore: number | null;
@@ -949,8 +1037,6 @@ export function QiEvaluationPage() {
     const brand = letterhead;
     const primary = brand.primaryColor || "#0a3d4c";
     const accent = brand.accentColor || "#c9a227";
-    const textOnBand = "#f8fafc";
-    const textSoft = "#e2e8f0";
     const scoreLine =
       args.score != null
         ? `Score: ${args.score}${args.maxScore != null ? ` / ${args.maxScore}` : ""}${
@@ -965,30 +1051,39 @@ export function QiEvaluationPage() {
       args.score != null && args.maxScore != null && args.maxScore > 0
         ? Math.round((args.score / args.maxScore) * 100)
         : null;
+    const scoreText = percent != null ? `${percent}%` : null;
     let performanceSummary = "";
     if (args.passed === true) {
       const level =
         percent == null
           ? "satisfactory"
           : percent >= 90
-            ? "excellent"
+            ? "outstanding"
             : percent >= 75
-              ? "good"
+              ? "strong"
               : "satisfactory";
-      performanceSummary = `Overall performance is ${level}${
-        percent != null ? ` (${percent}%)` : ""
-      }. The trainee has met the assessment criteria for this programme. No immediate repeat training is required; continue applying the learning on the job and join refresher sessions when scheduled.`;
+      performanceSummary =
+        `Overall performance is ${level}${scoreText ? ` (${scoreText})` : ""}. ` +
+        `The participant has met all assessment criteria for this programme and is recognised as competent. ` +
+        `No immediate repeat training is required. Continue applying the learning on the job and attend ` +
+        `refresher sessions when scheduled so that skills remain current, effective, and aligned with quality expectations.`;
     } else if (args.passed === false) {
-      performanceSummary = `Overall performance is below the required standard${
-        percent != null ? ` (${percent}%)` : ""
-      }. The trainee has not cleared this assessment. Next training / re-assessment is required before certification competency can be confirmed.`;
+      performanceSummary =
+        `Overall performance is below the required standard${scoreText ? ` (${scoreText})` : ""}. ` +
+        `The participant has not cleared this assessment. Further guided training and re-assessment are required ` +
+        `before competency can be confirmed. With focused preparation, the participant can close the gaps and ` +
+        `meet the required standard at the next attempt.`;
     } else if (args.score != null) {
-      performanceSummary = `Assessment score has been recorded${
-        percent != null ? ` (${percent}%)` : ""
-      }. Final pass/fail status is pending review. Next training requirement will be confirmed after evaluation closure.`;
+      performanceSummary =
+        `The assessment score has been recorded${scoreText ? ` (${scoreText})` : ""}. ` +
+        `Final pass or fail status is pending formal review. The competency outcome and any next training ` +
+        `recommendation will be confirmed after evaluation closure. Continue reinforcing the concepts covered ` +
+        `during the programme meanwhile.`;
     } else {
       performanceSummary =
-        "Assessment outcome is pending. Performance level and any next training requirement will be updated after evaluation is completed.";
+        `Assessment outcome is pending. Performance level and competency status will be confirmed after ` +
+        `evaluation is completed. Any recommendation for further training or refresher sessions will then be ` +
+        `updated and formally issued for the participant's records.`;
     }
     const issued = new Date(args.issuedAt).toLocaleDateString("en-IN", {
       day: "numeric",
@@ -1005,41 +1100,30 @@ export function QiEvaluationPage() {
     const logoBlock = brand.logoUrl
       ? `<img class="logo" src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.companyName)} logo" />`
       : `<div class="logo-fallback">${escapeHtml(brand.companyName.slice(0, 2).toUpperCase())}</div>`;
-    const headerLine = brand.header
-      ? `<p class="letter-header">${escapeHtml(brand.header)}</p>`
-      : "";
     const tagline = brand.tagline
-      ? `<p class="tagline">${escapeHtml(brand.tagline)}</p>`
+      ? `<div class="tagline-band"><p class="tagline">${escapeHtml(brand.tagline)}</p></div>
+         <div class="tagline-rule"></div>`
       : "";
-    const addressLine =
-      brand.addressLine1 || brand.addressLine2
-        ? `<div class="address">
-            ${brand.addressLine1 ? `<p class="addr-line">${escapeHtml(brand.addressLine1)}</p>` : ""}
-            ${brand.addressLine2 ? `<p class="addr-line">${escapeHtml(brand.addressLine2)}</p>` : ""}
-          </div>`
-        : "";
-    const emailCell = brand.email
-      ? `<div class="bar-item left"><span class="k">Email ID</span><span class="v">${escapeHtml(brand.email)}</span></div>`
-      : `<div class="bar-item left"><span class="k">Email ID</span><span class="v">—</span></div>`;
-    const gstCell =
-      brand.showGst && brand.gstNumber
-        ? `<div class="bar-item center"><span class="k">GST No</span><span class="v">${escapeHtml(brand.gstNumber)}</span></div>`
-        : `<div class="bar-item center"><span class="k">GST No</span><span class="v">—</span></div>`;
-    const mobileCell = brand.mobile
-      ? `<div class="bar-item right"><span class="k">Mobile</span><span class="v">${escapeHtml(brand.mobile)}</span></div>`
-      : `<div class="bar-item right"><span class="k">Mobile</span><span class="v">—</span></div>`;
-    const footerText = brand.footer
-      ? escapeHtml(brand.footer)
-      : BRAND.footerLine;
     const footerAddressText = [brand.addressLine1, brand.addressLine2]
       .filter(Boolean)
       .join(", ");
-    const footerAddressBar = footerAddressText
-      ? `<div class="footer-address-bar">
-            <span class="addr-label">Address</span>
-            <p class="addr">${escapeHtml(footerAddressText)}</p>
-          </div>`
+    // Settings may store several numbers; the certificate shows only the primary one.
+    const primaryMobile = brand.mobile ? brand.mobile.split(/[,/]/)[0].trim() : "";
+    const footerContactItems = [brand.email, primaryMobile, brand.website]
+      .filter(Boolean)
+      .map((value) => `<span class="footer-contact-item">${escapeHtml(value)}</span>`);
+    const footerContactRow = footerContactItems.length
+      ? `<div class="footer-contact">${footerContactItems.join("")}</div>`
       : "";
+    // Company identity + contact live in the footer; the header keeps logo/tagline only.
+    const footerAddressBar =
+      brand.companyName || footerAddressText || footerContactRow
+        ? `<div class="footer-address-bar">
+            ${brand.companyName ? `<p class="footer-company">${escapeHtml(brand.companyName)}</p>` : ""}
+            ${footerAddressText ? `<p class="addr">${escapeHtml(footerAddressText)}</p>` : ""}
+            ${footerContactRow}
+          </div>`
+        : "";
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -1048,13 +1132,11 @@ export function QiEvaluationPage() {
   <title>Certificate — ${escapeHtml(args.programmeTitle)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,700;1,500;1,700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --primary: ${escapeHtml(primary)};
       --accent: ${escapeHtml(accent)};
-      --band-text: ${escapeHtml(textOnBand)};
-      --band-muted: ${escapeHtml(textSoft)};
       --ink: #0f172a;
       --muted: #475569;
       --paper: #fffdf8;
@@ -1107,130 +1189,69 @@ export function QiEvaluationPage() {
       z-index: 1;
       padding: 42px 42px 34px;
     }
-    .top-band {
+    /* Logo and tagline sit directly on the certificate paper — no band. */
+    .brand-head {
       display: flex;
       flex-direction: column;
-      gap: 0;
-      padding: 0;
-      margin: 0 0 20px;
-      border-radius: 12px;
-      overflow: hidden;
-      background:
-        linear-gradient(
-          115deg,
-          #063642 0%,
-          var(--primary) 38%,
-          #145568 72%,
-          color-mix(in srgb, var(--accent) 35%, #0a3d4c) 100%
-        );
-      color: var(--band-text);
-      box-shadow: 0 10px 24px rgba(6, 54, 66, 0.35);
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 22px;
     }
-    .top-main {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 18px;
-      padding: 16px 18px 14px;
-    }
-    .logo, .logo-fallback {
-      width: 78px;
-      height: 78px;
-      border-radius: 14px;
-      background: #fff;
+    /* Width is free so a wide letterhead lockup is not squashed into a square. */
+    .logo {
+      display: block;
+      height: 96px;
+      width: auto;
+      max-width: 380px;
       object-fit: contain;
-      padding: 8px;
-      flex-shrink: 0;
-      box-shadow: 0 4px 14px rgba(0,0,0,0.18);
     }
     .logo-fallback {
+      width: 96px;
+      height: 96px;
       display: grid;
       place-items: center;
+      border-radius: 14px;
+      border: 2px solid color-mix(in srgb, var(--accent) 60%, #d4af37);
       font-family: "Cormorant Garamond", Georgia, serif;
       font-weight: 700;
-      font-size: 26px;
+      font-size: 30px;
       color: var(--primary);
     }
-    .brand-copy {
-      min-width: 0;
-      flex: 1;
-      text-align: right;
-      color: var(--band-text);
+    /* Negative margin pulls the band out of .inner padding so it runs edge to
+       edge, stopping just inside the decorative frame. */
+    .tagline-band {
+      align-self: stretch;
+      margin: 2px -15px 0;
+      padding: 14px 24px 15px;
+      background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--primary) 3%, #fff) 0%,
+        color-mix(in srgb, var(--primary) 12%, #fff) 25%,
+        color-mix(in srgb, var(--accent) 16%, #fff) 50%,
+        color-mix(in srgb, var(--primary) 12%, #fff) 75%,
+        color-mix(in srgb, var(--primary) 3%, #fff) 100%
+      );
+      border-bottom: 2px solid var(--accent);
     }
-    .company {
-      margin: 0;
-      font-family: "Cormorant Garamond", Georgia, serif;
-      font-size: clamp(34px, 4.2vw, 42px);
-      font-weight: 700;
-      letter-spacing: 0.015em;
-      line-height: 1.1;
-      text-align: right;
-      color: #ffffff;
-      text-shadow: 0 1px 0 rgba(0,0,0,0.18);
+    /* Real element rather than a shadow so html2canvas keeps it in the PDF. */
+    .tagline-rule {
+      align-self: stretch;
+      height: 1px;
+      /* Cancels most of .brand-head's flex gap so the rule hugs the band. */
+      margin: -6px -15px 0;
+      background: color-mix(in srgb, var(--primary) 45%, transparent);
     }
     .tagline {
-      margin: 4px 0 0;
-      font-size: 12px;
-      color: var(--band-muted);
-      font-weight: 600;
-      text-align: right;
-    }
-    .letter-header {
-      margin: 6px 0 0;
-      font-size: 11px;
-      color: var(--band-muted);
-      line-height: 1.4;
-      white-space: pre-wrap;
-      text-align: right;
-    }
-    .address {
-      margin: 8px 0 0;
-      text-align: right;
-    }
-    .addr-line {
       margin: 0;
-      font-size: 12.5px;
-      font-weight: 600;
-      line-height: 1.45;
-      text-align: right;
-      color: var(--band-text);
-    }
-    .addr-line + .addr-line {
-      margin-top: 2px;
-      color: var(--band-muted);
-    }
-    .contact-bar {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 10px;
-      width: 100%;
-      padding: 10px 16px 12px;
-      border-top: 1px solid rgba(255,255,255,0.18);
-      background: rgba(0, 20, 28, 0.28);
-      color: var(--band-text);
-    }
-    .bar-item {
-      min-width: 0;
-    }
-    .bar-item.left { text-align: left; }
-    .bar-item.center { text-align: center; }
-    .bar-item.right { text-align: right; }
-    .bar-item .k {
-      display: block;
-      font-size: 9px;
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 32px;
+      line-height: 1.22;
+      letter-spacing: 0.015em;
+      color: var(--primary);
       font-weight: 700;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: color-mix(in srgb, var(--accent) 55%, white);
-      margin-bottom: 2px;
-    }
-    .bar-item .v {
-      display: block;
-      font-size: 12px;
-      font-weight: 700;
-      line-height: 1.35;
-      word-break: break-word;
-      color: #ffffff;
+      font-style: italic;
+      text-align: center;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
     }
     .ribbon {
       display: flex;
@@ -1267,14 +1288,28 @@ export function QiEvaluationPage() {
     }
     .name {
       text-align: center;
-      margin: 18px 0 8px;
+      margin: 18px 0 0;
       font-family: "Cormorant Garamond", Georgia, serif;
       font-size: clamp(32px, 4.5vw, 44px);
       font-weight: 700;
       font-style: italic;
       color: color-mix(in srgb, var(--primary) 70%, #0f172a);
       background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 25%, transparent), transparent);
-      padding: 8px 16px;
+      padding: 8px 16px 4px;
+    }
+    .org-of {
+      text-align: center;
+      margin: 0 0 8px;
+      padding: 0 16px 8px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--muted);
+      line-height: 1.4;
+      background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 25%, transparent), transparent);
+    }
+    .org-of strong {
+      color: color-mix(in srgb, var(--primary) 75%, #0f172a);
+      font-weight: 700;
     }
     .prog {
       text-align: center;
@@ -1378,6 +1413,9 @@ export function QiEvaluationPage() {
       line-height: 1.55;
       color: #334155;
       font-weight: 600;
+      text-align: justify;
+      text-justify: inter-word;
+      hyphens: auto;
     }
     @media (max-width: 820px) {
       .meta {
@@ -1387,93 +1425,59 @@ export function QiEvaluationPage() {
     .seal-wrap {
       display: flex;
       justify-content: center;
-      margin: 6px 0 26px;
+      margin: 10px 0 24px;
     }
-    .seal {
+    /* Open laurel crest on the paper — lighter than a solid disc and it keeps
+       the certificate's gold/ink palette. */
+    .crest {
       position: relative;
-      width: 118px;
-      height: 118px;
-      border-radius: 50%;
+      width: 208px;
+      height: 170px;
       display: grid;
       place-items: center;
-      background:
-        radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--accent) 70%, #fff) 0%, var(--accent) 38%, color-mix(in srgb, var(--primary) 40%, var(--accent)) 72%, var(--primary) 100%);
-      box-shadow:
-        0 0 0 3px color-mix(in srgb, var(--accent) 55%, #fff),
-        0 0 0 6px color-mix(in srgb, var(--primary) 55%, var(--accent)),
-        0 10px 24px color-mix(in srgb, var(--primary) 28%, transparent);
     }
-    .seal::before {
-      content: "";
+    .crest-wreath {
       position: absolute;
-      inset: 8px;
-      border-radius: 50%;
-      border: 1.5px dashed rgba(255,255,255,0.55);
-      pointer-events: none;
+      inset: 0;
+      width: 100%;
+      height: 100%;
     }
-    .seal::after {
-      content: "";
-      position: absolute;
-      inset: 14px;
-      border-radius: 50%;
-      background:
-        radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--primary) 75%, #0a2530), color-mix(in srgb, var(--primary) 92%, #041218));
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.18);
-      z-index: 0;
-    }
-    .seal-content {
+    .crest-core {
       position: relative;
-      z-index: 1;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 2px;
-      color: #fff;
+      gap: 4px;
       text-align: center;
-      padding-top: 2px;
+      padding-bottom: 12px;
     }
-    .seal-content svg {
-      width: 22px;
-      height: 22px;
-      margin-bottom: 2px;
-      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.25));
+    .crest-star {
+      width: 30px;
+      height: 30px;
     }
-    .seal-content .seal-check {
-      fill: color-mix(in srgb, var(--accent) 82%, #fff);
-    }
-    .seal-content .seal-tick {
-      fill: none;
-      stroke: var(--primary);
-      stroke-width: 2.2;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-    .seal-content .seal-kicker {
-      font-family: "Source Sans 3", system-ui, sans-serif;
-      font-size: 8px;
+    .crest-title {
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 19px;
       font-weight: 700;
-      letter-spacing: 0.22em;
+      letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: color-mix(in srgb, var(--accent) 75%, #fff);
       line-height: 1;
+      color: var(--primary);
     }
-    .seal-content .seal-title {
-      font-family: "Cormorant Garamond", Georgia, serif;
-      font-size: 15px;
+    .crest-line {
+      display: block;
+      width: 46px;
+      height: 1px;
+      background: color-mix(in srgb, var(--accent) 75%, #d4af37);
+    }
+    .crest-sub {
+      font-family: "Source Sans 3", system-ui, sans-serif;
+      font-size: 9px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.24em;
       text-transform: uppercase;
-      line-height: 1.05;
-      color: #fff;
-    }
-    .seal-content .seal-sub {
-      font-family: "Cormorant Garamond", Georgia, serif;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: color-mix(in srgb, var(--accent) 65%, #fff);
-      line-height: 1.1;
+      line-height: 1;
+      color: color-mix(in srgb, var(--primary) 65%, #64748b);
     }
     .footer-block {
       margin-top: 8px;
@@ -1482,14 +1486,12 @@ export function QiEvaluationPage() {
     }
     .signs {
       display: flex;
-      justify-content: space-between;
-      gap: 28px;
-      flex-wrap: wrap;
+      justify-content: flex-end;
       margin-bottom: 18px;
     }
     .sign {
-      min-width: 180px;
-      flex: 1;
+      min-width: 220px;
+      max-width: 360px;
       text-align: center;
       font-size: 13px;
       color: var(--muted);
@@ -1498,42 +1500,95 @@ export function QiEvaluationPage() {
       border-top: 1.5px solid color-mix(in srgb, var(--primary) 35%, #94a3b8);
       margin: 36px 12px 8px;
     }
-    .sign strong { display: block; color: var(--ink); font-size: 13px; }
-    .bottom-note {
-      text-align: center;
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.5;
-      white-space: pre-wrap;
-      margin: 0 0 14px;
-      padding-bottom: 14px;
-      border-bottom: 1.5px solid color-mix(in srgb, var(--primary) 28%, #cbd5e1);
+    .sign .sign-name {
+      display: block;
+      margin: 0 0 2px;
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.2;
     }
+    .sign .sign-role {
+      display: block;
+      margin: 0 0 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--primary);
+      letter-spacing: 0.02em;
+      line-height: 1.25;
+    }
+    .sign strong { display: block; color: var(--ink); font-size: 13px; }
+    .sign .sign-company {
+      display: block;
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    /* Matches the tagline band: negative margin pulls it out of .inner padding
+       so the bar spans the full sheet width, just inside the gold frame. */
     .footer-address-bar {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       text-align: center;
-      padding: 10px 16px;
-      border-radius: 10px;
-      background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 6%, #fff), color-mix(in srgb, var(--accent) 5%, #fff));
-      border: 1px solid color-mix(in srgb, var(--primary) 14%, #e2e8f0);
+      margin: 0 -15px -6px;
+      padding: 16px 22px 17px;
+      border-radius: 0 0 8px 8px;
+      background: linear-gradient(
+        160deg,
+        #ffffff 0%,
+        color-mix(in srgb, var(--accent) 10%, #fff) 22%,
+        color-mix(in srgb, var(--primary) 7%, #fff) 55%,
+        color-mix(in srgb, var(--primary) 12%, #fff) 100%
+      );
+      border-top: 2.5px solid var(--accent);
     }
-    .footer-address-bar .addr-label {
-      font-size: 10px;
+    .footer-address-bar .footer-company {
+      margin: 0;
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 25px;
       font-weight: 700;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
+      letter-spacing: 0.012em;
+      line-height: 1.18;
       color: var(--primary);
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
     }
     .footer-address-bar .addr {
       margin: 0;
-      font-size: 12.5px;
+      font-size: 13.5px;
       font-weight: 600;
-      color: var(--ink);
-      line-height: 1.55;
-      max-width: 92%;
+      color: var(--muted);
+      line-height: 1.45;
+      max-width: 94%;
+    }
+    .footer-contact {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 4px 16px;
+      margin-top: 4px;
+    }
+    .footer-contact-item {
+      display: inline-flex;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--primary);
+      letter-spacing: 0.012em;
+      word-break: break-word;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+    .footer-contact-item + .footer-contact-item::before {
+      content: "";
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      margin-right: 16px;
+      border-radius: 50%;
+      background: var(--accent);
     }
     @media print {
       body { background: white; }
@@ -1546,40 +1601,37 @@ export function QiEvaluationPage() {
   <div class="page">
     <div class="sheet">
       <div class="inner">
-        <header class="top-band">
-          <div class="top-main">
-            ${logoBlock}
-            <div class="brand-copy">
-              <h2 class="company">${escapeHtml(brand.companyName)}</h2>
-              ${tagline}
-              ${headerLine}
-              ${addressLine}
-            </div>
-          </div>
-          <div class="contact-bar">
-            ${emailCell}
-            ${gstCell}
-            ${mobileCell}
-          </div>
+        <header class="brand-head">
+          ${logoBlock}
+          ${tagline}
         </header>
 
         <div class="ribbon">Official Training Certificate</div>
         <h1>Certificate of Completion</h1>
         <p class="sub">This is to certify that</p>
         <div class="name">${escapeHtml(args.traineeName)}</div>
+        ${
+          args.organizationName
+            ? `<p class="org-of">of <strong>${escapeHtml(args.organizationName)}</strong></p>`
+            : ""
+        }
         <p class="sub">has successfully completed the training programme</p>
         <div class="prog">${escapeHtml(args.programmeTitle)}</div>
 
         <div class="seal-wrap">
-          <div class="seal" aria-label="Verified and awarded">
-            <div class="seal-content">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle class="seal-check" cx="12" cy="12" r="11"/>
-                <path class="seal-tick" d="M7.2 12.2l3.1 3.1 6.5-6.6"/>
+          <div class="crest" aria-label="Verified and awarded">
+            <svg class="crest-wreath" viewBox="0 0 200 164" aria-hidden="true">
+              <g>${laurelBranchSvg(escapeHtml(accent), escapeHtml(primary))}</g>
+              <g transform="translate(200 0) scale(-1 1)">${laurelBranchSvg(escapeHtml(accent), escapeHtml(primary))}</g>
+              <path d="M92 153 q8 7 16 0" fill="none" stroke="${escapeHtml(accent)}" stroke-width="2.6" stroke-linecap="round" />
+            </svg>
+            <div class="crest-core">
+              <svg class="crest-star" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 1.8l3 6.3 6.8 1-4.9 4.8 1.2 6.9-6.1-3.3-6.1 3.3 1.2-6.9L2.2 9.1l6.8-1z" fill="${escapeHtml(accent)}" stroke="${escapeHtml(primary)}" stroke-width="0.9" stroke-linejoin="round" />
               </svg>
-              <span class="seal-kicker">Official</span>
-              <span class="seal-title">Verified</span>
-              <span class="seal-sub">&amp; Awarded</span>
+              <span class="crest-title">Verified</span>
+              <span class="crest-line"></span>
+              <span class="crest-sub">&amp; Awarded</span>
             </div>
           </div>
         </div>
@@ -1610,16 +1662,20 @@ export function QiEvaluationPage() {
           <div class="signs">
             <div class="sign">
               <div class="line"></div>
+              ${
+                brand.signatoryName
+                  ? `<span class="sign-name">${escapeHtml(brand.signatoryName)}</span>`
+                  : ""
+              }
+              ${
+                brand.signatoryDesignation
+                  ? `<span class="sign-role">${escapeHtml(brand.signatoryDesignation)}</span>`
+                  : ""
+              }
               <strong>Authorized Signatory</strong>
-              ${escapeHtml(brand.companyName)}
-            </div>
-            <div class="sign">
-              <div class="line"></div>
-              <strong>Training Department</strong>
-              Quality &amp; Learning
+              <span class="sign-company">${escapeHtml(brand.companyName)}</span>
             </div>
           </div>
-          <p class="bottom-note">${footerText}</p>
           ${footerAddressBar}
         </div>
       </div>
@@ -1647,6 +1703,7 @@ export function QiEvaluationPage() {
       const title = `Certificate — ${certificatesGroup.programme_title}`;
       const html = buildCertificateHtml({
         traineeName: row.trainee_name,
+        organizationName: row.trainee_org_name,
         programmeTitle: certificatesGroup.programme_title,
         score: row.score,
         maxScore: row.max_score,
@@ -1657,14 +1714,18 @@ export function QiEvaluationPage() {
       });
 
       const existing = certificatesByUser[row.user_id];
-      let certId = existing?.id ?? crypto.randomUUID();
-      const storagePath = `${row.user_id}/${certId}.html`;
+      const certId = existing?.id ?? crypto.randomUUID();
+      const previousPath = existing?.storage_path ?? null;
+      // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
+      // the browser serving the previously cached file to the trainee.
+      const storagePath = `${row.user_id}/${certId}-${Date.now()}.html`;
       const blob = new Blob([html], { type: "text/html;charset=utf-8" });
 
       const { error: uploadErr } = await supabase.storage
         .from("certificates")
         .upload(storagePath, blob, {
           contentType: "text/html;charset=utf-8",
+          cacheControl: "0",
           upsert: true,
         });
       if (uploadErr) {
@@ -1693,6 +1754,9 @@ export function QiEvaluationPage() {
           ...prev,
           [row.user_id]: data as Certificate,
         }));
+        if (previousPath && previousPath !== storagePath) {
+          await supabase.storage.from("certificates").remove([previousPath]);
+        }
       } else {
         const { data, error: insErr } = await supabase
           .from("certificates")
@@ -1731,6 +1795,7 @@ export function QiEvaluationPage() {
     setError(null);
     const html = buildCertificateHtml({
       traineeName: row.trainee_name,
+      organizationName: row.trainee_org_name,
       programmeTitle: certificatesGroup?.programme_title ?? cert.title,
       score: row.score,
       maxScore: row.max_score,
@@ -1746,8 +1811,44 @@ export function QiEvaluationPage() {
         .createSignedUrl(cert.storage_path, 60 * 30);
       openUrl = data?.signedUrl ?? null;
     }
-    setViewCert({ title: cert.title, html, openUrl });
+    setViewCert({
+      title: cert.title,
+      html: withCertificatePrintStyles(html),
+      openUrl,
+    });
   }
+
+  /** Printing the host page would output the dashboard, so print the certificate. */
+  function printViewCert() {
+    if (!viewCert) return;
+    void printCertificateHtml(viewCert.html).catch((e) =>
+      setError(
+        e instanceof Error ? e.message : "Could not print the certificate.",
+      ),
+    );
+  }
+
+  useEffect(() => {
+    if (!viewCert) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() !== "p") return;
+      event.preventDefault();
+      printViewCert();
+    };
+
+    // The shortcut is captured in both documents because focus may sit inside
+    // the preview frame, which never bubbles keys to the host document.
+    const frameDoc = viewFrameRef.current?.contentDocument ?? null;
+    document.addEventListener("keydown", onKeyDown);
+    frameDoc?.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      frameDoc?.removeEventListener("keydown", onKeyDown);
+    };
+  }, [viewCert, viewFrameLoadCount]);
 
   async function sendCertificate(row: EvalRow) {
     const cert = certificatesByUser[row.user_id];
@@ -2282,6 +2383,13 @@ export function QiEvaluationPage() {
               </h2>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={printViewCert}
+                className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+              >
+                Print
+              </button>
               {viewCert.openUrl ? (
                 <a
                   href={viewCert.openUrl}
@@ -2304,8 +2412,10 @@ export function QiEvaluationPage() {
             </div>
           </div>
           <iframe
+            ref={viewFrameRef}
             title={viewCert.title}
             srcDoc={viewCert.html}
+            onLoad={() => setViewFrameLoadCount((count) => count + 1)}
             className="min-h-0 w-full flex-1 bg-slate-100"
           />
         </div>
