@@ -6,14 +6,18 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+firebase-debug.log
+firebase-debug.*.log
 
 node_modules
 dist
 dist-ssr
+functions/lib
 *.local
 .env
 .env.local
 .env.*.local
+!.env.example
 
 # Editor
 .vscode/*
@@ -29,7 +33,4 @@ dist-ssr
 
 # Local temp / deploy artifacts
 _*.json
-.vercel
-
-.vercel
-.env*
+.firebase

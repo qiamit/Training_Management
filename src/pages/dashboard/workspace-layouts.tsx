@@ -7,8 +7,8 @@ import {
   type WorkspacePreviewState,
 } from "@/features/workspace/WorkspacePreview";
 import { roleLabels } from "@/lib/auth/roles";
-import { supabase } from "@/lib/supabase/client";
-import type { Organization, Profile } from "@/lib/supabase/types";
+import { firebaseClient } from "@/lib/firebase/client";
+import type { Organization, Profile } from "@/lib/firebase/types";
 
 function orgWorkspaceNav(orgId: string) {
   const base = `/dashboard/quality-international/org-workspace/${orgId}`;
@@ -101,7 +101,7 @@ export function QiOrgWorkspaceLayout() {
   useEffect(() => {
     if (!orgId) return;
     void (async () => {
-      const { data, error: loadError } = await supabase
+      const { data, error: loadError } = await firebaseClient
         .from("organizations")
         .select("*")
         .eq("id", orgId)
@@ -173,7 +173,7 @@ export function QiIndividualWorkspaceLayout() {
   useEffect(() => {
     if (!userId) return;
     void (async () => {
-      const { data, error: loadError } = await supabase
+      const { data, error: loadError } = await firebaseClient
         .from("profiles")
         .select("*")
         .eq("id", userId)

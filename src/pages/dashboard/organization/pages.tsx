@@ -11,7 +11,8 @@ import {
   externalMeetingHref,
   meetingPlatformLabel,
 } from "@/lib/meetings/links";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
+import { createOrgEmployeeWithSecondaryAuth } from "@/lib/firebase/auth-provisioning";
 import type {
   Certificate,
   Organization,
@@ -21,7 +22,7 @@ import type {
   TrainingProgramme,
   TrainingRequest,
   TrainingSession,
-} from "@/lib/supabase/types";
+} from "@/lib/firebase/types";
 
 type EmployeeTrainingTab =
   | "ongoing"
@@ -68,16 +69,16 @@ export function OrgOverviewPage() {
     if (!profile?.org_id) return;
     void (async () => {
       const [orgRes, empRes, sessRes] = await Promise.all([
-        supabase
+        firebaseClient
           .from("organizations")
           .select("*")
           .eq("id", profile.org_id!)
           .maybeSingle(),
-        supabase
+        firebaseClient
           .from("profiles")
           .select("id", { count: "exact", head: true })
           .eq("org_id", profile.org_id!),
-        supabase
+        firebaseClient
           .from("training_sessions")
           .select("id", { count: "exact", head: true })
           .eq("org_id", profile.org_id!),
@@ -150,7 +151,7 @@ export function OrgEmployeesPage() {
 
   async function load() {
     if (!profile?.org_id) return;
-    const { data } = await supabase
+    const { data } = await firebaseClient
       .from("profiles")
       .select("*")
       .eq("org_id", profile.org_id)
@@ -219,7 +220,7 @@ export function OrgEmployeesPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const { error: err } = await supabase
+      const { error: err } = await firebaseClient
         .from("profiles")
         .update({
           employee_code: editForm.employeeId.trim() || null,
@@ -257,15 +258,15 @@ export function OrgEmployeesPage() {
         { data: certificates },
         { data: evaluations },
       ] = await Promise.all([
-        supabase
+        firebaseClient
           .from("enrollments")
           .select("id, status, session_id")
           .eq("user_id", employee.id),
-        supabase
+        firebaseClient
           .from("programme_assignments")
           .select("id, status, programme_id, assigned_at")
           .eq("user_id", employee.id),
-        supabase
+        firebaseClient
           .from("training_requests")
           .select(
             "id, title, status, programme_id, training_date, session_id, employee_ids, updated_at",
@@ -279,12 +280,12 @@ export function OrgEmployeesPage() {
             "completed",
           ])
           .order("updated_at", { ascending: false }),
-        supabase
+        firebaseClient
           .from("certificates")
           .select("*")
           .eq("user_id", employee.id)
           .order("issued_at", { ascending: false }),
-        supabase
+        firebaseClient
           .from("trainee_evaluations")
           .select("*")
           .eq("user_id", employee.id)
@@ -317,13 +318,13 @@ export function OrgEmployeesPage() {
 
       const [{ data: sessions }, { data: programmes }] = await Promise.all([
         sessionIds.length
-          ? supabase
+          ? firebaseClient
               .from("training_sessions")
               .select("id, title, status, starts_at")
               .in("id", sessionIds)
           : Promise.resolve({ data: [] }),
         programmeIds.length
-          ? supabase
+          ? firebaseClient
               .from("training_programmes")
               .select("id, title, status")
               .in("id", programmeIds)
@@ -507,16 +508,15 @@ export function OrgEmployeesPage() {
 
     setSubmitting(true);
     try {
-      const { data: adminSessionData } = await supabase.auth.getSession();
-      const adminSession = adminSessionData.session;
-      if (!adminSession) {
+      const adminUser = firebaseAuth.currentUser;
+      if (!adminUser) {
         setError("Your session expired. Please sign in again.");
         return;
       }
 
       const email = form.email.trim().toLowerCase();
 
-      const { data: invite, error: inviteError } = await supabase
+      const { data: invite, error: inviteError } = await firebaseClient
         .from("org_invites")
         .insert({
           org_id: profile.org_id,
@@ -536,29 +536,24 @@ export function OrgEmployeesPage() {
         return;
       }
 
-      const { error: signUpError } = await supabase.auth.signUp({
-        email,
-        password: form.password,
-        options: {
-          data: {
-            portal: "organization",
-            invite_token: invite.token,
-            full_name: form.fullName.trim(),
-            designation: form.designation.trim(),
-            mobile: form.mobile.trim(),
-            employee_code: form.employeeId.trim(),
-            department: form.department.trim(),
-          },
-        },
-      });
-
-      await supabase.auth.setSession({
-        access_token: adminSession.access_token,
-        refresh_token: adminSession.refresh_token,
-      });
-
-      if (signUpError) {
-        setError(signUpError.message);
+      try {
+        await createOrgEmployeeWithSecondaryAuth({
+          email,
+          password: form.password,
+          orgId: profile.org_id,
+          inviteId: invite.id,
+          fullName: form.fullName.trim(),
+          designation: form.designation.trim(),
+          mobile: form.mobile.trim(),
+          employeeCode: form.employeeId.trim(),
+          department: form.department.trim(),
+        });
+      } catch (signUpErr) {
+        setError(
+          signUpErr instanceof Error
+            ? signUpErr.message
+            : "Could not create employee account.",
+        );
         return;
       }
 
@@ -1197,7 +1192,7 @@ export function OrgDetailsPage() {
   const [selectedAccIds, setSelectedAccIds] = useState<string[]>([]);
 
   async function loadAccreditations(orgId: string) {
-    const { data } = await supabase
+    const { data } = await firebaseClient
       .from("org_accreditations")
       .select("*")
       .eq("org_id", orgId)
@@ -1211,7 +1206,7 @@ export function OrgDetailsPage() {
 
   useEffect(() => {
     if (!profile?.org_id) return;
-    void supabase
+    void firebaseClient
       .from("organizations")
       .select("*")
       .eq("id", profile.org_id)
@@ -1229,7 +1224,7 @@ export function OrgDetailsPage() {
     setError(null);
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
     const path = `${profile.org_id}/logo.${ext}`;
-    const { error: uploadError } = await supabase.storage
+    const { error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) {
@@ -1237,9 +1232,9 @@ export function OrgDetailsPage() {
       setError(uploadError.message);
       return;
     }
-    const { data: pub } = supabase.storage.from("org-assets").getPublicUrl(path);
+    const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
     const logoUrl = `${pub.publicUrl}?t=${Date.now()}`;
-    const { error: updateError } = await supabase
+    const { error: updateError } = await firebaseClient
       .from("organizations")
       .update({ logo_url: logoUrl })
       .eq("id", org.id);
@@ -1257,7 +1252,7 @@ export function OrgDetailsPage() {
     if (!canManage || !org) return;
     setMessage(null);
     setError(null);
-    const { error: saveError } = await supabase
+    const { error: saveError } = await firebaseClient
       .from("organizations")
       .update({
         name: org.name,
@@ -1354,7 +1349,7 @@ export function OrgDetailsPage() {
       };
 
       if (editingAccId) {
-        const { error: updateError } = await supabase
+        const { error: updateError } = await firebaseClient
           .from("org_accreditations")
           .update(payload)
           .eq("id", editingAccId);
@@ -1364,7 +1359,7 @@ export function OrgDetailsPage() {
         }
         setMessage("Accreditation updated.");
       } else {
-        const { error: insertError } = await supabase
+        const { error: insertError } = await firebaseClient
           .from("org_accreditations")
           .insert({
             ...payload,
@@ -1393,7 +1388,7 @@ export function OrgDetailsPage() {
     if (!ok) return;
     setError(null);
     setMessage(null);
-    const { error: deleteError } = await supabase
+    const { error: deleteError } = await firebaseClient
       .from("org_accreditations")
       .delete()
       .eq("id", row.id);
@@ -1907,17 +1902,17 @@ export function OrgTrainingPlanPage() {
   async function loadPlanData() {
     if (!profile?.org_id) return;
     const [reqs, progs, emps] = await Promise.all([
-      supabase
+      firebaseClient
         .from("training_requests")
         .select("*")
         .eq("org_id", profile.org_id)
         .order("created_at", { ascending: false }),
-      supabase
+      firebaseClient
         .from("training_programmes")
         .select("id, title")
         .eq("status", "published")
         .order("title"),
-      supabase
+      firebaseClient
         .from("profiles")
         .select("*")
         .eq("org_id", profile.org_id)
@@ -1974,7 +1969,7 @@ export function OrgTrainingPlanPage() {
     if (ids.length === 0) return;
     setLoadingRequestEmployees(true);
     try {
-      const { data } = await supabase
+      const { data } = await firebaseClient
         .from("profiles")
         .select("*")
         .in("id", ids);
@@ -2031,7 +2026,7 @@ export function OrgTrainingPlanPage() {
     if (!ok) return;
     setMessage(null);
     setError(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_requests")
       .delete()
       .eq("id", request.id);
@@ -2085,7 +2080,7 @@ export function OrgTrainingPlanPage() {
     setSubmitting(true);
     try {
       if (editingRequestId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("training_requests")
           .update({
             programme_id: reqForm.programme_id,
@@ -2101,7 +2096,7 @@ export function OrgTrainingPlanPage() {
         }
         setMessage("Training request updated.");
       } else {
-        const { error: err } = await supabase.from("training_requests").insert({
+        const { error: err } = await firebaseClient.from("training_requests").insert({
           org_id: profile.org_id,
           programme_id: reqForm.programme_id,
           title: `Request: ${programme?.title ?? "Training"}`,
@@ -2578,12 +2573,12 @@ export function OrgAssignedTrainingsPage() {
     if (!profile?.org_id) return;
     void (async () => {
       const [{ data: sessions }, { data: requests }] = await Promise.all([
-        supabase
+        firebaseClient
           .from("training_sessions")
           .select("*")
           .eq("org_id", profile.org_id)
           .order("starts_at", { ascending: true }),
-        supabase
+        firebaseClient
           .from("training_requests")
           .select("*")
           .eq("org_id", profile.org_id)
@@ -2601,7 +2596,7 @@ export function OrgAssignedTrainingsPage() {
         ),
       ];
       const { data: programmes } = programmeIds.length
-        ? await supabase
+        ? await firebaseClient
             .from("training_programmes")
             .select("id, title")
             .in("id", programmeIds)
@@ -2846,7 +2841,7 @@ export function OrgProgrammeRequestPage() {
 
   async function loadSubmitted() {
     if (!profile?.org_id) return;
-    const { data } = await supabase
+    const { data } = await firebaseClient
       .from("training_programmes")
       .select("*")
       .eq("submitted_by_org_id", profile.org_id)
@@ -2913,7 +2908,7 @@ export function OrgProgrammeRequestPage() {
     if (!ok) return;
     setError(null);
     setMessage(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_programmes")
       .delete()
       .eq("id", programme.id);
@@ -2952,7 +2947,7 @@ export function OrgProgrammeRequestPage() {
     setProgrammeSubmitting(true);
     try {
       if (editingProgrammeId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("training_programmes")
           .update(payload)
           .eq("id", editingProgrammeId);
@@ -2962,7 +2957,7 @@ export function OrgProgrammeRequestPage() {
         }
         setMessage("Programme updated.");
       } else {
-        const { error: err } = await supabase.from("training_programmes").insert({
+        const { error: err } = await firebaseClient.from("training_programmes").insert({
           ...payload,
           submitted_by_org_id: profile.org_id,
           created_by: profile.id,

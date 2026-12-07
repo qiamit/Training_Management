@@ -1,13 +1,29 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { supabase } from "@/lib/supabase/client";
+import { Link, useSearchParams } from "react-router-dom";
+import { applyActionCode, onAuthStateChanged } from "firebase/auth";
+import { firebaseAuth } from "@/lib/firebase/client";
 
 export function AuthCallbackPage() {
+  const [searchParams] = useSearchParams();
   const [status, setStatus] = useState("Confirming your email…");
 
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
+    const oobCode = searchParams.get("oobCode");
+    if (oobCode) {
+      void applyActionCode(firebaseAuth, oobCode)
+        .then(() => {
+          setStatus("Email confirmed. You can continue to your portal.");
+        })
+        .catch(() => {
+          setStatus(
+            "This verification link may have expired or already been used. You can sign in directly.",
+          );
+        });
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
+      if (user) {
         setStatus("Email confirmed. You can continue to your portal.");
       } else {
         setStatus(
@@ -15,7 +31,9 @@ export function AuthCallbackPage() {
         );
       }
     });
-  }, []);
+
+    return () => unsubscribe();
+  }, [searchParams]);
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-100 px-4 text-center">

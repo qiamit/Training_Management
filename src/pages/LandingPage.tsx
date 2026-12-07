@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { BRAND, brandMapsUrl, brandPhoneTel } from "@/lib/brand";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 
 type ContactInfoPopup = "address" | "contact" | null;
 
@@ -198,7 +198,7 @@ export function LandingPage() {
     async function loadUpcoming() {
       setUpcomingLoading(true);
       setUpcomingError(null);
-      const { data, error } = await supabase.rpc("list_upcoming_trainings");
+      const { data, error } = await firebaseClient.rpc("list_upcoming_trainings");
       if (cancelled) return;
       if (error) {
         setUpcomingRows([]);

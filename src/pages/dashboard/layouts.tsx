@@ -9,8 +9,8 @@ import {
   type QiWorkspaceMode,
   roleLabels,
 } from "@/lib/auth/roles";
-import { supabase } from "@/lib/supabase/client";
-import type { Organization } from "@/lib/supabase/types";
+import { firebaseClient } from "@/lib/firebase/client";
+import type { Organization } from "@/lib/firebase/types";
 
 export function QiDashboardLayout() {
   const { profile, user, qiMode, setQiMode } = useAuth();
@@ -23,7 +23,7 @@ export function QiDashboardLayout() {
 
   useEffect(() => {
     const loadCompany = () => {
-      void supabase
+      void firebaseClient
         .from("organizations")
         .select("name, logo_url")
         .eq("type", "platform")
@@ -124,7 +124,7 @@ export function OrgDashboardLayout() {
     if (!profile?.org_id) return;
 
     const loadOrg = () => {
-      void supabase
+      void firebaseClient
         .from("organizations")
         .select("name, logo_url")
         .eq("id", profile.org_id!)
@@ -179,7 +179,7 @@ export function IndividualDashboardLayout() {
     }
 
     const loadOrg = () => {
-      void supabase
+      void firebaseClient
         .from("organizations")
         .select("name, logo_url")
         .eq("id", profile.org_id!)

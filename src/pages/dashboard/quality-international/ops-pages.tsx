@@ -8,7 +8,7 @@ import {
 } from "@/components/dashboard-shell";
 import { PresentationAiPreview } from "@/components/PresentationAiPreview";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Invoice,
   InvoiceStatus,
@@ -22,7 +22,7 @@ import type {
   TrainingProgramme,
   TrainingRequest,
   TrainingSession,
-} from "@/lib/supabase/types";
+} from "@/lib/firebase/types";
 
 function inr(cents: number) {
   return `₹${(cents / 100).toLocaleString("en-IN")}`;
@@ -261,11 +261,11 @@ export function QiProgrammesPage() {
 
   async function load() {
     const [progRes, orgRes] = await Promise.all([
-      supabase
+      firebaseClient
         .from("training_programmes")
         .select("*")
         .order("created_at", { ascending: false }),
-      supabase.from("organizations").select("id, name").eq("type", "tenant"),
+      firebaseClient.from("organizations").select("id, name").eq("type", "tenant"),
     ]);
     const programmes = (progRes.data ?? []) as TrainingProgramme[];
     setRows(programmes);
@@ -286,7 +286,7 @@ export function QiProgrammesPage() {
       ),
     ];
     if (userIds.length) {
-      const { data: people } = await supabase
+      const { data: people } = await firebaseClient
         .from("profiles")
         .select("id, full_name, email")
         .in("id", userIds);
@@ -323,7 +323,7 @@ export function QiProgrammesPage() {
     }
 
     let cancelled = false;
-    void supabase
+    void firebaseClient
       .from("training_programmes")
       .select("*")
       .eq("id", matterIdFromUrl)
@@ -365,11 +365,11 @@ export function QiProgrammesPage() {
       status: form.status,
     };
     const { error: err } = editingProgrammeId
-      ? await supabase
+      ? await firebaseClient
           .from("training_programmes")
           .update(payload)
           .eq("id", editingProgrammeId)
-      : await supabase.from("training_programmes").insert({
+      : await firebaseClient.from("training_programmes").insert({
           ...payload,
           created_by: profile?.id ?? null,
         });
@@ -415,7 +415,7 @@ export function QiProgrammesPage() {
       `Delete programme "${p.title}"? This cannot be undone.`,
     );
     if (!ok) return;
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_programmes")
       .delete()
       .eq("id", p.id);
@@ -431,7 +431,7 @@ export function QiProgrammesPage() {
   async function setStatus(id: string, status: ProgrammeStatus) {
     setError(null);
     setMessage(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_programmes")
       .update({ status })
       .eq("id", id);
@@ -472,7 +472,7 @@ export function QiProgrammesPage() {
   }
 
   async function loadMatterAssets(programmeId: string) {
-    const { data } = await supabase
+    const { data } = await firebaseClient
       .from("programme_training_assets")
       .select("*")
       .eq("programme_id", programmeId)
@@ -726,7 +726,7 @@ export function QiProgrammesPage() {
         : matterAssets
             .filter((a) => a.category === "matter_files")
             .map((a) => a.id);
-    const { data, error: fnError } = await supabase.functions.invoke<{
+    const { data, error: fnError } = await firebaseClient.functions.invoke<{
       ok?: boolean;
       error?: string;
       asset?: ProgrammeTrainingAsset;
@@ -806,7 +806,7 @@ export function QiProgrammesPage() {
     setError(null);
     const safeName = file.name.replace(/[^\w.\-()+ ]+/g, "_");
     const path = `${matterProgramme.id}/${matterTab}/${Date.now()}-${safeName}`;
-    const { error: uploadError } = await supabase.storage
+    const { error: uploadError } = await firebaseClient.storage
       .from("training-assets")
       .upload(path, file, { upsert: false, contentType: file.type || undefined });
     if (uploadError) {
@@ -814,10 +814,10 @@ export function QiProgrammesPage() {
       setError(uploadError.message);
       return;
     }
-    const { data: pub } = supabase.storage
+    const { data: pub } = firebaseClient.storage
       .from("training-assets")
       .getPublicUrl(path);
-    const { error: insertError } = await supabase
+    const { error: insertError } = await firebaseClient
       .from("programme_training_assets")
       .insert({
         programme_id: matterProgramme.id,
@@ -864,7 +864,7 @@ export function QiProgrammesPage() {
       sourceTitle.trim() ||
       (kind === "youtube" ? "YouTube video" : "Website link");
     const path = `external/${kind}/${matterProgramme.id}/${Date.now()}`;
-    const { error: insertError } = await supabase
+    const { error: insertError } = await firebaseClient
       .from("programme_training_assets")
       .insert({
         programme_id: matterProgramme.id,
@@ -902,7 +902,7 @@ export function QiProgrammesPage() {
     const safeTitle = title.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 60);
     const path = `${matterProgramme.id}/${matterTab}/${Date.now()}-${safeTitle}.txt`;
     const bytes = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const { error: uploadError } = await supabase.storage
+    const { error: uploadError } = await firebaseClient.storage
       .from("training-assets")
       .upload(path, bytes, {
         upsert: false,
@@ -913,10 +913,10 @@ export function QiProgrammesPage() {
       setError(uploadError.message);
       return;
     }
-    const { data: pub } = supabase.storage
+    const { data: pub } = firebaseClient.storage
       .from("training-assets")
       .getPublicUrl(path);
-    const { error: insertError } = await supabase
+    const { error: insertError } = await firebaseClient
       .from("programme_training_assets")
       .insert({
         programme_id: matterProgramme.id,
@@ -949,11 +949,11 @@ export function QiProgrammesPage() {
       asset.storage_path &&
       !asset.storage_path.startsWith("external/")
     ) {
-      await supabase.storage
+      await firebaseClient.storage
         .from("training-assets")
         .remove([asset.storage_path]);
     }
-    const { error: delError } = await supabase
+    const { error: delError } = await firebaseClient
       .from("programme_training_assets")
       .delete()
       .eq("id", asset.id);
@@ -1005,7 +1005,7 @@ export function QiProgrammesPage() {
     }
     setSavingRename(true);
     setError(null);
-    const { data, error: updateError } = await supabase
+    const { data, error: updateError } = await firebaseClient
       .from("programme_training_assets")
       .update({ file_name: nextName })
       .eq("id", renamingAsset.id)
@@ -1142,13 +1142,14 @@ export function QiProgrammesPage() {
     );
   }
 
-  function isTextAsset(asset: ProgrammeTrainingAsset) {
+  function _isTextAsset(asset: ProgrammeTrainingAsset) {
     const type = getAssetSourceType(asset);
     if (type === "text") return true;
     const mime = (asset.mime_type || "").toLowerCase();
     const name = asset.file_name.toLowerCase();
     return mime.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".md");
   }
+  void _isTextAsset;
 
   const activeMatterAssets = matterAssets.filter((a) => a.category === matterTab);
   const activeMatterLabel =
@@ -2884,27 +2885,27 @@ export function QiSessionsPage() {
 
   async function load() {
     const [p, s, o, t, l] = await Promise.all([
-      supabase
+      firebaseClient
         .from("training_programmes")
         .select("*")
         .order("title", { ascending: true }),
-      supabase
+      firebaseClient
         .from("training_sessions")
         .select("*")
         .order("starts_at", { ascending: false }),
-      supabase
+      firebaseClient
         .from("organizations")
         .select("*")
         .eq("type", "tenant")
         .order("name"),
-      supabase
+      firebaseClient
         .from("profiles")
         .select("*")
         .in("role", ["trainer", "super_admin", "employee"])
         .eq("approval_status", "approved")
         .eq("is_active", true)
         .order("full_name"),
-      supabase
+      firebaseClient
         .from("profiles")
         .select("*")
         .in("role", ["individual", "org_employee"])
@@ -2929,7 +2930,7 @@ export function QiSessionsPage() {
       setError("Programme and title are required.");
       return;
     }
-    const { data: session, error: err } = await supabase
+    const { data: session, error: err } = await firebaseClient
       .from("training_sessions")
       .insert({
         programme_id: form.programme_id,
@@ -2953,21 +2954,21 @@ export function QiSessionsPage() {
       return;
     }
     if (form.assessment_title.trim() && session) {
-      await supabase.from("assessments").insert({
+      await firebaseClient.from("assessments").insert({
         session_id: session.id,
         title: form.assessment_title.trim(),
         passing_score: 70,
       });
     }
     if (form.org_id && session) {
-      const { data: members } = await supabase
+      const { data: members } = await firebaseClient
         .from("profiles")
         .select("id")
         .eq("org_id", form.org_id)
         .eq("role", "org_employee")
         .eq("is_active", true);
       if (members?.length) {
-        await supabase.from("enrollments").insert(
+        await firebaseClient.from("enrollments").insert(
           members.map((m) => ({
             session_id: session.id,
             user_id: m.id,
@@ -2989,7 +2990,7 @@ export function QiSessionsPage() {
   }
 
   async function setSessionStatus(id: string, status: SessionStatus) {
-    await supabase.from("training_sessions").update({ status }).eq("id", id);
+    await firebaseClient.from("training_sessions").update({ status }).eq("id", id);
     await load();
   }
 
@@ -2997,7 +2998,7 @@ export function QiSessionsPage() {
     setError(null);
     setMessage(null);
     if (!selectedSession || !enrollUserId) return;
-    const { error: err } = await supabase.from("enrollments").insert({
+    const { error: err } = await firebaseClient.from("enrollments").insert({
       session_id: selectedSession,
       user_id: enrollUserId,
       status: "enrolled",
@@ -3016,7 +3017,7 @@ export function QiSessionsPage() {
     if (!selectedSession) return;
     const session = sessions.find((s) => s.id === selectedSession);
     if (!session) return;
-    const { data: enrolled } = await supabase
+    const { data: enrolled } = await firebaseClient
       .from("enrollments")
       .select("user_id")
       .eq("session_id", selectedSession);
@@ -3030,12 +3031,12 @@ export function QiSessionsPage() {
       programme_id: session.programme_id,
       title: `Certificate — ${session.title}`,
     }));
-    const { error: err } = await supabase.from("certificates").insert(rows);
+    const { error: err } = await firebaseClient.from("certificates").insert(rows);
     if (err) {
       setError(err.message);
       return;
     }
-    await supabase
+    await firebaseClient
       .from("enrollments")
       .update({ status: "completed" })
       .eq("session_id", selectedSession);
@@ -3343,13 +3344,13 @@ export function QiTrainingRequestsPage() {
 
   async function load() {
     const [reqs, orgRows, progRows] = await Promise.all([
-      supabase
+      firebaseClient
         .from("training_requests")
         .select("*")
         .eq("hidden_from_qi", false)
         .order("created_at", { ascending: false }),
-      supabase.from("organizations").select("id, name, type"),
-      supabase.from("training_programmes").select("id, title"),
+      firebaseClient.from("organizations").select("id, name, type"),
+      firebaseClient.from("training_programmes").select("id, title"),
     ]);
     const tenantOrgs = (
       (orgRows.data ?? []) as Array<{ id: string; name: string; type: string }>
@@ -3371,7 +3372,7 @@ export function QiTrainingRequestsPage() {
     ];
     const requesterNameById = new Map<string, string>();
     if (requesterIds.length > 0) {
-      const { data: people } = await supabase
+      const { data: people } = await firebaseClient
         .from("profiles")
         .select("id, full_name, email")
         .in("id", requesterIds);
@@ -3472,7 +3473,7 @@ export function QiTrainingRequestsPage() {
     );
     if (!ok) return;
     setMessage(null);
-    const { error } = await supabase
+    const { error } = await firebaseClient
       .from("training_requests")
       .delete()
       .eq("id", row.id);
@@ -3504,7 +3505,7 @@ export function QiTrainingRequestsPage() {
 
   async function setStatus(id: string, status: string) {
     setMessage(null);
-    const { error } = await supabase
+    const { error } = await firebaseClient
       .from("training_requests")
       .update({ status, updated_at: new Date().toISOString() })
       .eq("id", id);
@@ -3520,7 +3521,7 @@ export function QiTrainingRequestsPage() {
     if (!confirmDeleteRow) return;
     setMessage(null);
     setDeleting(true);
-    const { error } = await supabase
+    const { error } = await firebaseClient
       .from("training_requests")
       .update({ hidden_from_qi: true, updated_at: new Date().toISOString() })
       .eq("id", confirmDeleteRow.id);
@@ -3543,7 +3544,7 @@ export function QiTrainingRequestsPage() {
     if (ids.length === 0) return;
     setLoadingEmployees(true);
     try {
-      const { data } = await supabase
+      const { data } = await firebaseClient
         .from("profiles")
         .select("*")
         .in("id", ids);
@@ -3558,7 +3559,7 @@ export function QiTrainingRequestsPage() {
     setViewingOrgRequester(requesterName?.trim() || null);
     setLoadingOrg(true);
     try {
-      const { data } = await supabase
+      const { data } = await firebaseClient
         .from("organizations")
         .select("*")
         .eq("id", orgId)
@@ -4108,8 +4109,11 @@ export function QiTrainingRequestsPage() {
                 <p className="mt-1 text-sm text-slate-600">
                   "{displayTitle(confirmDeleteRow)}" will be removed from your
                   Training Requests list. The requester
-                  {confirmDeleteRow.org_name
-                    ? ` (${confirmDeleteRow.org_name})`
+                  {"org_name" in confirmDeleteRow &&
+                  typeof (confirmDeleteRow as { org_name?: string }).org_name ===
+                    "string" &&
+                  (confirmDeleteRow as { org_name?: string }).org_name
+                    ? ` (${(confirmDeleteRow as { org_name?: string }).org_name})`
                     : ""}{" "}
                   will still see it in their Request Programme.
                 </p>
@@ -4163,11 +4167,11 @@ export function QiFinancePage() {
 
   async function load() {
     const [inv, orgRows] = await Promise.all([
-      supabase
+      firebaseClient
         .from("invoices")
         .select("*")
         .order("created_at", { ascending: false }),
-      supabase.from("organizations").select("id, name").eq("type", "tenant"),
+      firebaseClient.from("organizations").select("id, name").eq("type", "tenant"),
     ]);
     const tenantOrgs = (
       (orgRows.data ?? []) as Array<{ id: string; name: string }>
@@ -4209,7 +4213,7 @@ export function QiFinancePage() {
 
   async function createInvoice() {
     if (!form.invoice_number.trim()) return;
-    await supabase.from("invoices").insert({
+    await firebaseClient.from("invoices").insert({
       invoice_number: form.invoice_number.trim(),
       amount_cents: Math.round(Number(form.amount || "0") * 100),
       org_id: form.org_id || null,
@@ -4230,7 +4234,7 @@ export function QiFinancePage() {
   }
 
   async function setStatus(id: string, status: InvoiceStatus) {
-    await supabase.from("invoices").update({ status }).eq("id", id);
+    await firebaseClient.from("invoices").update({ status }).eq("id", id);
     await load();
   }
 
@@ -4626,7 +4630,7 @@ export function QiStaffProfilesPage({
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
 
   async function load() {
-    const { data, error: loadError } = await supabase
+    const { data, error: loadError } = await firebaseClient
       .from("profiles")
       .select("*")
       .eq("role", kind)
@@ -4700,11 +4704,11 @@ export function QiStaffProfilesPage({
   async function uploadStaffPhoto(userId: string, file: File) {
     const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
     const path = `profile-photos/${userId}/photo.${ext}`;
-    const { error: uploadError } = await supabase.storage
+    const { error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) throw new Error(uploadError.message);
-    const { data: pub } = supabase.storage.from("org-assets").getPublicUrl(path);
+    const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
     return `${pub.publicUrl}?t=${Date.now()}`;
   }
 
@@ -4779,7 +4783,7 @@ export function QiStaffProfilesPage({
     const patch = isActive
       ? { is_active: true, approval_status: "approved" as const }
       : { is_active: false };
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("profiles")
       .update(patch)
       .eq("id", id);
@@ -4800,7 +4804,7 @@ export function QiStaffProfilesPage({
 
     setError(null);
     setMessage(null);
-    const { data, error: fnError } = await supabase.functions.invoke<{
+    const { data, error: fnError } = await firebaseClient.functions.invoke<{
       ok?: boolean;
       error?: string;
     }>("delete-trainer", {
@@ -4859,7 +4863,7 @@ export function QiStaffProfilesPage({
         return;
       }
 
-      const { error: updateError } = await supabase
+      const { error: updateError } = await firebaseClient
         .from("profiles")
         .update({
           full_name: form.fullName.trim(),
@@ -4887,7 +4891,7 @@ export function QiStaffProfilesPage({
       }
 
       if (form.password) {
-        const { data, error: fnError } = await supabase.functions.invoke<{
+        const { data, error: fnError } = await firebaseClient.functions.invoke<{
           ok?: boolean;
           error?: string;
         }>("delete-trainer", {
@@ -4930,7 +4934,7 @@ export function QiStaffProfilesPage({
     }
 
     setSaving(true);
-    const { data, error: fnError } = await supabase.functions.invoke<{
+    const { data, error: fnError } = await firebaseClient.functions.invoke<{
       ok?: boolean;
       userId?: string;
       error?: string;
@@ -4971,7 +4975,7 @@ export function QiStaffProfilesPage({
     if (photoFile) {
       try {
         const photoUrl = await uploadStaffPhoto(data.userId, photoFile);
-        const { error: photoErr } = await supabase
+        const { error: photoErr } = await firebaseClient
           .from("profiles")
           .update({ photo_url: photoUrl })
           .eq("id", data.userId);

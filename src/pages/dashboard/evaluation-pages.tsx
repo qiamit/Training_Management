@@ -12,7 +12,7 @@ import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Certificate,
   CompanySettings,
@@ -24,7 +24,7 @@ import type {
   TraineeQuestionEvaluation,
   TrainingProgramme,
   TrainingRequest,
-} from "@/lib/supabase/types";
+} from "@/lib/firebase/types";
 
 type CertificateLetterhead = {
   companyName: string;
@@ -455,7 +455,7 @@ export function QiEvaluationPage() {
 
   async function syncAndLoad() {
     setError(null);
-    let requestsQuery = supabase
+    let requestsQuery = firebaseClient
       .from("training_requests")
       .select("*")
       .eq("status", "completed")
@@ -493,20 +493,20 @@ export function QiEvaluationPage() {
     const [{ data: people }, { data: programmes }, { data: existing }] =
       await Promise.all([
         userIds.length
-          ? supabase
+          ? firebaseClient
               .from("profiles")
               .select("id, full_name, email, mobile, org_id, role")
               .in("id", userIds)
           : Promise.resolve({ data: [] as Profile[] }),
         programmeIds.length
-          ? supabase
+          ? firebaseClient
               .from("training_programmes")
               .select("id, title")
               .in("id", programmeIds)
           : Promise.resolve({
               data: [] as Array<{ id: string; title: string }>,
             }),
-        supabase
+        firebaseClient
           .from("trainee_evaluations")
           .select("*")
           .in(
@@ -533,7 +533,7 @@ export function QiEvaluationPage() {
       ),
     ];
     const { data: orgs } = orgIds.length
-      ? await supabase
+      ? await firebaseClient
           .from("organizations")
           .select("id, name, type")
           .in("id", orgIds)
@@ -583,7 +583,7 @@ export function QiEvaluationPage() {
 
     if (toInsert.length) {
       // ignoreDuplicates: safe when same programme/request syncs concurrently or rows already exist
-      const { error: insertErr } = await supabase
+      const { error: insertErr } = await firebaseClient
         .from("trainee_evaluations")
         .upsert(toInsert, {
           onConflict: "training_request_id,user_id",
@@ -601,7 +601,7 @@ export function QiEvaluationPage() {
       }
     }
 
-    const { data: allEvals, error: evalErr } = await supabase
+    const { data: allEvals, error: evalErr } = await firebaseClient
       .from("trainee_evaluations")
       .select("*")
       .in(
@@ -653,7 +653,7 @@ export function QiEvaluationPage() {
 
   useEffect(() => {
     void (async () => {
-      const { data: orgData } = await supabase
+      const { data: orgData } = await firebaseClient
         .from("organizations")
         .select(
           "id, name, gst_number, logo_url, address, city, state, pin_code, country, contact_email, contact_phone",
@@ -678,7 +678,7 @@ export function QiEvaluationPage() {
       > | null;
       if (!platform) return;
 
-      const { data: settingsData } = await supabase
+      const { data: settingsData } = await firebaseClient
         .from("company_settings")
         .select(
           "letterhead_company_name, letterhead_tagline, letterhead_header, letterhead_footer, letterhead_logo_url, letterhead_show_gst, letterhead_primary_color, letterhead_accent_color, letterhead_signatory_name, letterhead_signatory_designation",
@@ -743,7 +743,7 @@ export function QiEvaluationPage() {
     if (!programmeId || !paperAssetId) {
       return fallbackQuestions("Training");
     }
-    const { data: asset } = await supabase
+    const { data: asset } = await firebaseClient
       .from("programme_training_assets")
       .select("content_json, file_name")
       .eq("id", paperAssetId)
@@ -753,7 +753,7 @@ export function QiEvaluationPage() {
     const json = (asset as { content_json?: unknown } | null)?.content_json;
     const fromAsset = flattenQuestionsFromAsset(json);
     if (fromAsset.length) return fromAsset;
-    const { data: prog } = await supabase
+    const { data: prog } = await firebaseClient
       .from("training_programmes")
       .select("title")
       .eq("id", programmeId)
@@ -777,7 +777,7 @@ export function QiEvaluationPage() {
     }
     setLoadingSendPapers(true);
     try {
-      const { data, error: loadErr } = await supabase
+      const { data, error: loadErr } = await firebaseClient
         .from("programme_training_assets")
         .select("*")
         .eq("programme_id", row.programme_id)
@@ -818,7 +818,7 @@ export function QiEvaluationPage() {
       }
       const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
       const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
-      const { error: updErr } = await supabase
+      const { error: updErr } = await firebaseClient
         .from("trainee_evaluations")
         .update({
           questions,
@@ -833,7 +833,7 @@ export function QiEvaluationPage() {
         return;
       }
 
-      const { data: trainee } = await supabase
+      const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
         .eq("id", row.user_id)
@@ -850,7 +850,7 @@ export function QiEvaluationPage() {
         instructions ? `Instructions: ${instructions}` : "",
       ].filter(Boolean);
 
-      await supabase.from("app_notifications").insert({
+      await firebaseClient.from("app_notifications").insert({
         user_id: row.user_id,
         title: `Question paper: ${row.programme_title}`,
         body: bodyParts.join(" "),
@@ -882,7 +882,7 @@ export function QiEvaluationPage() {
     setError(null);
     setMessage(null);
     setEffectivenessBusyId(row.id);
-    const { error: updErr } = await supabase
+    const { error: updErr } = await firebaseClient
       .from("trainee_evaluations")
       .update({
         effectiveness_rating: rating,
@@ -912,7 +912,7 @@ export function QiEvaluationPage() {
 
     setEffectivenessAiBusy(true);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
+      const { data, error: fnError } = await firebaseClient.functions.invoke<{
         ok?: boolean;
         error?: string;
         ratings?: Array<{
@@ -965,7 +965,7 @@ export function QiEvaluationPage() {
         const row = liveTrainees.find((t) => t.id === item.evaluationId);
         if (!row) continue;
         setEffectivenessBusyId(row.id);
-        const { error: updErr } = await supabase
+        const { error: updErr } = await firebaseClient
           .from("trainee_evaluations")
           .update({
             effectiveness_rating: item.rating,
@@ -1001,7 +1001,7 @@ export function QiEvaluationPage() {
     const userIds = liveTrainees.map((t) => t.user_id);
     if (!userIds.length) return;
 
-    let query = supabase
+    let query = firebaseClient
       .from("certificates")
       .select("*")
       .in("user_id", userIds)
@@ -1721,7 +1721,7 @@ export function QiEvaluationPage() {
       const storagePath = `${row.user_id}/${certId}-${Date.now()}.html`;
       const blob = new Blob([html], { type: "text/html;charset=utf-8" });
 
-      const { error: uploadErr } = await supabase.storage
+      const { error: uploadErr } = await firebaseClient.storage
         .from("certificates")
         .upload(storagePath, blob, {
           contentType: "text/html;charset=utf-8",
@@ -1734,7 +1734,7 @@ export function QiEvaluationPage() {
       }
 
       if (existing) {
-        const { data, error: updErr } = await supabase
+        const { data, error: updErr } = await firebaseClient
           .from("certificates")
           .update({
             title,
@@ -1755,10 +1755,10 @@ export function QiEvaluationPage() {
           [row.user_id]: data as Certificate,
         }));
         if (previousPath && previousPath !== storagePath) {
-          await supabase.storage.from("certificates").remove([previousPath]);
+          await firebaseClient.storage.from("certificates").remove([previousPath]);
         }
       } else {
-        const { data, error: insErr } = await supabase
+        const { data, error: insErr } = await firebaseClient
           .from("certificates")
           .insert({
             id: certId,
@@ -1806,7 +1806,7 @@ export function QiEvaluationPage() {
     });
     let openUrl: string | null = null;
     if (cert.storage_path) {
-      const { data } = await supabase.storage
+      const { data } = await firebaseClient.storage
         .from("certificates")
         .createSignedUrl(cert.storage_path, 60 * 30);
       openUrl = data?.signedUrl ?? null;
@@ -1860,7 +1860,7 @@ export function QiEvaluationPage() {
     setMessage(null);
     setCertBusyId(row.id);
     try {
-      const { data: trainee } = await supabase
+      const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
         .eq("id", row.user_id)
@@ -1869,7 +1869,7 @@ export function QiEvaluationPage() {
         (trainee as Profile | null)?.role === "org_admin"
           ? "/dashboard/organization/certificates"
           : "/dashboard/individual/certificates";
-      const { error: notifyErr } = await supabase
+      const { error: notifyErr } = await firebaseClient
         .from("app_notifications")
         .insert({
           user_id: row.user_id,
@@ -1965,7 +1965,7 @@ export function QiEvaluationPage() {
     setMessage(null);
     setAiEvaluating(true);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
+      const { data, error: fnError } = await firebaseClient.functions.invoke<{
         ok?: boolean;
         error?: string;
         questionEvaluations?: TraineeQuestionEvaluation[];
@@ -2043,7 +2043,7 @@ export function QiEvaluationPage() {
     );
     const max_score = questions.reduce((s, q) => s + (q.marks || 0), 0);
     setBusyId(evaluateRow.id);
-    const { error: updErr } = await supabase
+    const { error: updErr } = await firebaseClient
       .from("trainee_evaluations")
       .update({
         question_evaluations,
@@ -3075,13 +3075,13 @@ export function TraineeEvaluationsPage() {
   async function load() {
     if (!profile) return;
     const [{ data, error: loadErr }, { data: notices }] = await Promise.all([
-      supabase
+      firebaseClient
         .from("trainee_evaluations")
         .select("*")
         .eq("user_id", profile.id)
         .in("status", ["link_sent", "in_progress", "submitted", "evaluated"])
         .order("updated_at", { ascending: false }),
-      supabase
+      firebaseClient
         .from("app_notifications")
         .select("id, title, body, link, metadata")
         .eq("user_id", profile.id)
@@ -3096,14 +3096,13 @@ export function TraineeEvaluationsPage() {
       setSelectedIds([]);
       return;
     }
-    const noticeList =
-      ((notices ?? []) as Array<{
-        id: string;
-        title: string;
-        body: string;
-        link: string | null;
-        metadata: Record<string, unknown> | null;
-      }>) ?? [];
+    const noticeList = (notices ?? []) as Array<{
+      id: string;
+      title: string;
+      body: string;
+      link: string | null;
+      metadata: Record<string, unknown> | null;
+    }>;
     const list = (data ?? []) as TraineeEvaluation[];
     const programmeIds = [
       ...new Set(
@@ -3111,7 +3110,7 @@ export function TraineeEvaluationsPage() {
       ),
     ];
     const { data: progs } = programmeIds.length
-      ? await supabase
+      ? await firebaseClient
           .from("training_programmes")
           .select("id, title")
           .in("id", programmeIds)
@@ -3198,7 +3197,7 @@ export function TraineeEvaluationsPage() {
     const ids = notice.duplicateIds.length
       ? notice.duplicateIds
       : [notice.id];
-    await supabase
+    await firebaseClient
       .from("app_notifications")
       .update({ read_at: new Date().toISOString() })
       .in("id", ids);
@@ -3238,7 +3237,7 @@ export function TraineeEvaluationsPage() {
     }
     setAnswers(map);
     if (row.status === "link_sent") {
-      void supabase
+      void firebaseClient
         .from("trainee_evaluations")
         .update({
           status: "in_progress",
@@ -3259,7 +3258,7 @@ export function TraineeEvaluationsPage() {
       textAnswer: answers[q.id]?.textAnswer,
     }));
     setSaving(true);
-    const { error: updErr } = await supabase
+    const { error: updErr } = await firebaseClient
       .from("trainee_evaluations")
       .update({
         answers: payload,
@@ -3323,7 +3322,7 @@ export function TraineeEvaluationsPage() {
     }
 
     setSubmittingId(row.id);
-    const { error: updErr } = await supabase
+    const { error: updErr } = await firebaseClient
       .from("trainee_evaluations")
       .update({
         status: "submitted",

@@ -1,6 +1,6 @@
 # Quality International Training Platform
 
-Vite + React + TypeScript + Tailwind SPA backed by **Supabase** (Auth, Postgres, Storage) and deployed on **Vercel**.
+Vite + React + TypeScript + Tailwind SPA backed by **Firebase** (Authentication, Cloud Firestore, Cloud Storage, Cloud Functions, Analytics) and deployed on **Firebase Hosting**.
 
 ## Roles
 
@@ -12,67 +12,92 @@ Vite + React + TypeScript + Tailwind SPA backed by **Supabase** (Auth, Postgres,
 
 - QI staff signups (except bootstrap emails) stay **pending** until a super admin approves them as Employee or Trainer.
 - Organization signup creates a tenant + `org_admin` (auto-approved).
-- Org admins invite employees via link; invitees become `org_employee`.
+- Org admins create or invite employees; invitees become `org_employee`.
 - Individual signup joins the Independent Learners org (auto-approved).
-- Bootstrap super admin email (default `amitrajput183@gmail.com`) is seeded in `bootstrap_super_admins`.
+- Bootstrap super admin email (default `qicoding1@gmail.com`) is configured via `VITE_BOOTSTRAP_SUPER_ADMIN_EMAILS` and/or the `bootstrap_super_admins` Firestore collection.
+
+## Firebase Project
+
+- **Project ID:** `training-management-8b88e`
+- **Auth Domain:** `training-management-8b88e.firebaseapp.com`
+- **Storage Bucket:** `training-management-8b88e.firebasestorage.app`
 
 ## Local setup
 
-1. Create a Supabase project (or use an existing one).
+1. In the [Firebase Console](https://console.firebase.google.com/project/training-management-8b88e), enable:
+   - **Authentication** → Sign-in method → **Email/Password**
+   - **Cloud Firestore** (in Production mode)
+   - **Storage** (default bucket `training-management-8b88e.firebasestorage.app`)
+   - **Hosting**
+   - **Functions** (Blaze plan required for Cloud Functions)
 
-2. Run the SQL migration in the Supabase SQL editor (or CLI):
-
-```bash
-# Option A: paste file contents in Dashboard → SQL
-# supabase/migrations/20260712000000_init.sql
-
-# Option B: Supabase CLI
-npx supabase db push
-```
-
-3. In Supabase Auth settings, add redirect URL:
-
-- `http://localhost:3000/auth/callback`
-- Your Vercel URL + `/auth/callback`
-
-4. Copy env and fill keys from Project Settings → API:
+2. Copy environment variables:
 
 ```bash
 cp .env.example .env
 ```
 
-5. Install and run:
+3. Install dependencies (frontend + Cloud Functions):
 
 ```bash
 npm install
+npm --prefix functions install
+```
+
+4. Run the local dev server:
+
+```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+## Deploy on Firebase
 
-## Deploy on Vercel
+1. Install and sign in to the Firebase CLI:
 
-1. Push this repo to GitHub.
-2. Import the project in Vercel (Framework Preset: Vite).
-3. Set environment variables:
+```bash
+npm install -g firebase-tools
+firebase login
+```
 
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
-- `VITE_SITE_URL` (your production URL)
-- `VITE_BOOTSTRAP_SUPER_ADMIN_EMAILS` (optional; DB seed still applies)
+2. Deploy security rules, indexes, Cloud Functions, and Firebase Hosting:
 
-`vercel.json` already rewrites all routes to `index.html` for SPA routing.
+```bash
+# Deploy everything (Hosting + Firestore rules/indexes + Storage rules + Cloud Functions)
+npm run deploy
+
+# Or deploy individually:
+npm run deploy:rules
+npm run deploy:functions
+npm run deploy:hosting
+```
+
+3. Optional Cloud Function secrets (for email & WhatsApp invitations in `sendTrainingInvitation`):
+
+```bash
+firebase functions:secrets:set RESEND_API_KEY
+firebase functions:secrets:set INVITE_FROM_EMAIL
+firebase functions:secrets:set WHATSAPP_ACCESS_TOKEN
+firebase functions:secrets:set WHATSAPP_PHONE_NUMBER_ID
+```
+
+`firebase.json` rewrites all Hosting routes to `/index.html` for SPA routing.
 
 ## Project structure
 
 ```
 src/
-  features/auth/     Auth provider + route guards
+  features/auth/     Firebase Auth provider + route guards
   lib/auth/          Role / portal config
-  lib/supabase/      Client + types
+  lib/firebase/      Firebase config, Firestore/Storage/Functions client, types, provisioning
   pages/             Landing, login, dashboards
   components/        Shell + brand
-supabase/migrations/ Postgres schema, RLS, storage, signup trigger
+functions/
+  src/               12 Firebase Cloud Functions v2 (Node.js 22 + TypeScript + firebase-admin)
+firestore.rules      Role-based Firestore security rules
+firestore.indexes.json
+storage.rules        Firebase Storage rules (org-assets, training-assets, certificates)
+firebase.json        Firebase Hosting, Firestore, Storage, and Functions configuration
+.firebaserc          Default Firebase project alias (training-management-8b88e)
 ```
 
 ## Scripts
@@ -80,5 +105,11 @@ supabase/migrations/ Postgres schema, RLS, storage, signup trigger
 | Command | Description |
 |---------|-------------|
 | `npm run dev` | Vite dev server (port 3000) |
-| `npm run build` | Production build |
+| `npm run build` | Type-check (`tsc -b`) and production build (`dist/`) |
+| `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
+| `npm run lint` | Lint with Oxlint |
 | `npm run preview` | Preview production build |
+| `npm run deploy` | Build and deploy everything to Firebase |
+| `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |
+| `npm run deploy:functions` | Deploy Cloud Functions to Firebase |
+| `npm run deploy:rules` | Deploy Firestore & Storage rules + indexes |

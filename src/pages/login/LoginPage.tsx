@@ -9,7 +9,7 @@ import {
 import { BrandLockup } from "@/components/brand-mark";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { BRAND } from "@/lib/brand";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import {
   LOGIN_ROLES,
   dashboardPathForRole,
@@ -286,7 +286,7 @@ export function LoginPage() {
   const isTrainerPortal = portal === "trainer";
 
   useEffect(() => {
-    void supabase
+    void firebaseClient
       .from("organizations")
       .select("name, contact_email")
       .eq("type", "platform")
@@ -358,16 +358,16 @@ export function LoginPage() {
           return;
         }
 
-        const user = (await supabase.auth.getUser()).data.user;
+        const user = firebaseAuth.currentUser;
         if (!user) {
           setError("Sign-in succeeded but session was not established.");
           return;
         }
 
-        const { data: p, error: profileError } = await supabase
+        const { data: p, error: profileError } = await firebaseClient
           .from("profiles")
           .select("*")
-          .eq("id", user.id)
+          .eq("id", user.uid)
           .maybeSingle();
 
         if (profileError) {
@@ -381,19 +381,19 @@ export function LoginPage() {
         }
         if (p.approval_status === "pending") {
           setError("Your account is pending approval by a super admin.");
-          await supabase.auth.signOut();
+          await firebaseAuth.signOut();
           return;
         }
         if (p.approval_status === "rejected") {
           setError("Your account was rejected.");
-          await supabase.auth.signOut();
+          await firebaseAuth.signOut();
           return;
         }
 
         const allowed = roleConfigMap[activePortal].allowedAppRoles;
         if (!allowed.includes(p.role)) {
           setError("You are not authorized for this login portal.");
-          await supabase.auth.signOut();
+          await firebaseAuth.signOut();
           return;
         }
 
@@ -401,7 +401,7 @@ export function LoginPage() {
           setError(
             "Trainers must use Trainer Login. Open Login → Trainer Login from the home page.",
           );
-          await supabase.auth.signOut();
+          await firebaseAuth.signOut();
           return;
         }
 
@@ -433,12 +433,12 @@ export function LoginPage() {
         }
         setMessage(result.message ?? "Account created.");
         if (result.message?.includes("signed in")) {
-          const user = (await supabase.auth.getUser()).data.user;
+          const user = firebaseAuth.currentUser;
           if (user) {
-            const { data: p } = await supabase
+            const { data: p } = await firebaseClient
               .from("profiles")
               .select("*")
-              .eq("id", user.id)
+              .eq("id", user.uid)
               .maybeSingle();
             if (p) {
               navigate(dashboardPathForRole(p.role));

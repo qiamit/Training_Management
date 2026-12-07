@@ -1,0 +1,297 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function myProfilePath() {
+      return /databases/$(database)/documents/profiles/$(request.auth.uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(myProfilePath());
+    }
+
+    function myProfile() {
+      return get(myProfilePath()).data;
+    }
+
+    function isActiveApproved() {
+      return hasProfile()
+        && myProfile().approval_status == 'approved'
+        && myProfile().is_active == true;
+    }
+
+    function isSuperAdmin() {
+      return isActiveApproved() && myProfile().role == 'super_admin';
+    }
+
+    function isQiStaff() {
+      return isActiveApproved()
+        && myProfile().role in ['super_admin', 'trainer', 'employee'];
+    }
+
+    function isOrgAdmin() {
+      return isActiveApproved() && myProfile().role == 'org_admin';
+    }
+
+    function myOrgId() {
+      return hasProfile() ? myProfile().org_id : null;
+    }
+
+    // Bootstrap super admin email list
+    match /bootstrap_super_admins/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // Organizations
+    match /organizations/{orgId} {
+      allow read: if isSignedIn() || resource.data.type == 'platform';
+      allow create: if isSignedIn();
+      allow update: if isQiStaff()
+        || (isOrgAdmin() && myOrgId() == orgId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Profiles (doc ID == Firebase Auth UID)
+    match /profiles/{uid} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid
+        || isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        || resource.data.role in ['trainer', 'super_admin', 'employee']
+      );
+      allow create: if isSignedIn() && (
+        request.auth.uid == uid
+        || isQiStaff()
+        || isOrgAdmin()
+      );
+      allow update: if isSignedIn() && (
+        isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId() && resource.data.role == 'org_employee')
+        || (
+          request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.approval_status == resource.data.approval_status
+          && request.resource.data.org_id == resource.data.org_id
+          && request.resource.data.is_active == resource.data.is_active
+        )
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Organization invites
+    match /org_invites/{inviteId} {
+      allow read: if isSignedIn();
+      allow create: if isQiStaff()
+        || (isOrgAdmin() && request.resource.data.org_id == myOrgId());
+      allow update: if isSignedIn();
+      allow delete: if isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId());
+    }
+
+    // Organization accreditations
+    match /org_accreditations/{docId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.org_id == myOrgId()
+      );
+      allow create, update, delete: if isQiStaff()
+        || (isOrgAdmin() && (
+          (resource != null && resource.data.org_id == myOrgId())
+          || request.resource.data.org_id == myOrgId()
+        ));
+    }
+
+    // Learner profile educations & skills
+    match /learner_educations/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+        || isOrgAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+      allow update, delete: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+    }
+
+    match /learner_skills/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+        || isOrgAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+      allow update, delete: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+    }
+
+    // Training programmes (publicly readable for upcoming catalogue + authenticated users)
+    match /training_programmes/{programmeId} {
+      allow read: if true;
+      allow create: if isQiStaff() || isOrgAdmin() || isActiveApproved();
+      allow update, delete: if isQiStaff()
+        || (isOrgAdmin() && resource.data.submitted_by_org_id == myOrgId())
+        || (isSignedIn() && resource.data.submitted_by_user_id == request.auth.uid);
+    }
+
+    // Programme training assets
+    match /programme_training_assets/{assetId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isQiStaff();
+    }
+
+    // Training sessions
+    match /training_sessions/{sessionId} {
+      allow read: if true;
+      allow create, update, delete: if isQiStaff();
+    }
+
+    // Programme assignments
+    match /programme_assignments/{assignmentId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.org_id == myOrgId()
+        || resource.data.user_id == request.auth.uid
+      );
+      allow create, update, delete: if isQiStaff();
+    }
+
+    // Training requests
+    match /training_requests/{requestId} {
+      allow read: if true;
+      allow create: if isSignedIn();
+      allow update: if isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        || (isSignedIn() && resource.data.requested_by == request.auth.uid);
+      allow delete: if isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        || (isSignedIn() && resource.data.requested_by == request.auth.uid);
+    }
+
+    // Enrollments
+    match /enrollments/{enrollmentId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || isOrgAdmin()
+      );
+      allow create: if isQiStaff()
+        || (isSignedIn() && request.resource.data.user_id == request.auth.uid)
+        || isOrgAdmin();
+      allow update, delete: if isQiStaff() || isOrgAdmin();
+    }
+
+    // Assessments & attempts
+    match /assessments/{assessmentId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isQiStaff();
+    }
+
+    match /assessment_attempts/{attemptId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || isOrgAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+      allow update, delete: if isQiStaff();
+    }
+
+    // Trainee evaluations
+    match /trainee_evaluations/{evalId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || isOrgAdmin()
+      );
+      allow create: if isQiStaff();
+      allow update: if isQiStaff()
+        || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow delete: if isQiStaff();
+    }
+
+    // Certificates
+    match /certificates/{certId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || isOrgAdmin()
+      );
+      allow create, update, delete: if isQiStaff();
+    }
+
+    // Invoices
+    match /invoices/{invoiceId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+      );
+      allow create, update: if isQiStaff()
+        || (isOrgAdmin() && request.resource.data.org_id == myOrgId())
+        || (isSignedIn() && request.resource.data.user_id == request.auth.uid);
+      allow delete: if isQiStaff();
+    }
+
+    // Training participant payments
+    match /training_participant_payments/{paymentId} {
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || resource.data.user_id == request.auth.uid
+        || isOrgAdmin()
+      );
+      allow create, update: if isQiStaff()
+        || isOrgAdmin()
+        || (isSignedIn() && (
+          (resource != null && resource.data.user_id == request.auth.uid)
+          || request.resource.data.user_id == request.auth.uid
+        ));
+      allow delete: if isQiStaff();
+    }
+
+    // App notifications
+    match /app_notifications/{notifId} {
+      allow read: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+      allow create: if isSignedIn();
+      allow update, delete: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid
+        || isQiStaff()
+      );
+    }
+
+    // Company settings (readable by authenticated users for bank details & letterhead; writable by QI staff)
+    match /company_settings/{settingId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isQiStaff();
+    }
+
+    // Company AI providers & skills (QI staff only)
+    match /company_ai_providers/{docId} {
+      allow read, create, update, delete: if isQiStaff();
+    }
+
+    match /company_ai_skills/{docId} {
+      allow read, create, update, delete: if isQiStaff();
+    }
+  }
+}

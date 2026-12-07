@@ -7,9 +7,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Session, User } from "@supabase/supabase-js";
-import { supabase, siteUrl } from "@/lib/supabase/client";
-import type { AppRole, Profile } from "@/lib/supabase/types";
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  type User,
+} from "firebase/auth";
+import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
+import { bootstrapSuperAdminEmails } from "@/lib/firebase/config";
+import { provisionUserProfile } from "@/lib/firebase/auth-provisioning";
+import type { AppRole, Profile } from "@/lib/firebase/types";
 import {
   effectiveQiMode,
   dashboardPathForRole,
@@ -18,8 +26,12 @@ import {
   roleConfigMap,
 } from "@/lib/auth/roles";
 
+export type AuthSession = {
+  user: User;
+};
+
 type AuthContextValue = {
-  session: Session | null;
+  session: AuthSession | null;
   user: User | null;
   profile: Profile | null;
   qiMode: QiWorkspaceMode;
@@ -39,7 +51,7 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function fetchProfile(userId: string): Promise<Profile | null> {
-  const { data, error } = await supabase
+  const { data, error } = await firebaseClient
     .from("profiles")
     .select("*")
     .eq("id", userId)
@@ -52,11 +64,16 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [preferredQiMode, setPreferredQiMode] =
     useState<QiWorkspaceMode>("admin");
   const [loading, setLoading] = useState(true);
+
+  const session = useMemo<AuthSession | null>(
+    () => (user ? { user } : null),
+    [user],
+  );
 
   const qiMode = effectiveQiMode(profile?.role, preferredQiMode);
   const isTrainerView = qiMode === "trainer";
@@ -90,12 +107,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshProfile = useCallback(async () => {
-    const userId = (await supabase.auth.getUser()).data.user?.id;
-    if (!userId) {
+    const current = firebaseAuth.currentUser;
+    if (!current) {
       setProfile(null);
       return null;
     }
-    const next = await fetchProfile(userId);
+    let next = await fetchProfile(current.uid);
+    if (
+      !next &&
+      current.email &&
+      bootstrapSuperAdminEmails.includes(current.email.trim().toLowerCase())
+    ) {
+      try {
+        next = await provisionUserProfile(current.uid, current.email, {
+          portal: "quality-international",
+          full_name: current.displayName || "Super Admin",
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
     setProfile(next);
     return next;
   }, []);
@@ -103,47 +134,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (nextUser) => {
       if (!mounted) return;
-      setSession(data.session);
-      if (data.session?.user) {
-        void fetchProfile(data.session.user.id).then((p) => {
+      setUser(nextUser);
+      if (nextUser) {
+        void fetchProfile(nextUser.uid).then(async (p) => {
+          let resolved = p;
+          if (
+            !resolved &&
+            nextUser.email &&
+            bootstrapSuperAdminEmails.includes(
+              nextUser.email.trim().toLowerCase(),
+            )
+          ) {
+            try {
+              resolved = await provisionUserProfile(
+                nextUser.uid,
+                nextUser.email,
+                {
+                  portal: "quality-international",
+                  full_name: nextUser.displayName || "Super Admin",
+                },
+              );
+            } catch (err) {
+              console.error(err);
+            }
+          }
           if (mounted) {
-            setProfile(p);
+            setProfile(resolved);
             setLoading(false);
           }
         });
       } else {
-        setLoading(false);
-      }
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
-      setSession(next);
-      if (next?.user) {
-        void fetchProfile(next.user.id).then((p) => {
-          if (mounted) setProfile(p);
-        });
-      } else {
         setProfile(null);
+        setLoading(false);
       }
     });
 
     return () => {
       mounted = false;
-      sub.subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) return { error: error.message };
-    await refreshProfile();
-    return {};
-  }, [refreshProfile]);
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      try {
+        await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
+        await refreshProfile();
+        return {};
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error ? err.message : "Failed to sign in.",
+        };
+      }
+    },
+    [refreshProfile],
+  );
 
   const signUp = useCallback(
     async (portal: LoginRole, form: Record<string, string>) => {
@@ -159,54 +207,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: "Password must be at least 8 characters." };
       }
 
-      const metadata: Record<string, string> = {
-        portal,
-        full_name: form.fullName ?? "",
-        designation: form.designation ?? "",
-        mobile: form.mobile ?? "",
-        city: form.city ?? "",
-        country: form.country ?? "",
-        organization_name: form.organizationName ?? "",
-        industry: form.industry ?? "",
-        employee_count: form.employeeCount ?? "",
-        occupation: form.occupation ?? "",
-        qualification: form.qualification ?? "",
-        date_of_birth: form.dateOfBirth ?? "",
-        invite_token: form.inviteToken ?? "",
-        gst_number: form.gstNumber ?? "",
-        address: form.address ?? "",
-        pin_code: form.pinCode ?? "",
-        state: form.state ?? "",
-      };
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          firebaseAuth,
+          email,
+          password,
+        );
 
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: metadata,
-          emailRedirectTo: `${siteUrl}/auth/callback`,
-        },
-      });
+        const createdProfile = await provisionUserProfile(
+          cred.user.uid,
+          email,
+          {
+            portal,
+            full_name: form.fullName ?? "",
+            designation: form.designation ?? "",
+            mobile: form.mobile ?? "",
+            city: form.city ?? "",
+            country: form.country ?? "",
+            organization_name: form.organizationName ?? "",
+            industry: form.industry ?? "",
+            employee_count: form.employeeCount ?? "",
+            occupation: form.occupation ?? "",
+            qualification: form.qualification ?? "",
+            date_of_birth: form.dateOfBirth ?? "",
+            invite_token: form.inviteToken ?? "",
+            gst_number: form.gstNumber ?? "",
+            address: form.address ?? "",
+            pin_code: form.pinCode ?? "",
+            state: form.state ?? "",
+          },
+        );
 
-      if (error) return { error: error.message };
+        setProfile(createdProfile);
 
-      if (data.session) {
-        await refreshProfile();
+        if (createdProfile.approval_status === "pending") {
+          await firebaseSignOut(firebaseAuth);
+          setProfile(null);
+          return {
+            message:
+              "Account created. Your account is pending approval by a super admin.",
+          };
+        }
+
         return { message: "Account created. You are signed in." };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error ? err.message : "Could not create account.",
+        };
       }
-
-      return {
-        message:
-          "Account created. Check your email to verify, then sign in.",
-      };
     },
-    [refreshProfile],
+    [],
   );
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    await firebaseSignOut(firebaseAuth);
     setProfile(null);
-    setSession(null);
+    setUser(null);
   }, []);
 
   const assertPortalAccess = useCallback(
@@ -233,7 +290,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
-      user: session?.user ?? null,
+      user,
       profile,
       qiMode,
       setQiMode,
@@ -247,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [
       session,
+      user,
       profile,
       qiMode,
       setQiMode,
@@ -275,5 +333,9 @@ export function useRequireAuth(portal?: LoginRole) {
     portal && auth.profile && !auth.loading
       ? auth.assertPortalAccess(portal)
       : null;
-  return { ...auth, gateError, homePath: auth.profile ? dashboardPathForRole(auth.profile.role) : "/" };
+  return {
+    ...auth,
+    gateError,
+    homePath: auth.profile ? dashboardPathForRole(auth.profile.role) : "/",
+  };
 }

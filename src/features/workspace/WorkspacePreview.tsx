@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useAuth } from "@/features/auth/AuthProvider";
 
-import type { Profile } from "@/lib/supabase/types";
+import type { Profile } from "@/lib/firebase/types";
 
 export type WorkspacePreviewState =
   | {

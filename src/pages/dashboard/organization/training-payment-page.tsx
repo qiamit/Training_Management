@@ -10,14 +10,14 @@ import {
   useWorkspaceReadOnly,
   useWorkspaceScopedProfile as useAuth,
 } from "@/features/workspace/WorkspacePreview";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Invoice,
   Profile,
   TrainingParticipantPayment,
   TrainingParticipantPaymentStatus,
   TrainingRequest,
-} from "@/lib/supabase/types";
+} from "@/lib/firebase/types";
 
 type BankDetails = {
   bank_name: string | null;
@@ -130,13 +130,13 @@ export function OrgTrainingPaymentPage() {
     try {
       const [{ data: requests, error: reqErr }, { data: bankRows, error: bankErr }] =
         await Promise.all([
-          supabase
+          firebaseClient
             .from("training_requests")
             .select("*")
             .eq("org_id", profile.org_id)
             .in("status", ["approved", "hold", "scheduled", "completed"])
             .order("updated_at", { ascending: false }),
-          supabase.rpc("get_platform_bank_details"),
+          firebaseClient.rpc("get_platform_bank_details"),
         ]);
       if (reqErr) throw new Error(reqErr.message);
       if (bankErr) throw new Error(bankErr.message);
@@ -161,19 +161,19 @@ export function OrgTrainingPaymentPage() {
 
       const [{ data: payments }, { data: programmes }, { data: invoices }] =
         await Promise.all([
-          supabase
+          firebaseClient
             .from("training_participant_payments")
             .select("*")
             .in("training_request_id", requestIds),
           programmeIds.length
-            ? supabase
+            ? firebaseClient
                 .from("training_programmes")
                 .select("id, title")
                 .in("id", programmeIds)
             : Promise.resolve({
                 data: [] as Array<{ id: string; title: string }>,
               }),
-          supabase
+          firebaseClient
             .from("invoices")
             .select("id, invoice_number, training_request_id, amount_cents, status")
             .eq("org_id", profile.org_id)
@@ -205,7 +205,7 @@ export function OrgTrainingPaymentPage() {
 
       const userIds = [...new Set(paymentList.map((p) => p.user_id))];
       const { data: people } = userIds.length
-        ? await supabase
+        ? await firebaseClient
             .from("profiles")
             .select("id, full_name, email")
             .in("id", userIds)
@@ -357,7 +357,7 @@ export function OrgTrainingPaymentPage() {
       const now = new Date().toISOString();
       const notes = updateNotes.trim() || null;
       for (const target of targets) {
-        const { error: updErr } = await supabase
+        const { error: updErr } = await firebaseClient
           .from("training_participant_payments")
           .update({
             payment_status: updateStatus,

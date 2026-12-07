@@ -20,7 +20,7 @@ import {
   triggerBlobDownload,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Assessment,
   AssessmentAttempt,
@@ -35,7 +35,7 @@ import type {
   TrainingProgramme,
   TrainingRequest,
   TrainingSession,
-} from "@/lib/supabase/types";
+} from "@/lib/firebase/types";
 
 export function IndividualOverviewPage() {
   const { profile } = useAuth();
@@ -52,24 +52,24 @@ export function IndividualOverviewPage() {
     if (!profile) return;
     void (async () => {
       const [enr, attempts, certs, ongoingReq, evals] = await Promise.all([
-        supabase
+        firebaseClient
           .from("enrollments")
           .select("id", { count: "exact", head: true })
           .eq("user_id", profile.id),
-        supabase
+        firebaseClient
           .from("assessment_attempts")
           .select("id", { count: "exact", head: true })
           .eq("user_id", profile.id),
-        supabase
+        firebaseClient
           .from("certificates")
           .select("id", { count: "exact", head: true })
           .eq("user_id", profile.id),
-        supabase
+        firebaseClient
           .from("training_requests")
           .select("id", { count: "exact", head: true })
           .contains("employee_ids", [profile.id])
           .in("status", ["approved", "hold", "scheduled"]),
-        supabase
+        firebaseClient
           .from("trainee_evaluations")
           .select("id", { count: "exact", head: true })
           .eq("user_id", profile.id)
@@ -132,12 +132,12 @@ export function IndividualTrainingPlanPage() {
   async function loadPlanData() {
     if (!profile) return;
     const [reqs, progs] = await Promise.all([
-      supabase
+      firebaseClient
         .from("training_requests")
         .select("*")
         .eq("requested_by", profile.id)
         .order("created_at", { ascending: false }),
-      supabase
+      firebaseClient
         .from("training_programmes")
         .select("id, title")
         .eq("status", "published")
@@ -219,7 +219,7 @@ export function IndividualTrainingPlanPage() {
     if (!ok) return;
     setMessage(null);
     setError(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_requests")
       .delete()
       .eq("id", request.id);
@@ -251,7 +251,7 @@ export function IndividualTrainingPlanPage() {
     setSubmitting(true);
     try {
       if (editingRequestId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("training_requests")
           .update({
             programme_id: reqForm.programme_id,
@@ -267,7 +267,7 @@ export function IndividualTrainingPlanPage() {
         }
         setMessage("Training request updated.");
       } else {
-        const { error: err } = await supabase.from("training_requests").insert({
+        const { error: err } = await firebaseClient.from("training_requests").insert({
           org_id: profile.org_id,
           programme_id: reqForm.programme_id,
           title: `Request: ${programme?.title ?? "Training"}`,
@@ -552,7 +552,7 @@ export function IndividualProgrammeRequestPage() {
 
   async function loadSubmitted() {
     if (!profile?.id) return;
-    const { data } = await supabase
+    const { data } = await firebaseClient
       .from("training_programmes")
       .select("*")
       .eq("submitted_by_user_id", profile.id)
@@ -627,7 +627,7 @@ export function IndividualProgrammeRequestPage() {
     if (!ok) return;
     setError(null);
     setMessage(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("training_programmes")
       .delete()
       .eq("id", programme.id);
@@ -666,7 +666,7 @@ export function IndividualProgrammeRequestPage() {
     setProgrammeSubmitting(true);
     try {
       if (editingProgrammeId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("training_programmes")
           .update(payload)
           .eq("id", editingProgrammeId);
@@ -676,7 +676,7 @@ export function IndividualProgrammeRequestPage() {
         }
         setMessage("Programme updated.");
       } else {
-        const { error: err } = await supabase.from("training_programmes").insert({
+        const { error: err } = await firebaseClient.from("training_programmes").insert({
           ...payload,
           submitted_by_user_id: profile.id,
           submitted_by_org_id: null,
@@ -1064,23 +1064,23 @@ export function IndividualAssignedTrainingsPage() {
         { data: requestRows },
         { data: notices },
       ] = await Promise.all([
-        supabase
+        firebaseClient
           .from("enrollments")
           .select("*")
           .eq("user_id", profile.id)
           .in("status", ["enrolled", "attended"]),
-        supabase
+        firebaseClient
           .from("programme_assignments")
           .select("*")
           .eq("user_id", profile.id)
           .eq("status", "active"),
-        supabase
+        firebaseClient
           .from("training_requests")
           .select("*")
           .contains("employee_ids", [profile.id])
           .in("status", ["approved", "hold", "scheduled", "completed"])
           .order("updated_at", { ascending: false }),
-        supabase
+        firebaseClient
           .from("app_notifications")
           .select("id, kind, title, body, link, metadata, created_at, read_at")
           .eq("user_id", profile.id)
@@ -1095,24 +1095,23 @@ export function IndividualAssignedTrainingsPage() {
           .limit(100),
       ]);
 
-      const noticeList =
-        ((notices ?? []) as Array<{
-          id: string;
-          kind: string;
-          title: string;
-          body: string;
-          link: string | null;
-          metadata: Record<string, unknown> | null;
-          created_at: string | null;
-          read_at: string | null;
-        }>) ?? [];
+      const noticeList = (notices ?? []) as Array<{
+        id: string;
+        kind: string;
+        title: string;
+        body: string;
+        link: string | null;
+        metadata: Record<string, unknown> | null;
+        created_at: string | null;
+        read_at: string | null;
+      }>;
 
       // Assignment banners are informational only — keep table rows clean.
       const assignmentIds = noticeList
         .filter((n) => n.kind === "training_assignment" && !n.read_at)
         .map((n) => n.id);
       if (assignmentIds.length > 0) {
-        void supabase
+        void firebaseClient
           .from("app_notifications")
           .update({ read_at: new Date().toISOString() })
           .in("id", assignmentIds);
@@ -1144,10 +1143,10 @@ export function IndividualAssignedTrainingsPage() {
 
       const [{ data: sessions }, { data: programmes }] = await Promise.all([
         sessionIds.length
-          ? supabase.from("training_sessions").select("*").in("id", sessionIds)
+          ? firebaseClient.from("training_sessions").select("*").in("id", sessionIds)
           : Promise.resolve({ data: [] as TrainingSession[] }),
         programmeIds.length
-          ? supabase
+          ? firebaseClient
               .from("training_programmes")
               .select("id, title")
               .in("id", programmeIds)
@@ -1352,7 +1351,7 @@ export function IndividualAssignedTrainingsPage() {
 
   async function dismissInvitation(noticeId: string) {
     const readAt = new Date().toISOString();
-    await supabase
+    await firebaseClient
       .from("app_notifications")
       .update({ read_at: readAt })
       .eq("id", noticeId);
@@ -1659,22 +1658,22 @@ export function IndividualCompletedTrainingsPage() {
         { data: certificates },
         { data: requestRows },
       ] = await Promise.all([
-        supabase
+        firebaseClient
           .from("enrollments")
           .select("*")
           .eq("user_id", profile.id)
           .eq("status", "completed"),
-        supabase
+        firebaseClient
           .from("enrollments")
           .select("session_id")
           .eq("user_id", profile.id)
           .in("status", ["enrolled", "attended"]),
-        supabase
+        firebaseClient
           .from("certificates")
           .select("*")
           .eq("user_id", profile.id)
           .order("issued_at", { ascending: false }),
-        supabase
+        firebaseClient
           .from("training_requests")
           .select("*")
           .contains("employee_ids", [profile.id])
@@ -1714,10 +1713,10 @@ export function IndividualCompletedTrainingsPage() {
 
       const [{ data: sessions }, { data: programmes }] = await Promise.all([
         sessionIds.length
-          ? supabase.from("training_sessions").select("*").in("id", sessionIds)
+          ? firebaseClient.from("training_sessions").select("*").in("id", sessionIds)
           : Promise.resolve({ data: [] as TrainingSession[] }),
         programmeIds.length
-          ? supabase
+          ? firebaseClient
               .from("training_programmes")
               .select("id, title")
               .in("id", programmeIds)
@@ -1894,7 +1893,7 @@ export function IndividualAssessmentsPage() {
 
   async function load() {
     if (!profile) return;
-    const { data: enrollments } = await supabase
+    const { data: enrollments } = await firebaseClient
       .from("enrollments")
       .select("session_id")
       .eq("user_id", profile.id);
@@ -1905,8 +1904,8 @@ export function IndividualAssessmentsPage() {
       return;
     }
     const [{ data: a }, { data: t }] = await Promise.all([
-      supabase.from("assessments").select("*").in("session_id", sessionIds),
-      supabase
+      firebaseClient.from("assessments").select("*").in("session_id", sessionIds),
+      firebaseClient
         .from("assessment_attempts")
         .select("*")
         .eq("user_id", profile.id),
@@ -1926,13 +1925,13 @@ export function IndividualAssessmentsPage() {
     const passed = score >= assessment.passing_score;
     const existing = attempts.find((x) => x.assessment_id === assessment.id);
     if (existing) {
-      const { error } = await supabase
+      const { error } = await firebaseClient
         .from("assessment_attempts")
         .update({ score, passed, submitted_at: new Date().toISOString() })
         .eq("id", existing.id);
       if (error) setMessage(error.message);
     } else {
-      const { error } = await supabase.from("assessment_attempts").insert({
+      const { error } = await firebaseClient.from("assessment_attempts").insert({
         assessment_id: assessment.id,
         user_id: profile.id,
         score,
@@ -2022,7 +2021,7 @@ export function IndividualCertificatesPage() {
 
   useEffect(() => {
     if (!profile) return;
-    void supabase
+    void firebaseClient
       .from("certificates")
       .select("*")
       .eq("user_id", profile.id)
@@ -2054,7 +2053,7 @@ export function IndividualCertificatesPage() {
     if (!cert.storage_path) {
       throw new Error("Certificate file is not available.");
     }
-    const { data, error: urlErr } = await supabase.storage
+    const { data, error: urlErr } = await firebaseClient.storage
       .from("certificates")
       .createSignedUrl(cert.storage_path, 60 * 30);
     if (urlErr || !data?.signedUrl) {
@@ -2068,7 +2067,7 @@ export function IndividualCertificatesPage() {
     setError(null);
     setDetailBusyId(cert.id);
     try {
-      let evalQuery = supabase
+      let evalQuery = firebaseClient
         .from("trainee_evaluations")
         .select("*")
         .eq("user_id", profile.id)
@@ -2089,7 +2088,7 @@ export function IndividualCertificatesPage() {
 
       // Fallback: same programme title if ids were not linked on certificate
       if (!evaluation && cert.programme_id == null) {
-        const { data: allEvals } = await supabase
+        const { data: allEvals } = await firebaseClient
           .from("trainee_evaluations")
           .select("*")
           .eq("user_id", profile.id)
@@ -2103,7 +2102,7 @@ export function IndividualCertificatesPage() {
       let trainerName: string | null = null;
 
       if (evaluation?.training_request_id) {
-        const { data: req } = await supabase
+        const { data: req } = await firebaseClient
           .from("training_requests")
           .select("*")
           .eq("id", evaluation.training_request_id)
@@ -2113,7 +2112,7 @@ export function IndividualCertificatesPage() {
 
       if (evaluation?.programme_id || cert.programme_id) {
         const progId = evaluation?.programme_id || cert.programme_id;
-        const { data: prog } = await supabase
+        const { data: prog } = await firebaseClient
           .from("training_programmes")
           .select("id, title")
           .eq("id", progId!)
@@ -2124,7 +2123,7 @@ export function IndividualCertificatesPage() {
       }
 
       if (request?.trainer_id) {
-        const { data: trainer } = await supabase
+        const { data: trainer } = await firebaseClient
           .from("profiles")
           .select("full_name, email")
           .eq("id", request.trainer_id)
@@ -2669,12 +2668,12 @@ export function IndividualProfilePage() {
 
   async function loadEducationSkills(userId: string) {
     const [eduRes, skillRes] = await Promise.all([
-      supabase
+      firebaseClient
         .from("learner_educations")
         .select("*")
         .eq("user_id", userId)
         .order("created_at", { ascending: false }),
-      supabase
+      firebaseClient
         .from("learner_skills")
         .select("*")
         .eq("user_id", userId)
@@ -2713,7 +2712,7 @@ export function IndividualProfilePage() {
 
     setSaving(true);
     try {
-      const { error: err } = await supabase
+      const { error: err } = await firebaseClient
         .from("profiles")
         .update({
           full_name: form.fullName.trim(),
@@ -2803,7 +2802,7 @@ export function IndividualProfilePage() {
         grade: eduForm.grade.trim() || null,
       };
       if (editingEduId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("learner_educations")
           .update(payload)
           .eq("id", editingEduId);
@@ -2813,7 +2812,7 @@ export function IndividualProfilePage() {
         }
         setMessage("Education updated.");
       } else {
-        const { error: err } = await supabase.from("learner_educations").insert({
+        const { error: err } = await firebaseClient.from("learner_educations").insert({
           ...payload,
           user_id: profile.id,
         });
@@ -2837,7 +2836,7 @@ export function IndividualProfilePage() {
     const ok = window.confirm(`Delete education "${row.degree}"?`);
     if (!ok) return;
     setError(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("learner_educations")
       .delete()
       .eq("id", row.id);
@@ -2864,7 +2863,7 @@ export function IndividualProfilePage() {
         proficiency: skillForm.proficiency,
       };
       if (editingSkillId) {
-        const { error: err } = await supabase
+        const { error: err } = await firebaseClient
           .from("learner_skills")
           .update(payload)
           .eq("id", editingSkillId);
@@ -2874,7 +2873,7 @@ export function IndividualProfilePage() {
         }
         setMessage("Skill updated.");
       } else {
-        const { error: err } = await supabase.from("learner_skills").insert({
+        const { error: err } = await firebaseClient.from("learner_skills").insert({
           ...payload,
           user_id: profile.id,
         });
@@ -2898,7 +2897,7 @@ export function IndividualProfilePage() {
     const ok = window.confirm(`Delete skill "${row.skill_name}"?`);
     if (!ok) return;
     setError(null);
-    const { error: err } = await supabase
+    const { error: err } = await firebaseClient
       .from("learner_skills")
       .delete()
       .eq("id", row.id);

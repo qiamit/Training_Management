@@ -1,4 +1,4 @@
-import type { AppRole } from "@/lib/supabase/types";
+import type { AppRole } from "@/lib/firebase/types";
 import type { DashboardNavItem } from "@/components/dashboard-shell";
 import { BRAND } from "@/lib/brand";
 

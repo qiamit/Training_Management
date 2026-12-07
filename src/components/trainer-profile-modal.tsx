@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseClient } from "@/lib/firebase/client";
 
 export type TrainerProfile = {
   id: string;
@@ -44,7 +44,7 @@ export function TrainerProfileModal({
     }
     let active = true;
     setLoading(true);
-    void supabase
+    void firebaseClient
       .rpc("get_trainer_profile", { p_trainer_id: trainerId })
       .then(({ data }) => {
         if (!active) return;

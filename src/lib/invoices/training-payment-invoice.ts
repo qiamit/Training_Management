@@ -1,5 +1,5 @@
-import { supabase } from "@/lib/supabase/client";
-import type { Invoice } from "@/lib/supabase/types";
+import { firebaseClient } from "@/lib/firebase/client";
+import type { Invoice } from "@/lib/firebase/types";
 
 export type CreateTrainingInvoiceInput = {
   trainingRequestId: string;
@@ -28,7 +28,7 @@ export async function ensureTrainingPaymentInvoice(
 ): Promise<Invoice | null> {
   if (input.amountCents <= 0) return null;
 
-  let existingQuery = supabase
+  let existingQuery = firebaseClient
     .from("invoices")
     .select("*")
     .eq("training_request_id", input.trainingRequestId);
@@ -48,7 +48,7 @@ export async function ensureTrainingPaymentInvoice(
       row.amount_cents !== input.amountCents ||
       row.status !== "paid"
     ) {
-      const { data: updated, error: updErr } = await supabase
+      const { data: updated, error: updErr } = await firebaseClient
         .from("invoices")
         .update({
           amount_cents: input.amountCents,
@@ -66,7 +66,7 @@ export async function ensureTrainingPaymentInvoice(
   }
 
   const title = input.programmeTitle?.trim() || "Training";
-  const { data, error } = await supabase
+  const { data, error } = await firebaseClient
     .from("invoices")
     .insert({
       invoice_number: buildInvoiceNumber(input.trainingCode),

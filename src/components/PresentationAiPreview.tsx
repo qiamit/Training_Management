@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/lib/supabase/client";
-import type { ProgrammeTrainingAsset } from "@/lib/supabase/types";
+import { firebaseClient } from "@/lib/firebase/client";
+import type { ProgrammeTrainingAsset } from "@/lib/firebase/types";
 
 export type SlideChartPoint = { label: string; value: number };
 export type SlideCard = { title: string; text: string; icon?: string };
@@ -620,7 +620,7 @@ export function PresentationAiPreview({
     setError(null);
     setMessage(null);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke<{
+      const { data, error: fnError } = await firebaseClient.functions.invoke<{
         ok?: boolean;
         error?: string;
         asset?: ProgrammeTrainingAsset;
