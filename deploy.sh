@@ -11,6 +11,12 @@ echo "=================================================="
 
 git pull origin master || true
 
+if command -v firebase >/dev/null 2>&1; then
+  FIREBASE_CMD="firebase"
+else
+  FIREBASE_CMD="npx --yes firebase-tools"
+fi
+
 echo ""
 echo "[1/5] Installing frontend & Cloud Functions dependencies..."
 npm install
@@ -22,18 +28,24 @@ npm run build
 npm run build:functions
 
 echo ""
-echo "[3/5] Signing in to Firebase CLI..."
-npx --yes firebase-tools login --no-localhost
+echo "[3/5] Checking Firebase authentication..."
+if [ "${CLOUD_SHELL:-}" = "true" ]; then
+  echo "Detected Google Cloud Shell (pre-authenticated) — skipping manual login."
+elif ${FIREBASE_CMD} projects:list >/dev/null 2>&1; then
+  echo "Already authenticated with Firebase CLI."
+else
+  ${FIREBASE_CMD} login --no-localhost
+fi
 
 echo ""
 echo "[4/5] Deploying Hosting, Firestore rules/indexes, and Storage rules..."
-npx --yes firebase-tools deploy \
+${FIREBASE_CMD} deploy \
   --only hosting,firestore,storage \
   --project "${PROJECT_ID}"
 
 echo ""
 echo "[4b/5] Deploying Cloud Functions (requires Blaze plan)..."
-if ! npx --yes firebase-tools deploy --only functions --project "${PROJECT_ID}"; then
+if ! ${FIREBASE_CMD} deploy --only functions --project "${PROJECT_ID}"; then
   echo "Note: Cloud Functions deploy skipped/failed (check Blaze plan in Firebase Console)."
 fi
 
