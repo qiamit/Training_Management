@@ -341,7 +341,7 @@ export function LandingPage() {
             }}
             aria-hidden="true"
           />
-          <div className="relative z-10 flex min-h-0 flex-col overflow-visible xl:h-full xl:overflow-hidden">
+          <div className="relative z-10 flex min-h-0 flex-col overflow-visible xl:h-full xl:overflow-y-auto">
             <section
               id="about"
               className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-5 py-5 sm:px-7 xl:gap-2.5 xl:px-6 xl:py-4"
@@ -631,7 +631,7 @@ export function LandingPage() {
             }}
             aria-hidden="true"
           />
-          <div className="relative z-10 flex min-h-0 flex-col gap-5 overflow-visible px-5 py-7 sm:px-7 xl:h-full xl:gap-3 xl:overflow-hidden xl:px-6 xl:py-5">
+          <div className="relative z-10 flex min-h-0 flex-col gap-5 overflow-visible px-5 py-7 sm:px-7 xl:h-full xl:gap-3 xl:overflow-y-auto xl:px-6 xl:py-5">
             <div className="shrink-0 space-y-2 xl:space-y-1.5">
               <div className="flex items-center justify-between gap-3">
                 <span className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[#d4a857]/35 bg-[#d4a857]/12 px-2.5 py-1.5 text-[11px] font-bold text-[#f0d9a0] sm:px-3 sm:text-xs xl:min-h-[32px] xl:px-2.5 xl:text-[11px]">

@@ -1,54 +1,195 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ProtectedRoute } from "@/features/auth/ProtectedRoute";
 import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { AuthCallbackPage } from "@/pages/AuthCallbackPage";
-import {
-  IndividualDashboardLayout,
-  OrgDashboardLayout,
-  QiDashboardLayout,
-} from "@/pages/dashboard/layouts";
-import {
-  QiIndividualWorkspaceLayout,
-  QiOrgWorkspaceLayout,
-} from "@/pages/dashboard/workspace-layouts";
-import {
-  QiAssignProgrammesPage,
-  QiCompanySettingsPage,
-  QiEvaluationPage,
-  QiFinancePage,
-  QiIndividualsPage,
-  QiOrganizationsPage,
-  QiOverviewPage,
-  QiProgrammesPage,
-  QiEmployeesPage,
-  QiTrainersPage,
-  QiTrainingRequestsPage,
-} from "@/pages/dashboard/quality-international/pages";
-import {
-  OrgAssignedTrainingsPage,
-  OrgDetailsPage,
-  OrgEmployeesPage,
-  OrgOverviewPage,
-  OrgProgrammeRequestPage,
-  OrgTrainingPlanPage,
-} from "@/pages/dashboard/organization/pages";
-import { OrgTrainingPaymentPage } from "@/pages/dashboard/organization/training-payment-page";
-import {
-  IndividualAssignedTrainingsPage,
-  IndividualCertificatesPage,
-  IndividualCompletedTrainingsPage,
-  IndividualOverviewPage,
-  IndividualProfilePage,
-  IndividualProgrammeRequestPage,
-  IndividualSessionsPage,
-  IndividualTrainingPlanPage,
-} from "@/pages/dashboard/individual/pages";
-import { TraineeEvaluationsPage } from "@/pages/dashboard/evaluation-pages";
+
+const QiDashboardLayout = lazy(() =>
+  import("@/pages/dashboard/layouts").then((m) => ({
+    default: m.QiDashboardLayout,
+  })),
+);
+const OrgDashboardLayout = lazy(() =>
+  import("@/pages/dashboard/layouts").then((m) => ({
+    default: m.OrgDashboardLayout,
+  })),
+);
+const IndividualDashboardLayout = lazy(() =>
+  import("@/pages/dashboard/layouts").then((m) => ({
+    default: m.IndividualDashboardLayout,
+  })),
+);
+const QiOrgWorkspaceLayout = lazy(() =>
+  import("@/pages/dashboard/workspace-layouts").then((m) => ({
+    default: m.QiOrgWorkspaceLayout,
+  })),
+);
+const QiIndividualWorkspaceLayout = lazy(() =>
+  import("@/pages/dashboard/workspace-layouts").then((m) => ({
+    default: m.QiIndividualWorkspaceLayout,
+  })),
+);
+
+// Quality International core pages
+const QiOverviewPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/core-pages").then((m) => ({
+    default: m.QiOverviewPage,
+  })),
+);
+const QiOrganizationsPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/core-pages").then((m) => ({
+    default: m.QiOrganizationsPage,
+  })),
+);
+const QiAssignProgrammesPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/core-pages").then((m) => ({
+    default: m.QiAssignProgrammesPage,
+  })),
+);
+const QiIndividualsPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/core-pages").then((m) => ({
+    default: m.QiIndividualsPage,
+  })),
+);
+const QiCompanySettingsPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/core-pages").then((m) => ({
+    default: m.QiCompanySettingsPage,
+  })),
+);
+
+// Quality International ops pages
+const QiProgrammesPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/ops-pages").then((m) => ({
+    default: m.QiProgrammesPage,
+  })),
+);
+const QiTrainingRequestsPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/ops-pages").then((m) => ({
+    default: m.QiTrainingRequestsPage,
+  })),
+);
+const QiFinancePage = lazy(() =>
+  import("@/pages/dashboard/quality-international/ops-pages").then((m) => ({
+    default: m.QiFinancePage,
+  })),
+);
+const QiTrainersPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/ops-pages").then((m) => ({
+    default: m.QiTrainersPage,
+  })),
+);
+const QiEmployeesPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/ops-pages").then((m) => ({
+    default: m.QiEmployeesPage,
+  })),
+);
+
+// Evaluation pages
+const QiEvaluationPage = lazy(() =>
+  import("@/pages/dashboard/evaluation-pages").then((m) => ({
+    default: m.QiEvaluationPage,
+  })),
+);
+const TraineeEvaluationsPage = lazy(() =>
+  import("@/pages/dashboard/evaluation-pages").then((m) => ({
+    default: m.TraineeEvaluationsPage,
+  })),
+);
+
+// Organization pages
+const OrgOverviewPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgOverviewPage,
+  })),
+);
+const OrgEmployeesPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgEmployeesPage,
+  })),
+);
+const OrgDetailsPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgDetailsPage,
+  })),
+);
+const OrgTrainingPlanPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgTrainingPlanPage,
+  })),
+);
+const OrgProgrammeRequestPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgProgrammeRequestPage,
+  })),
+);
+const OrgAssignedTrainingsPage = lazy(() =>
+  import("@/pages/dashboard/organization/pages").then((m) => ({
+    default: m.OrgAssignedTrainingsPage,
+  })),
+);
+const OrgTrainingPaymentPage = lazy(() =>
+  import("@/pages/dashboard/organization/training-payment-page").then((m) => ({
+    default: m.OrgTrainingPaymentPage,
+  })),
+);
+
+// Individual / learner pages
+const IndividualOverviewPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualOverviewPage,
+  })),
+);
+const IndividualTrainingPlanPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualTrainingPlanPage,
+  })),
+);
+const IndividualProgrammeRequestPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualProgrammeRequestPage,
+  })),
+);
+const IndividualAssignedTrainingsPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualAssignedTrainingsPage,
+  })),
+);
+const IndividualCompletedTrainingsPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualCompletedTrainingsPage,
+  })),
+);
+const IndividualCertificatesPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualCertificatesPage,
+  })),
+);
+const IndividualSessionsPage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualSessionsPage,
+  })),
+);
+const IndividualProfilePage = lazy(() =>
+  import("@/pages/dashboard/individual/pages").then((m) => ({
+    default: m.IndividualProfilePage,
+  })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-600">
+      Loading workspace…
+    </div>
+  );
+}
 
 export default function App() {
   return (
-    <Routes>
+    <ErrorBoundary>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/login/:role" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -216,7 +357,9 @@ export default function App() {
         </Route>
       </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }

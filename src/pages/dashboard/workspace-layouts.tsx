@@ -96,23 +96,38 @@ export function QiOrgWorkspaceLayout() {
   const { orgId } = useParams<{ orgId: string }>();
   const { profile, user } = useAuth();
   const [org, setOrg] = useState<Organization | null>(null);
+  const [loadingOrg, setLoadingOrg] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!orgId) return;
+    if (!orgId) {
+      setOrg(null);
+      setLoadingOrg(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingOrg(true);
+    setError(null);
+    setOrg(null);
     void (async () => {
       const { data, error: loadError } = await firebaseClient
         .from("organizations")
         .select("*")
         .eq("id", orgId)
         .maybeSingle();
+      if (cancelled) return;
       if (loadError) {
         setError(loadError.message);
         setOrg(null);
+        setLoadingOrg(false);
         return;
       }
       setOrg((data as Organization | null) ?? null);
+      setLoadingOrg(false);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [orgId]);
 
   const preview = useMemo<WorkspacePreviewState | null>(() => {
@@ -129,11 +144,14 @@ export function QiOrgWorkspaceLayout() {
   if (!orgId) {
     return <p className="p-6 text-sm text-red-600">Organization not found.</p>;
   }
+  if (loadingOrg) {
+    return <p className="p-6 text-sm text-slate-500">Loading organization…</p>;
+  }
   if (error) {
     return <p className="p-6 text-sm text-red-600">{error}</p>;
   }
   if (!org || !preview) {
-    return <p className="p-6 text-sm text-slate-500">Loading organization…</p>;
+    return <p className="p-6 text-sm text-red-600">Organization not found.</p>;
   }
 
   return (
@@ -168,23 +186,38 @@ export function QiIndividualWorkspaceLayout() {
   const { userId } = useParams<{ userId: string }>();
   const { profile, user } = useAuth();
   const [learner, setLearner] = useState<Profile | null>(null);
+  const [loadingLearner, setLoadingLearner] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      setLearner(null);
+      setLoadingLearner(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingLearner(true);
+    setError(null);
+    setLearner(null);
     void (async () => {
       const { data, error: loadError } = await firebaseClient
         .from("profiles")
         .select("*")
         .eq("id", userId)
         .maybeSingle();
+      if (cancelled) return;
       if (loadError) {
         setError(loadError.message);
         setLearner(null);
+        setLoadingLearner(false);
         return;
       }
       setLearner((data as Profile | null) ?? null);
+      setLoadingLearner(false);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [userId]);
 
   const preview = useMemo<WorkspacePreviewState | null>(() => {
@@ -203,11 +236,14 @@ export function QiIndividualWorkspaceLayout() {
   if (!userId) {
     return <p className="p-6 text-sm text-red-600">Learner not found.</p>;
   }
+  if (loadingLearner) {
+    return <p className="p-6 text-sm text-slate-500">Loading learner…</p>;
+  }
   if (error) {
     return <p className="p-6 text-sm text-red-600">{error}</p>;
   }
   if (!learner || !preview) {
-    return <p className="p-6 text-sm text-slate-500">Loading learner…</p>;
+    return <p className="p-6 text-sm text-red-600">Learner not found.</p>;
   }
 
   const learnerName = preview.label;

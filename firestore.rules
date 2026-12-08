@@ -1,9 +1,202 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: bootstrap_super_admins
+// Document ID: normalized email (or UUID)
+// Fields:
+//   - email: string (required, <= 255)
+//   - created_at: string (optional, <= 64)
+//   - updated_at: string (optional, <= 64)
+//
+// Collection: organizations
+// Document ID: orgId (UUID)
+// Fields:
+//   - id: string (required, immutable, == orgId)
+//   - name: string (required, 1..255)
+//   - type: string (required, immutable for non-staff, in ['platform', 'tenant', 'independent'])
+//   - status: string (required, in ['active', 'inactive', 'suspended'])
+//   - iso_accreditations: list (optional, <= 50 items)
+//   - industry, employee_count, city, country, contact_email, contact_phone,
+//     contact_person_name, notes, gst_number, address, pin_code, state, logo_url: optional nullable strings
+//   - created_at: string (required, immutable), updated_at: string (optional)
+//
+// Collection: profiles
+// Document ID: Firebase Auth UID
+// Fields:
+//   - id: string (required, immutable, == uid)
+//   - org_id: string | null (optional, <= 128)
+//   - full_name: string (required, <= 255)
+//   - role: string (required, in ['super_admin', 'trainer', 'employee', 'org_admin', 'org_employee', 'individual'])
+//   - approval_status: string (required, in ['pending', 'approved', 'rejected'])
+//   - is_active: bool (required)
+//   - designation, mobile, city, country, address, state, pin_code, occupation,
+//     qualification, photo_url, education, experience, skills, date_of_birth,
+//     industry, employee_count, email, employee_code, department: optional nullable strings
+//   - created_at: string (required, immutable), updated_at: string (optional)
+//
+// Collection: org_invites
+// Document ID: inviteId (UUID)
+// Fields:
+//   - id: string (required, immutable)
+//   - org_id: string (required, immutable)
+//   - email: string (required, immutable, <= 255)
+//   - token: string (required, immutable, <= 128)
+//   - invited_by: string | null (optional, <= 128)
+//   - accepted_at: string | null (optional, <= 64)
+//   - expires_at: string | timestamp (required)
+//   - employee_code, designation, department, full_name, mobile: optional nullable strings
+//   - created_at: string (required, immutable), updated_at: string (optional)
+//
+// Collection: org_accreditations
+// Document ID: docId (UUID)
+// Fields:
+//   - id, org_id (immutable), accreditation_name, certificate_number, validity_date,
+//     scope, created_by, created_at (immutable), updated_at
+//
+// Collection: learner_educations
+// Document ID: docId (UUID)
+// Fields:
+//   - id, user_id (immutable), institution, degree, field_of_study,
+//     start_year, end_year, grade, created_at (immutable), updated_at
+//
+// Collection: learner_skills
+// Document ID: docId (UUID)
+// Fields:
+//   - id, user_id (immutable), skill_name, proficiency, created_at (immutable), updated_at
+//
+// Collection: training_programmes
+// Document ID: programmeId (UUID)
+// Fields:
+//   - id (immutable), title, description, status ('draft'|'published'|'archived'),
+//     duration_hours, category, price_cents (>= 0), delivery_mode, training_matter,
+//     presentation_notes, question_paper_notes, answer_sheet_notes, created_by,
+//     submitted_by_org_id, submitted_by_user_id, submission_notes, created_at (immutable), updated_at
+//
+// Collection: programme_training_assets
+// Document ID: assetId (UUID)
+// Fields:
+//   - id (immutable), programme_id, category, source_type, file_name, file_url,
+//     storage_path, file_size, mime_type, uploaded_by, content_json, created_at (immutable), updated_at
+//
+// Collection: training_sessions
+// Document ID: sessionId (UUID)
+// Fields:
+//   - id (immutable), programme_id, title, starts_at, ends_at, location, status,
+//     org_id, trainer_id, capacity, mode, notes, meeting_platform, meeting_link,
+//     meeting_password, meeting_started_at, meeting_ended_at, recording_url,
+//     meeting_ai_summary, created_at (immutable), updated_at
+//
+// Collection: programme_assignments
+// Document ID: assignmentId (UUID)
+// Fields:
+//   - id (immutable), programme_id, org_id, user_id, assigned_by, status, notes,
+//     assigned_at, created_at (immutable), updated_at
+//
+// Collection: training_requests
+// Document ID: requestId (UUID)
+// Fields:
+//   - id (immutable), org_id, programme_id, training_code, title, message,
+//     preferred_date, status, requested_by, employee_ids (list <= 500), trainer_id,
+//     training_date, session_id, invitation_sent_at, hidden_from_qi, created_at (immutable), updated_at
+//
+// Collection: enrollments
+// Document ID: enrollmentId (UUID)
+// Fields:
+//   - id (immutable), session_id (immutable), user_id (immutable), status, created_at (immutable), updated_at
+//
+// Collection: assessments
+// Document ID: assessmentId (UUID)
+// Fields:
+//   - id (immutable), session_id, title, passing_score (0..100), created_at (immutable), updated_at
+//
+// Collection: assessment_attempts
+// Document ID: attemptId (UUID)
+// Fields:
+//   - id (immutable), assessment_id (immutable), user_id (immutable), score, passed,
+//     submitted_at, created_at (immutable), updated_at
+//
+// Collection: trainee_evaluations
+// Document ID: evalId (UUID)
+// Fields:
+//   - id (immutable), training_request_id (immutable), session_id, programme_id,
+//     user_id (immutable), status, questions (list <= 200), answers (list <= 200),
+//     question_evaluations (list <= 200), score, max_score, percentage, passed,
+//     evaluator_notes, evaluated_by, evaluated_at, link_sent_at, submitted_at,
+//     effectiveness_rating, effectiveness_notes, effectiveness_summary,
+//     effectiveness_rated_at, created_at (immutable), updated_at
+//
+// Collection: certificates
+// Document ID: certId (UUID)
+// Fields:
+//   - id (immutable), user_id (immutable), programme_id, session_id, title,
+//     issued_at, storage_path, created_at (immutable), updated_at
+//
+// Collection: invoices
+// Document ID: invoiceId (UUID)
+// Fields:
+//   - id (immutable), org_id, invoice_number, amount_cents (>= 0), currency, status,
+//     issued_at, due_at, notes, training_request_id, user_id, created_at (immutable), updated_at
+//
+// Collection: training_participant_payments
+// Document ID: paymentId (UUID)
+// Fields:
+//   - id (immutable), training_request_id (immutable), user_id (immutable), org_id (optional),
+//     amount_cents (>= 0), currency, payment_status, payment_link, payment_link_sent_at,
+//     notes, payment_proof_url, utr_number, payment_reference, submitted_at,
+//     created_at (immutable), updated_at
+//
+// Collection: app_notifications
+// Document ID: notifId (UUID)
+// Fields:
+//   - id (immutable), user_id (immutable), title, body, kind, link, metadata (map),
+//     read_at, created_at (immutable), updated_at
+//
+// Collection: company_settings
+// Document ID: org_id
+// Fields:
+//   - org_id (immutable), ai_enabled, ai_provider, ai_model, ai_api_key (MUST be null/empty),
+//     ai_system_prompt, letterhead_*, bank_*, theme_*, meeting_*, created_at (immutable), updated_at
+//
+// Collection: company_ai_providers
+// Document ID: docId (UUID) — super_admin only (contains API keys)
+// Fields:
+//   - id (immutable), org_id (immutable), display_name, provider, model_name,
+//     api_key, is_active, created_at (immutable), updated_at
+//
+// Collection: company_ai_skills
+// Document ID: docId (UUID) — readable by QI staff, writable by super_admin
+// Fields:
+//   - id (immutable), org_id (immutable), skill_name, skill_key, description,
+//     skill_prompt, is_active, created_at (immutable), updated_at
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
+
+    // ===============================================================
+    // Core Auth, Identity & Tenant Helpers
+    // ===============================================================
+
+    function isAuthenticated() {
       return request.auth != null;
+    }
+
+    function isSignedIn() {
+      return isAuthenticated();
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && userId is string && request.auth.uid == userId;
+    }
+
+    function myEmailLower() {
+      return isAuthenticated() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
     }
 
     function myProfilePath() {
@@ -11,7 +204,7 @@ service cloud.firestore {
     }
 
     function hasProfile() {
-      return isSignedIn() && exists(myProfilePath());
+      return isAuthenticated() && exists(myProfilePath());
     }
 
     function myProfile() {
@@ -34,264 +227,1230 @@ service cloud.firestore {
     }
 
     function isOrgAdmin() {
-      return isActiveApproved() && myProfile().role == 'org_admin';
+      return isActiveApproved()
+        && myProfile().role == 'org_admin'
+        && ('org_id' in myProfile())
+        && myProfile().org_id is string
+        && myProfile().org_id.size() > 0;
     }
 
     function myOrgId() {
-      return hasProfile() ? myProfile().org_id : null;
+      return hasProfile() && ('org_id' in myProfile()) && myProfile().org_id is string
+        ? myProfile().org_id
+        : null;
     }
 
-    // Bootstrap super admin email list
+    // Tenant-scoping helpers for org_admin cross-document verification
+    function isMyOrgUser(userId) {
+      return isOrgAdmin()
+        && userId is string
+        && userId.size() > 0
+        && exists(/databases/$(database)/documents/profiles/$(userId))
+        && ('org_id' in get(/databases/$(database)/documents/profiles/$(userId)).data)
+        && get(/databases/$(database)/documents/profiles/$(userId)).data.org_id == myOrgId();
+    }
+
+    function isMyOrgRequest(requestId) {
+      return isOrgAdmin()
+        && requestId is string
+        && requestId.size() > 0
+        && exists(/databases/$(database)/documents/training_requests/$(requestId))
+        && ('org_id' in get(/databases/$(database)/documents/training_requests/$(requestId)).data)
+        && get(/databases/$(database)/documents/training_requests/$(requestId)).data.org_id == myOrgId();
+    }
+
+    function isMyOrgPayment(data) {
+      return isOrgAdmin()
+        && (
+          (('org_id' in data) && data.org_id == myOrgId())
+          || (('training_request_id' in data) && isMyOrgRequest(data.training_request_id))
+          || (('user_id' in data) && isMyOrgUser(data.user_id))
+        );
+    }
+
+    function isMyNewTenantOrg(orgId) {
+      return isAuthenticated()
+        && orgId is string
+        && orgId.size() > 0
+        && myEmailLower().size() > 0
+        && exists(/databases/$(database)/documents/organizations/$(orgId))
+        && get(/databases/$(database)/documents/organizations/$(orgId)).data.type == 'tenant'
+        && ('contact_email' in get(/databases/$(database)/documents/organizations/$(orgId)).data)
+        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email is string
+        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email.lower() == myEmailLower();
+    }
+
+    // ===============================================================
+    // Generic Field & Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isAbsentOrNull(data, field) {
+      return !(field in data) || data[field] == null;
+    }
+
+    function isBlankOrAbsent(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field] == '');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalList(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is list && data[field].size() <= maxLen);
+    }
+
+    function isOptionalMap(data, field, maxKeys) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is map && data[field].keys().size() <= maxKeys);
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp
+        || (val is string && val.size() > 0 && val.size() <= 64);
+    }
+
+    function isOptionalDateOrTimestamp(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || isValidDateOrTimestamp(data[field]);
+    }
+
+    function isNotExpiredInvite(expiresAt) {
+      return expiresAt == null
+        || (expiresAt is timestamp && expiresAt > request.time)
+        || (
+          expiresAt is string
+          && expiresAt.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$')
+          && timestamp.date(
+               int(expiresAt[0:4]),
+               int(expiresAt[5:7]),
+               int(expiresAt[8:10])
+             ) >= request.time.date()
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidBootstrapSuperAdmin(data) {
+      return hasOnlyAllowedFields(data, ['email', 'created_at', 'updated_at'])
+        && hasRequiredFields(data, ['email'])
+        && isNonEmptyString(data.email, 255)
+        && isOptionalDateOrTimestamp(data, 'created_at')
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidOrganization(data, orgId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'type', 'industry', 'employee_count', 'iso_accreditations',
+          'city', 'country', 'contact_email', 'contact_phone', 'contact_person_name',
+          'status', 'notes', 'gst_number', 'address', 'pin_code', 'state', 'logo_url',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'name', 'type', 'status', 'created_at'])
+        && data.id == orgId
+        && isNonEmptyString(data.name, 255)
+        && data.type in ['platform', 'tenant', 'independent']
+        && data.status in ['active', 'inactive', 'suspended']
+        && isOptionalList(data, 'iso_accreditations', 50)
+        && isOptionalString(data, 'industry', 255)
+        && isOptionalString(data, 'employee_count', 64)
+        && isOptionalString(data, 'city', 128)
+        && isOptionalString(data, 'country', 128)
+        && isOptionalString(data, 'contact_email', 255)
+        && isOptionalString(data, 'contact_phone', 64)
+        && isOptionalString(data, 'contact_person_name', 255)
+        && isOptionalString(data, 'notes', 5000)
+        && isOptionalString(data, 'gst_number', 64)
+        && isOptionalString(data, 'address', 500)
+        && isOptionalString(data, 'pin_code', 32)
+        && isOptionalString(data, 'state', 128)
+        && isOptionalString(data, 'logo_url', 2048)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidProfile(data, uid) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'full_name', 'role', 'approval_status', 'is_active',
+          'designation', 'mobile', 'city', 'country', 'address', 'state', 'pin_code',
+          'occupation', 'qualification', 'photo_url', 'education', 'experience',
+          'skills', 'date_of_birth', 'industry', 'employee_count', 'email',
+          'employee_code', 'department', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'full_name', 'role', 'approval_status', 'is_active', 'created_at'])
+        && data.id == uid
+        && isBoundedString(data.full_name, 255)
+        && data.role in ['super_admin', 'trainer', 'employee', 'org_admin', 'org_employee', 'individual']
+        && data.approval_status in ['pending', 'approved', 'rejected']
+        && data.is_active is bool
+        && isOptionalString(data, 'org_id', 128)
+        && isOptionalString(data, 'designation', 255)
+        && isOptionalString(data, 'mobile', 64)
+        && isOptionalString(data, 'city', 128)
+        && isOptionalString(data, 'country', 128)
+        && isOptionalString(data, 'address', 500)
+        && isOptionalString(data, 'state', 128)
+        && isOptionalString(data, 'pin_code', 32)
+        && isOptionalString(data, 'occupation', 255)
+        && isOptionalString(data, 'qualification', 500)
+        && isOptionalString(data, 'photo_url', 2048)
+        && isOptionalString(data, 'education', 2000)
+        && isOptionalString(data, 'experience', 4000)
+        && isOptionalString(data, 'skills', 2000)
+        && isOptionalString(data, 'date_of_birth', 64)
+        && isOptionalString(data, 'industry', 255)
+        && isOptionalString(data, 'employee_count', 64)
+        && isOptionalString(data, 'email', 255)
+        && isOptionalString(data, 'employee_code', 128)
+        && isOptionalString(data, 'department', 255)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidOrgInvite(data, inviteId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'email', 'token', 'invited_by', 'accepted_at',
+          'expires_at', 'created_at', 'updated_at', 'employee_code',
+          'designation', 'department', 'full_name', 'mobile'
+        ])
+        && hasRequiredFields(data, ['id', 'org_id', 'email', 'token', 'expires_at', 'created_at'])
+        && data.id == inviteId
+        && isNonEmptyString(data.org_id, 128)
+        && isNonEmptyString(data.email, 255)
+        && isNonEmptyString(data.token, 128)
+        && isOptionalString(data, 'invited_by', 128)
+        && isOptionalDateOrTimestamp(data, 'accepted_at')
+        && isValidDateOrTimestamp(data.expires_at)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at')
+        && isOptionalString(data, 'employee_code', 128)
+        && isOptionalString(data, 'designation', 255)
+        && isOptionalString(data, 'department', 255)
+        && isOptionalString(data, 'full_name', 255)
+        && isOptionalString(data, 'mobile', 64);
+    }
+
+    function isValidOrgAccreditation(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'accreditation_name', 'certificate_number',
+          'validity_date', 'scope', 'created_by', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'org_id', 'accreditation_name', 'created_at'])
+        && data.id == docId
+        && isNonEmptyString(data.org_id, 128)
+        && isNonEmptyString(data.accreditation_name, 255)
+        && isOptionalString(data, 'certificate_number', 128)
+        && isOptionalString(data, 'validity_date', 64)
+        && isOptionalString(data, 'scope', 2000)
+        && isOptionalString(data, 'created_by', 128)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidLearnerEducation(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'user_id', 'institution', 'degree', 'field_of_study',
+          'start_year', 'end_year', 'grade', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'user_id', 'institution', 'degree', 'created_at'])
+        && data.id == docId
+        && isNonEmptyString(data.user_id, 128)
+        && isNonEmptyString(data.institution, 255)
+        && isNonEmptyString(data.degree, 255)
+        && isOptionalString(data, 'field_of_study', 255)
+        && isOptionalString(data, 'start_year', 16)
+        && isOptionalString(data, 'end_year', 16)
+        && isOptionalString(data, 'grade', 64)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidLearnerSkill(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'user_id', 'skill_name', 'proficiency', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'user_id', 'skill_name', 'proficiency', 'created_at'])
+        && data.id == docId
+        && isNonEmptyString(data.user_id, 128)
+        && isNonEmptyString(data.skill_name, 255)
+        && isNonEmptyString(data.proficiency, 64)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidTrainingProgramme(data, programmeId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'description', 'status', 'duration_hours', 'category',
+          'price_cents', 'delivery_mode', 'training_matter', 'presentation_notes',
+          'question_paper_notes', 'answer_sheet_notes', 'created_by',
+          'submitted_by_org_id', 'submitted_by_user_id', 'submission_notes',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'title', 'status', 'price_cents', 'created_at'])
+        && data.id == programmeId
+        && isNonEmptyString(data.title, 255)
+        && isOptionalString(data, 'description', 10000)
+        && data.status in ['draft', 'published', 'archived']
+        && isOptionalNumber(data, 'duration_hours', 0, 10000)
+        && isOptionalString(data, 'category', 255)
+        && data.price_cents is number && data.price_cents >= 0 && data.price_cents <= 1000000000
+        && isOptionalString(data, 'delivery_mode', 64)
+        && isOptionalString(data, 'training_matter', 100000)
+        && isOptionalString(data, 'presentation_notes', 100000)
+        && isOptionalString(data, 'question_paper_notes', 100000)
+        && isOptionalString(data, 'answer_sheet_notes', 100000)
+        && isOptionalString(data, 'created_by', 128)
+        && isOptionalString(data, 'submitted_by_org_id', 128)
+        && isOptionalString(data, 'submitted_by_user_id', 128)
+        && isOptionalString(data, 'submission_notes', 5000)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidProgrammeTrainingAsset(data, assetId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'programme_id', 'category', 'source_type', 'file_name',
+          'file_url', 'storage_path', 'file_size', 'mime_type', 'uploaded_by',
+          'content_json', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'programme_id', 'category', 'source_type', 'file_name', 'created_at'])
+        && data.id == assetId
+        && isNonEmptyString(data.programme_id, 128)
+        && data.category in ['matter_files', 'presentation', 'question_paper', 'answer_sheet']
+        && data.source_type in ['file', 'website', 'youtube', 'text']
+        && isNonEmptyString(data.file_name, 512)
+        && isOptionalString(data, 'file_url', 2048)
+        && isOptionalString(data, 'storage_path', 1024)
+        && isOptionalNumber(data, 'file_size', 0, 500000000)
+        && isOptionalString(data, 'mime_type', 255)
+        && isOptionalString(data, 'uploaded_by', 128)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidTrainingSession(data, sessionId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'programme_id', 'title', 'starts_at', 'ends_at', 'location',
+          'status', 'org_id', 'trainer_id', 'capacity', 'mode', 'notes',
+          'meeting_platform', 'meeting_link', 'meeting_password',
+          'meeting_started_at', 'meeting_ended_at', 'recording_url',
+          'meeting_ai_summary', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'programme_id', 'title', 'status', 'created_at'])
+        && data.id == sessionId
+        && isNonEmptyString(data.programme_id, 128)
+        && isNonEmptyString(data.title, 255)
+        && data.status in ['scheduled', 'in_progress', 'completed', 'cancelled']
+        && isOptionalDateOrTimestamp(data, 'starts_at')
+        && isOptionalDateOrTimestamp(data, 'ends_at')
+        && isOptionalString(data, 'location', 500)
+        && isOptionalString(data, 'org_id', 128)
+        && isOptionalString(data, 'trainer_id', 128)
+        && isOptionalNumber(data, 'capacity', 0, 100000)
+        && isOptionalString(data, 'mode', 64)
+        && isOptionalString(data, 'notes', 5000)
+        && isOptionalString(data, 'meeting_platform', 64)
+        && isOptionalString(data, 'meeting_link', 2048)
+        && isOptionalString(data, 'meeting_password', 255)
+        && isOptionalDateOrTimestamp(data, 'meeting_started_at')
+        && isOptionalDateOrTimestamp(data, 'meeting_ended_at')
+        && isOptionalString(data, 'recording_url', 2048)
+        && isOptionalString(data, 'meeting_ai_summary', 50000)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidProgrammeAssignment(data, assignmentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'programme_id', 'org_id', 'user_id', 'assigned_by', 'status',
+          'notes', 'assigned_at', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'programme_id', 'status', 'created_at'])
+        && data.id == assignmentId
+        && isNonEmptyString(data.programme_id, 128)
+        && isOptionalString(data, 'org_id', 128)
+        && isOptionalString(data, 'user_id', 128)
+        && isOptionalString(data, 'assigned_by', 128)
+        && isNonEmptyString(data.status, 64)
+        && isOptionalString(data, 'notes', 5000)
+        && isOptionalDateOrTimestamp(data, 'assigned_at')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidTrainingRequest(data, requestId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'programme_id', 'training_code', 'title', 'message',
+          'preferred_date', 'status', 'requested_by', 'employee_ids', 'trainer_id',
+          'training_date', 'session_id', 'invitation_sent_at', 'hidden_from_qi',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'training_code', 'title', 'status', 'created_at'])
+        && data.id == requestId
+        && isOptionalString(data, 'org_id', 128)
+        && isOptionalString(data, 'programme_id', 128)
+        && isNonEmptyString(data.training_code, 64)
+        && isNonEmptyString(data.title, 255)
+        && isOptionalString(data, 'message', 10000)
+        && isOptionalString(data, 'preferred_date', 64)
+        && data.status in ['draft', 'pending', 'approved', 'hold', 'scheduled', 'in_progress', 'completed', 'cancelled', 'rejected']
+        && isOptionalString(data, 'requested_by', 128)
+        && isOptionalList(data, 'employee_ids', 500)
+        && isOptionalString(data, 'trainer_id', 128)
+        && isOptionalString(data, 'training_date', 64)
+        && isOptionalString(data, 'session_id', 128)
+        && isOptionalDateOrTimestamp(data, 'invitation_sent_at')
+        && isOptionalBool(data, 'hidden_from_qi')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidEnrollment(data, enrollmentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'session_id', 'user_id', 'status', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'session_id', 'user_id', 'status', 'created_at'])
+        && data.id == enrollmentId
+        && isNonEmptyString(data.session_id, 128)
+        && isNonEmptyString(data.user_id, 128)
+        && data.status in ['enrolled', 'attended', 'completed', 'dropped']
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidAssessment(data, assessmentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'session_id', 'title', 'passing_score', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'session_id', 'title', 'passing_score', 'created_at'])
+        && data.id == assessmentId
+        && isNonEmptyString(data.session_id, 128)
+        && isNonEmptyString(data.title, 255)
+        && data.passing_score is number && data.passing_score >= 0 && data.passing_score <= 100
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidAssessmentAttempt(data, attemptId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'assessment_id', 'user_id', 'score', 'passed',
+          'submitted_at', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'assessment_id', 'user_id', 'submitted_at', 'created_at'])
+        && data.id == attemptId
+        && isNonEmptyString(data.assessment_id, 128)
+        && isNonEmptyString(data.user_id, 128)
+        && isOptionalNumber(data, 'score', 0, 1000)
+        && isOptionalBool(data, 'passed')
+        && isValidDateOrTimestamp(data.submitted_at)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidTraineeEvaluation(data, evalId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'training_request_id', 'session_id', 'programme_id', 'user_id',
+          'status', 'questions', 'answers', 'question_evaluations', 'score',
+          'max_score', 'percentage', 'passed', 'evaluator_notes', 'evaluated_by',
+          'evaluated_at', 'link_sent_at', 'submitted_at', 'effectiveness_rating',
+          'effectiveness_notes', 'effectiveness_summary', 'effectiveness_rated_at',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'training_request_id', 'user_id', 'status', 'created_at'])
+        && data.id == evalId
+        && isNonEmptyString(data.training_request_id, 128)
+        && isOptionalString(data, 'session_id', 128)
+        && isOptionalString(data, 'programme_id', 128)
+        && isNonEmptyString(data.user_id, 128)
+        && data.status in ['pending_send', 'link_sent', 'in_progress', 'submitted', 'evaluated']
+        && isOptionalList(data, 'questions', 200)
+        && isOptionalList(data, 'answers', 200)
+        && isOptionalList(data, 'question_evaluations', 200)
+        && isOptionalNumber(data, 'score', 0, 100000)
+        && isOptionalNumber(data, 'max_score', 0, 100000)
+        && isOptionalNumber(data, 'percentage', 0, 100)
+        && isOptionalBool(data, 'passed')
+        && isOptionalString(data, 'evaluator_notes', 10000)
+        && isOptionalString(data, 'evaluated_by', 128)
+        && isOptionalDateOrTimestamp(data, 'evaluated_at')
+        && isOptionalDateOrTimestamp(data, 'link_sent_at')
+        && isOptionalDateOrTimestamp(data, 'submitted_at')
+        && (
+          !('effectiveness_rating' in data)
+          || data.effectiveness_rating == null
+          || data.effectiveness_rating in ['effective', 'partial', 'not_effective']
+        )
+        && isOptionalString(data, 'effectiveness_notes', 10000)
+        && isOptionalString(data, 'effectiveness_summary', 10000)
+        && isOptionalDateOrTimestamp(data, 'effectiveness_rated_at')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidCertificate(data, certId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'user_id', 'programme_id', 'session_id', 'title',
+          'issued_at', 'storage_path', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'user_id', 'title', 'issued_at', 'created_at'])
+        && data.id == certId
+        && isNonEmptyString(data.user_id, 128)
+        && isOptionalString(data, 'programme_id', 128)
+        && isOptionalString(data, 'session_id', 128)
+        && isNonEmptyString(data.title, 255)
+        && isValidDateOrTimestamp(data.issued_at)
+        && isOptionalString(data, 'storage_path', 1024)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidInvoice(data, invoiceId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'invoice_number', 'amount_cents', 'currency', 'status',
+          'issued_at', 'due_at', 'notes', 'training_request_id', 'user_id',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'invoice_number', 'amount_cents', 'currency', 'status', 'created_at'])
+        && data.id == invoiceId
+        && isOptionalString(data, 'org_id', 128)
+        && isNonEmptyString(data.invoice_number, 128)
+        && data.amount_cents is number && data.amount_cents >= 0 && data.amount_cents <= 10000000000
+        && isNonEmptyString(data.currency, 16)
+        && data.status in ['draft', 'sent', 'paid', 'void']
+        && isOptionalDateOrTimestamp(data, 'issued_at')
+        && isOptionalDateOrTimestamp(data, 'due_at')
+        && isOptionalString(data, 'notes', 5000)
+        && isOptionalString(data, 'training_request_id', 128)
+        && isOptionalString(data, 'user_id', 128)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidParticipantPayment(data, paymentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'training_request_id', 'user_id', 'org_id', 'amount_cents', 'currency',
+          'payment_status', 'payment_link', 'payment_link_sent_at', 'notes',
+          'payment_proof_url', 'utr_number', 'payment_reference', 'submitted_at',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'training_request_id', 'user_id', 'amount_cents', 'currency', 'payment_status', 'created_at'])
+        && data.id == paymentId
+        && isNonEmptyString(data.training_request_id, 128)
+        && isNonEmptyString(data.user_id, 128)
+        && isOptionalString(data, 'org_id', 128)
+        && data.amount_cents is number && data.amount_cents >= 0 && data.amount_cents <= 10000000000
+        && isNonEmptyString(data.currency, 16)
+        && data.payment_status in ['pending', 'link_sent', 'submitted', 'paid', 'waived']
+        && isOptionalString(data, 'payment_link', 2048)
+        && isOptionalDateOrTimestamp(data, 'payment_link_sent_at')
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalString(data, 'payment_proof_url', 2048)
+        && isOptionalString(data, 'utr_number', 128)
+        && isOptionalString(data, 'payment_reference', 255)
+        && isOptionalDateOrTimestamp(data, 'submitted_at')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidAppNotification(data, notifId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'user_id', 'title', 'body', 'kind', 'link', 'metadata',
+          'read_at', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'user_id', 'title', 'body', 'kind', 'created_at'])
+        && data.id == notifId
+        && isNonEmptyString(data.user_id, 128)
+        && isNonEmptyString(data.title, 255)
+        && isBoundedString(data.body, 5000)
+        && isNonEmptyString(data.kind, 64)
+        && isOptionalString(data, 'link', 1024)
+        && isOptionalMap(data, 'metadata', 30)
+        && isOptionalDateOrTimestamp(data, 'read_at')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidCompanySettings(data, settingId) {
+      return hasOnlyAllowedFields(data, [
+          'org_id', 'ai_enabled', 'ai_provider', 'ai_model', 'ai_api_key',
+          'ai_system_prompt', 'letterhead_company_name', 'letterhead_tagline',
+          'letterhead_header', 'letterhead_footer', 'letterhead_logo_url',
+          'letterhead_show_gst', 'letterhead_primary_color', 'letterhead_accent_color',
+          'letterhead_signatory_name', 'letterhead_signatory_designation',
+          'bank_name', 'bank_account_name', 'bank_account_number', 'bank_ifsc',
+          'bank_branch', 'bank_upi_id', 'theme_primary_color', 'theme_accent_color',
+          'theme_mode', 'theme_sidebar_style', 'meeting_prefer_free_external',
+          'meeting_default_platform', 'meeting_mute_on_entry', 'meeting_waiting_room',
+          'meeting_allow_screen_share', 'meeting_allow_chat',
+          'meeting_recording_enabled', 'meeting_ai_summary_enabled',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['org_id', 'created_at'])
+        && data.org_id == settingId
+        // Prevent storing secrets in signed-in-readable company_settings; keys live in company_ai_providers
+        && isBlankOrAbsent(data, 'ai_api_key')
+        && isOptionalBool(data, 'ai_enabled')
+        && isOptionalString(data, 'ai_provider', 64)
+        && isOptionalString(data, 'ai_model', 128)
+        && isOptionalString(data, 'ai_system_prompt', 50000)
+        && isOptionalString(data, 'letterhead_company_name', 255)
+        && isOptionalString(data, 'letterhead_tagline', 500)
+        && isOptionalString(data, 'letterhead_header', 2000)
+        && isOptionalString(data, 'letterhead_footer', 2000)
+        && isOptionalString(data, 'letterhead_logo_url', 2048)
+        && isOptionalBool(data, 'letterhead_show_gst')
+        && isOptionalString(data, 'letterhead_primary_color', 32)
+        && isOptionalString(data, 'letterhead_accent_color', 32)
+        && isOptionalString(data, 'letterhead_signatory_name', 255)
+        && isOptionalString(data, 'letterhead_signatory_designation', 255)
+        && isOptionalString(data, 'bank_name', 255)
+        && isOptionalString(data, 'bank_account_name', 255)
+        && isOptionalString(data, 'bank_account_number', 64)
+        && isOptionalString(data, 'bank_ifsc', 32)
+        && isOptionalString(data, 'bank_branch', 255)
+        && isOptionalString(data, 'bank_upi_id', 128)
+        && isOptionalString(data, 'theme_primary_color', 32)
+        && isOptionalString(data, 'theme_accent_color', 32)
+        && isOptionalString(data, 'theme_mode', 32)
+        && isOptionalString(data, 'theme_sidebar_style', 32)
+        && isOptionalBool(data, 'meeting_prefer_free_external')
+        && isOptionalString(data, 'meeting_default_platform', 64)
+        && isOptionalBool(data, 'meeting_mute_on_entry')
+        && isOptionalBool(data, 'meeting_waiting_room')
+        && isOptionalBool(data, 'meeting_allow_screen_share')
+        && isOptionalBool(data, 'meeting_allow_chat')
+        && isOptionalBool(data, 'meeting_recording_enabled')
+        && isOptionalBool(data, 'meeting_ai_summary_enabled')
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidCompanyAiProvider(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'display_name', 'provider', 'model_name',
+          'api_key', 'is_active', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'org_id', 'display_name', 'provider', 'model_name', 'api_key', 'is_active', 'created_at'])
+        && data.id == docId
+        && isNonEmptyString(data.org_id, 128)
+        && isNonEmptyString(data.display_name, 255)
+        && isNonEmptyString(data.provider, 64)
+        && isNonEmptyString(data.model_name, 128)
+        && isNonEmptyString(data.api_key, 2048)
+        && data.is_active is bool
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidCompanyAiSkill(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'org_id', 'skill_name', 'skill_key', 'description',
+          'skill_prompt', 'is_active', 'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, ['id', 'org_id', 'skill_name', 'skill_key', 'skill_prompt', 'is_active', 'created_at'])
+        && data.id == docId
+        && isNonEmptyString(data.org_id, 128)
+        && isNonEmptyString(data.skill_name, 255)
+        && isNonEmptyString(data.skill_key, 128)
+        && isOptionalString(data, 'description', 2000)
+        && isNonEmptyString(data.skill_prompt, 50000)
+        && data.is_active is bool
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Bootstrap super admin email list (no global enumeration)
     match /bootstrap_super_admins/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isSuperAdmin();
+      allow read: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && myEmailLower().size() > 0
+          && ('email' in resource.data)
+          && resource.data.email == myEmailLower()
+        );
+      allow create, update: if isSuperAdmin() && isValidBootstrapSuperAdmin(request.resource.data);
+      allow delete: if isSuperAdmin();
     }
 
-    // Organizations
+    // Organizations (tenant-isolated reads; platform branding readable for login/bank details)
     match /organizations/{orgId} {
-      allow read: if isSignedIn() || resource.data.type == 'platform';
-      allow create: if isSignedIn();
-      allow update: if isQiStaff()
-        || (isOrgAdmin() && myOrgId() == orgId);
+      allow read: if resource.data.type == 'platform'
+        || (isSignedIn() && (
+          isQiStaff()
+          || (myOrgId() != null && orgId == myOrgId())
+          || resource.data.type == 'independent'
+        ));
+      allow create: if isValidOrganization(request.resource.data, orgId) && (
+        isSuperAdmin()
+        || (isQiStaff() && request.resource.data.type == 'tenant')
+        || (
+          isSignedIn()
+          && !hasProfile()
+          && request.resource.data.type == 'tenant'
+          && request.resource.data.status == 'active'
+          && myEmailLower().size() > 0
+          && ('contact_email' in request.resource.data)
+          && request.resource.data.contact_email is string
+          && request.resource.data.contact_email.lower() == myEmailLower()
+        )
+      );
+      allow update: if isValidOrganization(request.resource.data, orgId)
+        && areImmutableFieldsUnchanged(['id', 'created_at'])
+        && (
+          isSuperAdmin()
+          || (isQiStaff() && resource.data.type == 'tenant' && request.resource.data.type == 'tenant')
+          || (
+            isOrgAdmin()
+            && myOrgId() == orgId
+            && areImmutableFieldsUnchanged(['id', 'type', 'status', 'created_at'])
+          )
+        );
       allow delete: if isSuperAdmin();
     }
 
     // Profiles (doc ID == Firebase Auth UID)
     match /profiles/{uid} {
       allow read: if isSignedIn() && (
-        request.auth.uid == uid
+        isOwner(uid)
         || isQiStaff()
-        || (isOrgAdmin() && resource.data.org_id == myOrgId())
-        || resource.data.role in ['trainer', 'super_admin', 'employee']
-      );
-      allow create: if isSignedIn() && (
-        request.auth.uid == uid
-        || isQiStaff()
-        || isOrgAdmin()
-      );
-      allow update: if isSignedIn() && (
-        isQiStaff()
-        || (isOrgAdmin() && resource.data.org_id == myOrgId() && resource.data.role == 'org_employee')
+        || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
         || (
-          request.auth.uid == uid
-          && request.resource.data.role == resource.data.role
-          && request.resource.data.approval_status == resource.data.approval_status
-          && request.resource.data.org_id == resource.data.org_id
-          && request.resource.data.is_active == resource.data.is_active
+          resource.data.role in ['trainer', 'super_admin', 'employee']
+          && resource.data.approval_status == 'approved'
+          && resource.data.is_active == true
         )
       );
+
+      allow create: if isValidProfile(request.resource.data, uid) && (
+        // Super admin may create any profile
+        isSuperAdmin()
+        // Non-super-admin QI staff may create non-super-admin profiles
+        || (isQiStaff() && request.resource.data.role != 'super_admin')
+        // Org admin may only create active, approved org_employee profiles in their own org
+        || (
+          isOrgAdmin()
+          && request.resource.data.role == 'org_employee'
+          && ('org_id' in request.resource.data)
+          && request.resource.data.org_id == myOrgId()
+          && request.resource.data.approval_status == 'approved'
+          && request.resource.data.is_active == true
+        )
+        // Self-provisioning: NEVER allow self-assigning super_admin or trainer
+        || (
+          isOwner(uid)
+          && request.resource.data.is_active == true
+          && (
+            (request.resource.data.role == 'individual' && request.resource.data.approval_status == 'approved')
+            || (
+              request.resource.data.role == 'org_admin'
+              && request.resource.data.approval_status == 'approved'
+              && ('org_id' in request.resource.data)
+              && isMyNewTenantOrg(request.resource.data.org_id)
+            )
+            || (request.resource.data.role == 'org_employee' && request.resource.data.approval_status == 'approved')
+            || (request.resource.data.role == 'employee' && request.resource.data.approval_status == 'pending')
+          )
+        )
+      );
+
+      allow update: if isValidProfile(request.resource.data, uid)
+        && areImmutableFieldsUnchanged(['id', 'created_at'])
+        && (
+          // Only super_admin can promote to super_admin or modify super_admin accounts
+          isSuperAdmin()
+          // Non-super-admin QI staff cannot promote anyone to super_admin, modify super_admins, or change own role
+          || (
+            isQiStaff()
+            && resource.data.role != 'super_admin'
+            && request.resource.data.role != 'super_admin'
+            && (!isOwner(uid) || request.resource.data.role == resource.data.role)
+          )
+          // Org admin can only update org_employee profiles strictly inside their own org without escalating role
+          || (
+            isOrgAdmin()
+            && ('org_id' in resource.data)
+            && resource.data.org_id == myOrgId()
+            && resource.data.role == 'org_employee'
+            && areImmutableFieldsUnchanged(['id', 'org_id', 'role', 'approval_status', 'created_at'])
+          )
+          // Self-update: role, approval_status, org_id, is_active are strictly immutable
+          || (
+            isOwner(uid)
+            && areImmutableFieldsUnchanged(['id', 'role', 'approval_status', 'org_id', 'is_active', 'created_at'])
+          )
+        );
+
       allow delete: if isSuperAdmin();
     }
 
-    // Organization invites
+    // Organization invites (tenant-scoped; invitees can only read/accept their own unaccepted, unexpired invite)
     match /org_invites/{inviteId} {
-      allow read: if isSignedIn();
-      allow create: if isQiStaff()
-        || (isOrgAdmin() && request.resource.data.org_id == myOrgId());
-      allow update: if isSignedIn();
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        || (myEmailLower().size() > 0 && ('email' in resource.data) && resource.data.email == myEmailLower())
+      );
+      allow create: if isValidOrgInvite(request.resource.data, inviteId) && (
+        isQiStaff()
+        || (
+          isOrgAdmin()
+          && request.resource.data.org_id == myOrgId()
+          && isAbsentOrNull(request.resource.data, 'accepted_at')
+        )
+      );
+      allow update: if isValidOrgInvite(request.resource.data, inviteId)
+        && areImmutableFieldsUnchanged(['id', 'org_id', 'email', 'token', 'created_at'])
+        && (
+          isQiStaff()
+          || (isOrgAdmin() && resource.data.org_id == myOrgId())
+          || (
+            isSignedIn()
+            && myEmailLower().size() > 0
+            && ('email' in resource.data)
+            && resource.data.email.lower() == myEmailLower()
+            && isAbsentOrNull(resource.data, 'accepted_at')
+            && ('expires_at' in resource.data)
+            && isNotExpiredInvite(resource.data.expires_at)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accepted_at', 'updated_at'])
+            && isValidDateOrTimestamp(request.resource.data.accepted_at)
+          )
+        );
       allow delete: if isQiStaff()
         || (isOrgAdmin() && resource.data.org_id == myOrgId());
     }
 
-    // Organization accreditations
+    // Organization accreditations (strictly tenant-isolated)
     match /org_accreditations/{docId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.org_id == myOrgId()
+        || (myOrgId() != null && resource.data.org_id == myOrgId())
       );
-      allow create, update, delete: if isQiStaff()
-        || (isOrgAdmin() && (
-          (resource != null && resource.data.org_id == myOrgId())
-          || request.resource.data.org_id == myOrgId()
-        ));
+      allow create: if isValidOrgAccreditation(request.resource.data, docId) && (
+        isQiStaff()
+        || (isOrgAdmin() && request.resource.data.org_id == myOrgId())
+      );
+      allow update: if isValidOrgAccreditation(request.resource.data, docId)
+        && areImmutableFieldsUnchanged(['id', 'org_id', 'created_at'])
+        && (
+          isQiStaff()
+          || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        );
+      allow delete: if isQiStaff()
+        || (isOrgAdmin() && resource.data.org_id == myOrgId());
     }
 
-    // Learner profile educations & skills
+    // Learner profile educations & skills (strictly owner, QI staff, or same-tenant org_admin)
     match /learner_educations/{docId} {
       allow read: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
+        isOwner(resource.data.user_id)
         || isQiStaff()
-        || isOrgAdmin()
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create: if isSignedIn() && (
-        request.resource.data.user_id == request.auth.uid
-        || isQiStaff()
-      );
-      allow update, delete: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
+      allow create: if isValidLearnerEducation(request.resource.data, docId) && (
+        isOwner(request.resource.data.user_id)
         || isQiStaff()
       );
+      allow update: if isValidLearnerEducation(request.resource.data, docId)
+        && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at'])
+        && (
+          isOwner(resource.data.user_id)
+          || isQiStaff()
+        );
+      allow delete: if isOwner(resource.data.user_id) || isQiStaff();
     }
 
     match /learner_skills/{docId} {
       allow read: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
+        isOwner(resource.data.user_id)
         || isQiStaff()
-        || isOrgAdmin()
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create: if isSignedIn() && (
-        request.resource.data.user_id == request.auth.uid
-        || isQiStaff()
-      );
-      allow update, delete: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
+      allow create: if isValidLearnerSkill(request.resource.data, docId) && (
+        isOwner(request.resource.data.user_id)
         || isQiStaff()
       );
+      allow update: if isValidLearnerSkill(request.resource.data, docId)
+        && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at'])
+        && (
+          isOwner(resource.data.user_id)
+          || isQiStaff()
+        );
+      allow delete: if isOwner(resource.data.user_id) || isQiStaff();
     }
 
-    // Training programmes (publicly readable for upcoming catalogue + authenticated users)
+    // Training programmes (only published programmes are publicly readable; drafts restricted to owner/org/staff)
     match /training_programmes/{programmeId} {
-      allow read: if true;
-      allow create: if isQiStaff() || isOrgAdmin() || isActiveApproved();
-      allow update, delete: if isQiStaff()
-        || (isOrgAdmin() && resource.data.submitted_by_org_id == myOrgId())
-        || (isSignedIn() && resource.data.submitted_by_user_id == request.auth.uid);
+      allow read: if resource.data.status == 'published'
+        || (isSignedIn() && (
+          resource.data.status == 'archived'
+          || isQiStaff()
+          || (isOrgAdmin() && ('submitted_by_org_id' in resource.data) && resource.data.submitted_by_org_id == myOrgId())
+          || (('submitted_by_user_id' in resource.data) && isOwner(resource.data.submitted_by_user_id))
+        ));
+      allow create: if isValidTrainingProgramme(request.resource.data, programmeId) && (
+        isQiStaff()
+        || (
+          isOrgAdmin()
+          && ('submitted_by_org_id' in request.resource.data)
+          && request.resource.data.submitted_by_org_id == myOrgId()
+          && ('created_by' in request.resource.data)
+          && isOwner(request.resource.data.created_by)
+          && request.resource.data.status == 'draft'
+          && request.resource.data.price_cents == 0
+        )
+        || (
+          isActiveApproved()
+          && ('submitted_by_user_id' in request.resource.data)
+          && isOwner(request.resource.data.submitted_by_user_id)
+          && isAbsentOrNull(request.resource.data, 'submitted_by_org_id')
+          && ('created_by' in request.resource.data)
+          && isOwner(request.resource.data.created_by)
+          && request.resource.data.status == 'draft'
+          && request.resource.data.price_cents == 0
+        )
+      );
+      allow update: if isValidTrainingProgramme(request.resource.data, programmeId)
+        && areImmutableFieldsUnchanged(['id', 'created_at'])
+        && (
+          isQiStaff()
+          || (
+            isOrgAdmin()
+            && ('submitted_by_org_id' in resource.data)
+            && resource.data.submitted_by_org_id == myOrgId()
+            && resource.data.status == 'draft'
+            && request.resource.data.status == 'draft'
+            && areImmutableFieldsUnchanged([
+              'id', 'submitted_by_org_id', 'submitted_by_user_id', 'created_by', 'price_cents', 'created_at'
+            ])
+          )
+          || (
+            ('submitted_by_user_id' in resource.data)
+            && isOwner(resource.data.submitted_by_user_id)
+            && resource.data.status == 'draft'
+            && request.resource.data.status == 'draft'
+            && areImmutableFieldsUnchanged([
+              'id', 'submitted_by_org_id', 'submitted_by_user_id', 'created_by', 'price_cents', 'created_at'
+            ])
+          )
+        );
+      allow delete: if isQiStaff()
+        || (isOrgAdmin() && ('submitted_by_org_id' in resource.data) && resource.data.submitted_by_org_id == myOrgId() && resource.data.status == 'draft')
+        || (('submitted_by_user_id' in resource.data) && isOwner(resource.data.submitted_by_user_id) && resource.data.status == 'draft');
     }
 
-    // Programme training assets
+    // Programme training assets (QI staff only — prevents trainees reading question papers / answer sheets)
     match /programme_training_assets/{assetId} {
-      allow read: if isSignedIn();
-      allow create, update, delete: if isQiStaff();
+      allow read: if isQiStaff();
+      allow create: if isQiStaff() && isValidProgrammeTrainingAsset(request.resource.data, assetId);
+      allow update: if isQiStaff()
+        && isValidProgrammeTrainingAsset(request.resource.data, assetId)
+        && areImmutableFieldsUnchanged(['id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
-    // Training sessions
+    // Training sessions (unauthenticated reads limited to scheduled/in_progress for upcoming list)
     match /training_sessions/{sessionId} {
-      allow read: if true;
-      allow create, update, delete: if isQiStaff();
+      allow read: if isSignedIn() || resource.data.status in ['scheduled', 'in_progress'];
+      allow create: if isQiStaff() && isValidTrainingSession(request.resource.data, sessionId);
+      allow update: if isQiStaff()
+        && isValidTrainingSession(request.resource.data, sessionId)
+        && areImmutableFieldsUnchanged(['id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
     // Programme assignments
     match /programme_assignments/{assignmentId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.org_id == myOrgId()
-        || resource.data.user_id == request.auth.uid
+        || (myOrgId() != null && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
+        || (('user_id' in resource.data) && isOwner(resource.data.user_id))
+        || (('user_id' in resource.data) && isMyOrgUser(resource.data.user_id))
       );
-      allow create, update, delete: if isQiStaff();
-    }
-
-    // Training requests
-    match /training_requests/{requestId} {
-      allow read: if true;
-      allow create: if isSignedIn();
+      allow create: if isQiStaff() && isValidProgrammeAssignment(request.resource.data, assignmentId);
       allow update: if isQiStaff()
-        || (isOrgAdmin() && resource.data.org_id == myOrgId())
-        || (isSignedIn() && resource.data.requested_by == request.auth.uid);
-      allow delete: if isQiStaff()
-        || (isOrgAdmin() && resource.data.org_id == myOrgId())
-        || (isSignedIn() && resource.data.requested_by == request.auth.uid);
+        && isValidProgrammeAssignment(request.resource.data, assignmentId)
+        && areImmutableFieldsUnchanged(['id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
-    // Enrollments
+    // Training requests (public read strictly limited to trainer-assigned scheduled/approved/in_progress items)
+    match /training_requests/{requestId} {
+      allow read: if (
+          ('trainer_id' in resource.data)
+          && resource.data.trainer_id != null
+          && resource.data.status in ['scheduled', 'approved', 'in_progress']
+        )
+        || (isSignedIn() && (
+          isQiStaff()
+          || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
+          || (('requested_by' in resource.data) && isOwner(resource.data.requested_by))
+          || (('trainer_id' in resource.data) && isOwner(resource.data.trainer_id))
+          || (('employee_ids' in resource.data) && resource.data.employee_ids is list && request.auth.uid in resource.data.employee_ids)
+        ));
+      allow create: if isValidTrainingRequest(request.resource.data, requestId) && (
+        isQiStaff()
+        || (
+          isActiveApproved()
+          && ('requested_by' in request.resource.data)
+          && isOwner(request.resource.data.requested_by)
+          && (
+            myOrgId() == null
+              ? isAbsentOrNull(request.resource.data, 'org_id')
+              : (('org_id' in request.resource.data) && request.resource.data.org_id == myOrgId())
+          )
+          && request.resource.data.status == 'pending'
+          && isAbsentOrNull(request.resource.data, 'trainer_id')
+          && isAbsentOrNull(request.resource.data, 'session_id')
+        )
+      );
+      allow update: if isValidTrainingRequest(request.resource.data, requestId)
+        && areImmutableFieldsUnchanged(['id', 'created_at'])
+        && (
+          isQiStaff()
+          || (
+            (
+              (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
+              || (('requested_by' in resource.data) && isOwner(resource.data.requested_by))
+            )
+            && resource.data.status == 'pending'
+            && areImmutableFieldsUnchanged([
+              'id', 'org_id', 'requested_by', 'training_code', 'status',
+              'trainer_id', 'session_id', 'training_date', 'invitation_sent_at',
+              'hidden_from_qi', 'created_at'
+            ])
+          )
+        );
+      allow delete: if isQiStaff()
+        || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId() && resource.data.status == 'pending')
+        || (('requested_by' in resource.data) && isOwner(resource.data.requested_by) && resource.data.status == 'pending');
+    }
+
+    // Enrollments (tenant-isolated for org_admin)
     match /enrollments/{enrollmentId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || isOrgAdmin()
+        || isOwner(resource.data.user_id)
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create: if isQiStaff()
-        || (isSignedIn() && request.resource.data.user_id == request.auth.uid)
-        || isOrgAdmin();
-      allow update, delete: if isQiStaff() || isOrgAdmin();
+      allow create: if isValidEnrollment(request.resource.data, enrollmentId) && (
+        isQiStaff()
+        || (isOwner(request.resource.data.user_id) && request.resource.data.status == 'enrolled')
+        || (isMyOrgUser(request.resource.data.user_id) && request.resource.data.status == 'enrolled')
+      );
+      allow update: if isValidEnrollment(request.resource.data, enrollmentId)
+        && areImmutableFieldsUnchanged(['id', 'session_id', 'user_id', 'created_at'])
+        && (
+          isQiStaff()
+          || (isMyOrgUser(resource.data.user_id) && request.resource.data.status in ['enrolled', 'dropped'])
+        );
+      allow delete: if isQiStaff() || isMyOrgUser(resource.data.user_id);
     }
 
     // Assessments & attempts
     match /assessments/{assessmentId} {
       allow read: if isSignedIn();
-      allow create, update, delete: if isQiStaff();
+      allow create: if isQiStaff() && isValidAssessment(request.resource.data, assessmentId);
+      allow update: if isQiStaff()
+        && isValidAssessment(request.resource.data, assessmentId)
+        && areImmutableFieldsUnchanged(['id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
     match /assessment_attempts/{attemptId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || isOrgAdmin()
+        || isOwner(resource.data.user_id)
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create: if isSignedIn() && (
-        request.resource.data.user_id == request.auth.uid
+      allow create: if isValidAssessmentAttempt(request.resource.data, attemptId) && (
+        isOwner(request.resource.data.user_id)
         || isQiStaff()
       );
-      allow update, delete: if isQiStaff();
+      allow update: if isQiStaff()
+        && isValidAssessmentAttempt(request.resource.data, attemptId)
+        && areImmutableFieldsUnchanged(['id', 'assessment_id', 'user_id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
-    // Trainee evaluations
+    // Trainee evaluations (trainees can ONLY save/submit answers; grading fields are locked to QI staff)
     match /trainee_evaluations/{evalId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || isOrgAdmin()
+        || isOwner(resource.data.user_id)
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create: if isQiStaff();
-      allow update: if isQiStaff()
-        || (isSignedIn() && resource.data.user_id == request.auth.uid);
+      allow create: if isQiStaff() && isValidTraineeEvaluation(request.resource.data, evalId);
+      allow update: if isValidTraineeEvaluation(request.resource.data, evalId)
+        && areImmutableFieldsUnchanged(['id', 'training_request_id', 'user_id', 'created_at'])
+        && (
+          isQiStaff()
+          || (
+            isOwner(resource.data.user_id)
+            && resource.data.status in ['link_sent', 'in_progress']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'answers', 'submitted_at', 'status', 'updated_at'
+            ])
+            && request.resource.data.status in ['in_progress', 'submitted']
+            && (
+              request.resource.data.status == 'submitted'
+              || areImmutableFieldsUnchanged(['submitted_at'])
+            )
+          )
+        );
       allow delete: if isQiStaff();
     }
 
-    // Certificates
+    // Certificates (tenant-isolated reads; QI staff writes only)
     match /certificates/{certId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || isOrgAdmin()
+        || isOwner(resource.data.user_id)
+        || isMyOrgUser(resource.data.user_id)
       );
-      allow create, update, delete: if isQiStaff();
+      allow create: if isQiStaff() && isValidCertificate(request.resource.data, certId);
+      allow update: if isQiStaff()
+        && isValidCertificate(request.resource.data, certId)
+        && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+      allow delete: if isQiStaff();
     }
 
-    // Invoices
+    // Invoices (tenant-isolated reads; strictly QI staff writes only)
     match /invoices/{invoiceId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || (isOrgAdmin() && resource.data.org_id == myOrgId())
+        || (('user_id' in resource.data) && isOwner(resource.data.user_id))
+        || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
       );
-      allow create, update: if isQiStaff()
-        || (isOrgAdmin() && request.resource.data.org_id == myOrgId())
-        || (isSignedIn() && request.resource.data.user_id == request.auth.uid);
+      allow create: if isQiStaff() && isValidInvoice(request.resource.data, invoiceId);
+      allow update: if isQiStaff()
+        && isValidInvoice(request.resource.data, invoiceId)
+        && areImmutableFieldsUnchanged(['id', 'created_at']);
       allow delete: if isQiStaff();
     }
 
-    // Training participant payments
+    // Training participant payments (tenant-isolated; only QI staff can mark 'paid' or 'waived')
     match /training_participant_payments/{paymentId} {
       allow read: if isSignedIn() && (
         isQiStaff()
-        || resource.data.user_id == request.auth.uid
-        || isOrgAdmin()
+        || isOwner(resource.data.user_id)
+        || isMyOrgPayment(resource.data)
       );
-      allow create, update: if isQiStaff()
-        || isOrgAdmin()
-        || (isSignedIn() && (
-          (resource != null && resource.data.user_id == request.auth.uid)
-          || request.resource.data.user_id == request.auth.uid
-        ));
+      allow create: if isQiStaff() && isValidParticipantPayment(request.resource.data, paymentId);
+      allow update: if isValidParticipantPayment(request.resource.data, paymentId)
+        && areImmutableFieldsUnchanged(['id', 'training_request_id', 'user_id', 'created_at'])
+        && (
+          isQiStaff()
+          || (
+            (isOwner(resource.data.user_id) || isMyOrgPayment(resource.data))
+            && resource.data.payment_status in ['pending', 'link_sent', 'submitted']
+            && request.resource.data.payment_status in ['pending', 'link_sent', 'submitted']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'payment_status', 'notes', 'payment_proof_url', 'utr_number',
+              'payment_reference', 'submitted_at', 'updated_at'
+            ])
+          )
+        );
       allow delete: if isQiStaff();
     }
 
-    // App notifications
+    // App notifications (no arbitrary cross-user spoofing; recipients can only update read_at)
     match /app_notifications/{notifId} {
       allow read: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
+        isOwner(resource.data.user_id)
         || isQiStaff()
       );
-      allow create: if isSignedIn();
-      allow update, delete: if isSignedIn() && (
-        resource.data.user_id == request.auth.uid
-        || isQiStaff()
+      allow create: if isValidAppNotification(request.resource.data, notifId) && (
+        isQiStaff()
+        || isMyOrgUser(request.resource.data.user_id)
+        || isOwner(request.resource.data.user_id)
       );
+      allow update: if isValidAppNotification(request.resource.data, notifId)
+        && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at'])
+        && (
+          isQiStaff()
+          || (
+            isOwner(resource.data.user_id)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at', 'updated_at'])
+          )
+        );
+      allow delete: if isOwner(resource.data.user_id) || isQiStaff();
     }
 
-    // Company settings (readable by authenticated users for bank details & letterhead; writable by QI staff)
+    // Company settings (readable by authenticated users for bank details & letterhead; ai_api_key forbidden here)
     match /company_settings/{settingId} {
       allow read: if isSignedIn();
-      allow create, update, delete: if isQiStaff();
+      allow create: if isQiStaff() && isValidCompanySettings(request.resource.data, settingId);
+      allow update: if isQiStaff()
+        && isValidCompanySettings(request.resource.data, settingId)
+        && areImmutableFieldsUnchanged(['org_id', 'created_at']);
+      allow delete: if isSuperAdmin();
     }
 
-    // Company AI providers & skills (QI staff only)
+    // Company AI providers (contains API keys — super_admin only)
     match /company_ai_providers/{docId} {
-      allow read, create, update, delete: if isQiStaff();
+      allow read: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidCompanyAiProvider(request.resource.data, docId);
+      allow update: if isSuperAdmin()
+        && isValidCompanyAiProvider(request.resource.data, docId)
+        && areImmutableFieldsUnchanged(['id', 'org_id', 'created_at']);
+      allow delete: if isSuperAdmin();
     }
 
+    // Company AI skills (QI staff read; super_admin write)
     match /company_ai_skills/{docId} {
-      allow read, create, update, delete: if isQiStaff();
+      allow read: if isQiStaff();
+      allow create: if isSuperAdmin() && isValidCompanyAiSkill(request.resource.data, docId);
+      allow update: if isSuperAdmin()
+        && isValidCompanyAiSkill(request.resource.data, docId)
+        && areImmutableFieldsUnchanged(['id', 'org_id', 'created_at']);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Explicit Default Deny for any unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

@@ -12,6 +12,7 @@ import {
   meetingPlatformLabel,
 } from "@/lib/meetings/links";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
+import { withCacheBuster } from "@/lib/security/sanitize-html";
 import { createOrgEmployeeWithSecondaryAuth } from "@/lib/firebase/auth-provisioning";
 import type {
   Certificate,
@@ -271,6 +272,7 @@ export function OrgEmployeesPage() {
           .select(
             "id, title, status, programme_id, training_date, session_id, employee_ids, updated_at",
           )
+          .eq("org_id", employee.org_id ?? profile?.org_id ?? "")
           .contains("employee_ids", [employee.id])
           .in("status", [
             "pending",
@@ -1224,7 +1226,7 @@ export function OrgDetailsPage() {
     setError(null);
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
     const path = `${profile.org_id}/logo.${ext}`;
-    const { error: uploadError } = await firebaseClient.storage
+    const { data: uploadData, error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) {
@@ -1233,7 +1235,7 @@ export function OrgDetailsPage() {
       return;
     }
     const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
-    const logoUrl = `${pub.publicUrl}?t=${Date.now()}`;
+    const logoUrl = withCacheBuster(uploadData?.url || pub.publicUrl);
     const { error: updateError } = await firebaseClient
       .from("organizations")
       .update({ logo_url: logoUrl })

@@ -45,8 +45,25 @@ ${FIREBASE_CMD} deploy \
 
 echo ""
 echo "[4b/5] Deploying Cloud Functions (requires Blaze plan)..."
-if ! ${FIREBASE_CMD} deploy --only functions --project "${PROJECT_ID}"; then
-  echo "Note: Cloud Functions deploy skipped/failed (check Blaze plan in Firebase Console)."
+if command -v gcloud >/dev/null 2>&1; then
+  PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)' 2>/dev/null || true)"
+  if [ -n "${PROJECT_NUMBER}" ]; then
+    BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+    echo "Ensuring Cloud Build IAM roles on ${BUILD_SA}..."
+    for ROLE in \
+      roles/cloudbuild.builds.builder \
+      roles/artifactregistry.writer \
+      roles/logging.logWriter \
+      roles/storage.objectViewer; do
+      gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+        --member="serviceAccount:${BUILD_SA}" \
+        --role="${ROLE}" \
+        --quiet >/dev/null 2>&1 || true
+    done
+  fi
+fi
+if ! ${FIREBASE_CMD} deploy --only functions --force --project "${PROJECT_ID}"; then
+  echo "Note: Cloud Functions deploy skipped/failed (check Blaze plan and Cloud Build IAM in Google Cloud Console)."
 fi
 
 echo ""

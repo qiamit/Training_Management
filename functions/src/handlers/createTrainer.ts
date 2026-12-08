@@ -1,15 +1,17 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import {
   adminAuth,
   adminDb,
   ensureSystemOrg,
-  isApprovedQiStaff,
+  handlePreflightOrMethod,
+  isApprovedSuperAdmin,
   nowIso,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
+import { sanitizeHttpUrl } from "../lib/html";
 
 type CreateTrainerBody = {
   fullName?: string;
@@ -34,11 +36,7 @@ export async function handleCreateTrainer(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (req.method === "OPTIONS") {
-    setCorsHeaders(req, res);
-    res.status(204).send("");
-    return;
-  }
+  if (handlePreflightOrMethod(req, res)) return;
 
   try {
     const authResult = await verifyBearerUser(req);
@@ -52,11 +50,11 @@ export async function handleCreateTrainer(
       return;
     }
 
-    if (!isApprovedQiStaff(authResult.caller.profile)) {
+    if (!isApprovedSuperAdmin(authResult.caller.profile)) {
       sendJson(
         req,
         res,
-        { error: "Only Quality International staff can create trainers." },
+        { error: "Only Super Admin can create trainers or QI staff." },
         403,
       );
       return;
@@ -116,41 +114,47 @@ export async function handleCreateTrainer(
       return;
     }
 
-    const platformOrgId = await ensureSystemOrg(
-      "platform",
-      "Quality International",
-    );
-    const now = nowIso();
+    try {
+      const platformOrgId = await ensureSystemOrg(
+        "platform",
+        "Quality International",
+      );
+      const now = nowIso();
+      const safePhoto = sanitizeHttpUrl(body.photoUrl) || null;
 
-    await adminDb.collection("profiles").doc(createdUser.uid).set({
-      id: createdUser.uid,
-      org_id: platformOrgId,
-      full_name: fullName,
-      role: staffRole,
-      approval_status: "approved",
-      is_active: true,
-      email,
-      mobile: body.mobile?.trim() || null,
-      designation: body.designation?.trim() || defaultDesignation,
-      qualification: body.qualification?.trim() || null,
-      education: body.education?.trim() || null,
-      experience: body.experience?.trim() || null,
-      skills: body.skills?.trim() || null,
-      photo_url: body.photoUrl?.trim() || null,
-      city: body.city?.trim() || null,
-      state: body.state?.trim() || null,
-      country: body.country?.trim() || null,
-      pin_code: body.pinCode?.trim() || null,
-      address: body.address?.trim() || null,
-      occupation: null,
-      date_of_birth: null,
-      industry: null,
-      employee_count: null,
-      employee_code: null,
-      department: null,
-      created_at: now,
-      updated_at: now,
-    });
+      await adminDb.collection("profiles").doc(createdUser.uid).set({
+        id: createdUser.uid,
+        org_id: platformOrgId,
+        full_name: fullName,
+        role: staffRole,
+        approval_status: "approved",
+        is_active: true,
+        email,
+        mobile: body.mobile?.trim() || null,
+        designation: body.designation?.trim() || defaultDesignation,
+        qualification: body.qualification?.trim() || null,
+        education: body.education?.trim() || null,
+        experience: body.experience?.trim() || null,
+        skills: body.skills?.trim() || null,
+        photo_url: safePhoto,
+        city: body.city?.trim() || null,
+        state: body.state?.trim() || null,
+        country: body.country?.trim() || null,
+        pin_code: body.pinCode?.trim() || null,
+        address: body.address?.trim() || null,
+        occupation: null,
+        date_of_birth: null,
+        industry: null,
+        employee_count: null,
+        employee_code: null,
+        department: null,
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (dbErr) {
+      await adminAuth.deleteUser(createdUser.uid).catch(() => {});
+      throw dbErr;
+    }
 
     sendJson(req, res, {
       ok: true,
@@ -159,11 +163,7 @@ export async function handleCreateTrainer(
       role: staffRole,
     });
   } catch (err) {
-    sendJson(
-      req,
-      res,
-      { error: err instanceof Error ? err.message : "Unexpected error" },
-      500,
-    );
+    logger.error("handleCreateTrainer failed", { err });
+    sendJson(req, res, { error: "Failed to create staff profile." }, 500);
   }
 }

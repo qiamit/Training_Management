@@ -120,11 +120,14 @@ export function OrgTrainingPaymentPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [updateStatus, setUpdateStatus] =
-    useState<TrainingParticipantPaymentStatus>("paid");
+    useState<TrainingParticipantPaymentStatus>("pending");
   const [updateNotes, setUpdateNotes] = useState("");
 
   const load = useCallback(async () => {
-    if (!profile?.org_id) return;
+    if (!profile?.org_id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -159,12 +162,16 @@ export function OrgTrainingPaymentPage() {
         ),
       ];
 
-      const [{ data: payments }, { data: programmes }, { data: invoices }] =
+      const [paymentResults, { data: programmes }, { data: invoices }] =
         await Promise.all([
-          firebaseClient
-            .from("training_participant_payments")
-            .select("*")
-            .in("training_request_id", requestIds),
+          Promise.all(
+            requestIds.map((reqId) =>
+              firebaseClient
+                .from("training_participant_payments")
+                .select("*")
+                .eq("training_request_id", reqId),
+            ),
+          ),
           programmeIds.length
             ? firebaseClient
                 .from("training_programmes")
@@ -180,7 +187,9 @@ export function OrgTrainingPaymentPage() {
             .in("training_request_id", requestIds),
         ]);
 
-      const paymentList = (payments ?? []) as TrainingParticipantPayment[];
+      const paymentList = paymentResults.flatMap(
+        (res) => (res.data ?? []) as TrainingParticipantPayment[],
+      );
       const paymentsByRequest = new Map<string, TrainingParticipantPayment[]>();
       for (const pay of paymentList) {
         const list = paymentsByRequest.get(pay.training_request_id) ?? [];
@@ -356,17 +365,20 @@ export function OrgTrainingPaymentPage() {
 
       const now = new Date().toISOString();
       const notes = updateNotes.trim() || null;
-      for (const target of targets) {
-        const { error: updErr } = await firebaseClient
-          .from("training_participant_payments")
-          .update({
-            payment_status: updateStatus,
-            notes,
-            updated_at: now,
-          })
-          .eq("id", target.payment.id);
-        if (updErr) throw new Error(updErr.message);
-      }
+      const updateResults = await Promise.all(
+        targets.map((target) =>
+          firebaseClient
+            .from("training_participant_payments")
+            .update({
+              payment_status: updateStatus,
+              notes,
+              updated_at: now,
+            })
+            .eq("id", target.payment.id),
+        ),
+      );
+      const firstErr = updateResults.find((r) => r.error)?.error;
+      if (firstErr) throw new Error(firstErr.message);
 
       setMessage(
         scope === "all"
@@ -719,10 +731,8 @@ export function OrgTrainingPaymentPage() {
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                         disabled={busy}
                       >
-                        <option value="link_sent">Link sent</option>
-                        <option value="paid">Paid</option>
-                        <option value="pending">Pending</option>
-                        <option value="waived">Waived</option>
+                        <option value="pending">Pending verification</option>
+                        <option value="link_sent">Payment initiated / Link received</option>
                       </select>
                     </label>
                     <label className="block text-sm">

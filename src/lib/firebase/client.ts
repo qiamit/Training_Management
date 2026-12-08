@@ -2,8 +2,10 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
+  limit as firestoreLimit,
   onSnapshot,
   query,
   setDoc,
@@ -359,9 +361,24 @@ function projectRow(
   return out;
 }
 
+const MAX_BATCH_OPS = 450;
+
+async function commitInChunks(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
+    const batch = writeBatch(firestore);
+    for (const op of ops.slice(i, i + MAX_BATCH_OPS)) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
 async function fetchMatchingDocs(
   table: string,
   filters: FilterOp[],
+  serverLimit?: number | null,
 ): Promise<Array<{ docId: string; data: Record<string, unknown> }>> {
   const pk = primaryKeyField(table);
 
@@ -405,13 +422,17 @@ async function fetchMatchingDocs(
 
   // Push at most one selective single-field constraint to Firestore to avoid composite-index errors
   const constraints: QueryConstraint[] = [];
-  for (const f of filters) {
+  let pushedFilterIdx = -1;
+  for (let i = 0; i < filters.length; i += 1) {
+    const f = filters[i];
     if (f.type === "eq" && f.value !== undefined) {
       constraints.push(where(f.column, "==", f.value));
+      pushedFilterIdx = i;
       break;
     }
     if (f.type === "contains" && Array.isArray(f.value) && f.value.length === 1) {
       constraints.push(where(f.column, "array-contains", f.value[0]));
+      pushedFilterIdx = i;
       break;
     }
     if (
@@ -420,8 +441,16 @@ async function fetchMatchingDocs(
       f.values.length <= 30
     ) {
       constraints.push(where(f.column, "in", f.values));
+      pushedFilterIdx = i;
       break;
     }
+  }
+
+  // Push server-side limit only when every filter was pushed server-side
+  const allFiltersServerSide =
+    filters.length === 0 || (filters.length === 1 && pushedFilterIdx === 0);
+  if (allFiltersServerSide && serverLimit != null && serverLimit > 0) {
+    constraints.push(firestoreLimit(serverLimit));
   }
 
   // Short-circuit empty `in` filter
@@ -617,7 +646,33 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
       const pk = primaryKeyField(this.table);
 
       if (this.mode === "select") {
-        const docs = await fetchMatchingDocs(this.table, this.filters);
+        // Fast path: server-side count aggregation for head: true count queries
+        if (this.selectOptions?.head && this.filters.length <= 1) {
+          const single = this.filters[0];
+          const colRef = collection(firestore, this.table);
+          if (!single) {
+            const agg = await getCountFromServer(colRef);
+            return { data: null as T, error: null, count: agg.data().count };
+          }
+          if (single.type === "eq" && single.value !== undefined) {
+            const agg = await getCountFromServer(
+              query(colRef, where(single.column, "==", single.value)),
+            );
+            return { data: null as T, error: null, count: agg.data().count };
+          }
+          if (
+            single.type === "in" &&
+            single.values.length > 0 &&
+            single.values.length <= 30
+          ) {
+            const agg = await getCountFromServer(
+              query(colRef, where(single.column, "in", single.values)),
+            );
+            return { data: null as T, error: null, count: agg.data().count };
+          }
+        }
+        const safeLimit = this.orders.length === 0 ? this.limitCount : null;
+        const docs = await fetchMatchingDocs(this.table, this.filters, safeLimit);
         return this.finalizeRows(docs.map((d) => d.data));
       }
 
@@ -633,14 +688,14 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           await setDoc(doc(firestore, this.table, docId), docData);
           inserted.push(docData);
         } else if (rawRows.length > 1) {
-          const batch = writeBatch(firestore);
+          const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
           for (const raw of rawRows) {
             const docData = applyInsertDefaults(this.table, raw);
             const docId = String(docData[pk]);
-            batch.set(doc(firestore, this.table, docId), docData);
+            ops.push((batch) => batch.set(doc(firestore, this.table, docId), docData));
             inserted.push(docData);
           }
-          await batch.commit();
+          await commitInChunks(ops);
         }
 
         if (!this.returnData && this.singleMode === "none") {
@@ -727,12 +782,14 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           await updateDoc(doc(firestore, this.table, target.docId), patch);
           updatedRows.push({ ...target.data, ...patch });
         } else if (docs.length > 1) {
-          const batch = writeBatch(firestore);
+          const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
           for (const target of docs) {
-            batch.update(doc(firestore, this.table, target.docId), patch);
+            ops.push((batch) =>
+              batch.update(doc(firestore, this.table, target.docId), patch),
+            );
             updatedRows.push({ ...target.data, ...patch });
           }
-          await batch.commit();
+          await commitInChunks(ops);
         }
 
         if (!this.returnData && this.singleMode === "none") {
@@ -746,11 +803,13 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
         if (docs.length === 1) {
           await deleteDoc(doc(firestore, this.table, docs[0].docId));
         } else if (docs.length > 1) {
-          const batch = writeBatch(firestore);
+          const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
           for (const target of docs) {
-            batch.delete(doc(firestore, this.table, target.docId));
+            ops.push((batch) =>
+              batch.delete(doc(firestore, this.table, target.docId)),
+            );
           }
-          await batch.commit();
+          await commitInChunks(ops);
         }
 
         if (!this.returnData && this.singleMode === "none") {
@@ -927,7 +986,6 @@ const FUNCTION_NAME_MAP: Record<string, string> = {
   "generate-answer-sheet": "generateAnswerSheet",
   "generate-presentation": "generatePresentation",
   "generate-question-paper": "generateQuestionPaper",
-  "improve-presentation-slide": "improvePresentationSlide",
   "rate-training-effectiveness": "rateTrainingEffectiveness",
   "send-training-invitation": "sendTrainingInvitation",
 };
@@ -1089,9 +1147,25 @@ async function executeRpc<T = unknown>(
 
     if (name === "list_upcoming_trainings") {
       const [reqSnap, progSnap, sessSnap] = await Promise.all([
-        getDocs(collection(firestore, "training_requests")),
-        getDocs(collection(firestore, "training_programmes")),
-        getDocs(collection(firestore, "training_sessions")),
+        getDocs(
+          query(
+            collection(firestore, "training_requests"),
+            where("status", "in", ["scheduled", "approved", "in_progress"]),
+            where("trainer_id", "!=", null),
+          ),
+        ),
+        getDocs(
+          query(
+            collection(firestore, "training_programmes"),
+            where("status", "==", "published"),
+          ),
+        ),
+        getDocs(
+          query(
+            collection(firestore, "training_sessions"),
+            where("status", "in", ["scheduled", "in_progress"]),
+          ),
+        ),
       ]);
 
       const progMap = new Map<string, Record<string, unknown>>();

@@ -1,5 +1,5 @@
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+// html2canvas and jsPDF are loaded dynamically inside htmlStringToPdfBlob()
+// so the main initial bundle does not download ~700 KB of PDF dependencies upfront.
 
 /**
  * html2canvas cannot parse CSS Color Level 4 functions (color-mix(), color(),
@@ -19,8 +19,8 @@ const MODERN_COLOR_FUNCTIONS = [
 const PRINT_STYLE_MARKER = "data-certificate-print";
 const PRINT_FIT_CLASS = "certificate-print-fit";
 
-const LETTER_WIDTH_PX = 8.5 * 96;
-const LETTER_HEIGHT_PX = 11 * 96;
+const A4_WIDTH_PX = (210 / 25.4) * 96;
+const A4_HEIGHT_PX = (297 / 25.4) * 96;
 const PRINT_MARGIN_MM = 8;
 const PRINT_MARGIN_PX = (PRINT_MARGIN_MM / 25.4) * 96;
 // Printers round fractional page sizes, which can spill a full-height sheet
@@ -36,7 +36,7 @@ const PRINT_FIT_SAFETY = 0.99;
  * layout measured on screen matches what the printer lays out.
  */
 const PRINT_STYLES = `<style ${PRINT_STYLE_MARKER}="true">
-@page { size: Letter portrait; margin: ${PRINT_MARGIN_MM}mm; }
+@page { size: A4 portrait; margin: ${PRINT_MARGIN_MM}mm; }
 @media print {
   html, body {
     margin: 0 !important;
@@ -399,8 +399,8 @@ export async function printCertificateHtml(html: string): Promise<void> {
     const rect = target.getBoundingClientRect();
     const naturalWidth = Math.max(rect.width, target.scrollWidth, 1);
     const naturalHeight = Math.max(rect.height, target.scrollHeight, 1);
-    const availableWidth = LETTER_WIDTH_PX - PRINT_MARGIN_PX * 2;
-    const availableHeight = LETTER_HEIGHT_PX - PRINT_MARGIN_PX * 2;
+    const availableWidth = A4_WIDTH_PX - PRINT_MARGIN_PX * 2;
+    const availableHeight = A4_HEIGHT_PX - PRINT_MARGIN_PX * 2;
     const scale =
       Math.min(
         availableWidth / naturalWidth,
@@ -415,7 +415,8 @@ export async function printCertificateHtml(html: string): Promise<void> {
     width: ${naturalWidth}px !important;
     max-width: none !important;
     margin: 0 auto !important;
-    zoom: ${scale};
+    transform: scale(${scale});
+    transform-origin: top center;
   }
 }`;
     doc.head.appendChild(fitStyle);
@@ -437,6 +438,10 @@ export async function printCertificateHtml(html: string): Promise<void> {
  * Used when certificates are stored as HTML but users expect a .pdf download.
  */
 export async function htmlStringToPdfBlob(html: string): Promise<Blob> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import("html2canvas"),
+    import("jspdf"),
+  ]);
   const iframe = createOffscreenFrame(1100, 1550);
 
   try {
@@ -467,7 +472,7 @@ export async function htmlStringToPdfBlob(html: string): Promise<Blob> {
     const canvas = await html2canvas(target, {
       scale: 2,
       useCORS: true,
-      allowTaint: true,
+      allowTaint: false,
       backgroundColor: "#ffffff",
       logging: false,
       windowWidth: Math.max(target.scrollWidth, 1100),
@@ -520,5 +525,6 @@ export function triggerBlobDownload(blob: Blob, fileName: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(objectUrl);
+  // Delay revocation so Safari/Firefox finish initiating the download.
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }

@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { externalMeetingHref } from "@/lib/meetings/links";
 import { ensureTrainingPaymentInvoice } from "@/lib/invoices/training-payment-invoice";
 import { firebaseClient } from "@/lib/firebase/client";
+import { sanitizeHtml, withCacheBuster } from "@/lib/security/sanitize-html";
 import type {
   CompanyAiProvider,
   CompanyAiSkill,
@@ -138,6 +139,7 @@ export function QiOverviewPage() {
       }, 400);
     };
 
+    let currentStatus: "connecting" | "live" | "error" = "connecting";
     const unsubscribe = firebaseClient.subscribeCollections(
       [
         "organizations",
@@ -150,13 +152,17 @@ export function QiOverviewPage() {
       ],
       scheduleRefresh,
       (status) => {
+        currentStatus = status;
         setLiveStatus(status);
       },
     );
 
+    // Fallback poll only when realtime listener isn't live and tab is visible
     const pollId = window.setInterval(() => {
-      void loadOverview();
-    }, 30000);
+      if (currentStatus !== "live" && document.visibilityState === "visible") {
+        void loadOverview();
+      }
+    }, 60000);
 
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
@@ -4107,7 +4113,7 @@ export function QiAssignProgrammesPage() {
 
                   <div
                     className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800"
-                    dangerouslySetInnerHTML={{ __html: draft.html }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(draft.html) }}
                   />
                   <div className="mt-5 flex justify-end">
                     <button
@@ -4750,18 +4756,21 @@ export function QiIndividualsPage() {
     }
     setError(null);
     setPhotoFile(file);
-    setPhotoPreview(URL.createObjectURL(file));
+    setPhotoPreview((prev) => {
+      if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
   }
 
   async function uploadIndividualPhoto(userId: string, file: File) {
     const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
     const path = `profile-photos/${userId}/photo.${ext}`;
-    const { error: uploadError } = await firebaseClient.storage
+    const { data: uploadData, error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) throw new Error(uploadError.message);
     const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
-    return `${pub.publicUrl}?t=${Date.now()}`;
+    return withCacheBuster(uploadData?.url || pub.publicUrl);
   }
 
   function formatSkills(raw: string | null | undefined) {
@@ -5686,7 +5695,7 @@ export function QiCompanySettingsPage() {
     setError(null);
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
     const path = `${org.id}/logo.${ext}`;
-    const { error: uploadError } = await firebaseClient.storage
+    const { data: uploadData, error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) {
@@ -5695,7 +5704,7 @@ export function QiCompanySettingsPage() {
       return;
     }
     const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
-    const logoUrl = `${pub.publicUrl}?t=${Date.now()}`;
+    const logoUrl = withCacheBuster(uploadData?.url || pub.publicUrl);
     const { error: updateError } = await firebaseClient
       .from("organizations")
       .update({ logo_url: logoUrl })
@@ -5717,7 +5726,7 @@ export function QiCompanySettingsPage() {
     setError(null);
     const ext = file.name.split(".").pop()?.toLowerCase() || "png";
     const path = `${org.id}/letterhead.${ext}`;
-    const { error: uploadError } = await firebaseClient.storage
+    const { data: uploadData, error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) {
@@ -5726,7 +5735,7 @@ export function QiCompanySettingsPage() {
       return;
     }
     const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
-    const logoUrl = `${pub.publicUrl}?t=${Date.now()}`;
+    const logoUrl = withCacheBuster(uploadData?.url || pub.publicUrl);
     setSettings({ ...settings, letterhead_logo_url: logoUrl });
     setUploadingLetterhead(false);
     setMessage("Letterhead logo uploaded. Click Save to keep changes.");
@@ -5771,6 +5780,7 @@ export function QiCompanySettingsPage() {
     setError(null);
     const payload = {
       ...settings,
+      ai_api_key: null,
       updated_at: new Date().toISOString(),
     };
     const { error: saveError } = await firebaseClient
@@ -5791,7 +5801,7 @@ export function QiCompanySettingsPage() {
       ai_enabled: true,
       ai_provider: row.provider,
       ai_model: row.model_name,
-      ai_api_key: row.api_key,
+      ai_api_key: null,
       updated_at: new Date().toISOString(),
     };
     setSettings(next);

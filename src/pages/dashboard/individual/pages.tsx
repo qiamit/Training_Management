@@ -1048,6 +1048,7 @@ function externalJoinHref(raw: string | null | undefined): string | null {
 
 export function IndividualAssignedTrainingsPage() {
   const { profile } = useAuth();
+  const readOnly = useWorkspaceReadOnly();
   const ongoingOnly = isOrgLearnerRole(profile?.role);
   const pageTitle = ongoingOnly ? "Ongoing Trainings" : "Assigned Trainings";
   const [rows, setRows] = useState<AssignedRow[]>([]);
@@ -1110,7 +1111,7 @@ export function IndividualAssignedTrainingsPage() {
       const assignmentIds = noticeList
         .filter((n) => n.kind === "training_assignment" && !n.read_at)
         .map((n) => n.id);
-      if (assignmentIds.length > 0) {
+      if (assignmentIds.length > 0 && !readOnly) {
         void firebaseClient
           .from("app_notifications")
           .update({ read_at: new Date().toISOString() })

@@ -171,14 +171,15 @@ export async function provisionUserProfile(
     const inviteSnap = await getDocs(
       query(
         collection(firestore, "org_invites"),
-        where("token", "==", inviteToken),
+        where("email", "==", email),
       ),
     );
     const validInvite = inviteSnap.docs.find((d) => {
       const data = d.data();
+      const tokenMatches = String(data.token ?? "") === inviteToken;
       const notAccepted = !data.accepted_at;
       const notExpired = !data.expires_at || String(data.expires_at) > now;
-      return notAccepted && notExpired;
+      return tokenMatches && notAccepted && notExpired;
     });
 
     if (!validInvite) {

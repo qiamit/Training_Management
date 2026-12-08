@@ -60,12 +60,13 @@ export function TrainerProfileModal({
   }, [trainerId]);
 
   useEffect(() => {
+    if (!trainerId) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [trainerId, onClose]);
 
   if (!trainerId) return null;
 

@@ -1,33 +1,43 @@
 /**
- * Creates (or signs in to) the Bootstrap Super Admin user in Firebase Auth
- * and provisions the Quality International platform org + super_admin profile
- * in Cloud Firestore.
+ * Creates (or updates) the Bootstrap Super Admin user in Firebase Auth
+ * and provisions the Quality International platform org, Independent Learners org,
+ * bootstrap_super_admins entry, and super_admin profile in Cloud Firestore using
+ * the Firebase Admin SDK (bypasses client security rules safely).
+ *
+ * Prerequisites:
+ *   - Run `npm --prefix functions install`
+ *   - Authenticate with Google Application Default Credentials (`gcloud auth application-default login`,
+ *     Google Cloud Shell, or set `GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json`)
  *
  * Usage:
  *   SUPER_ADMIN_EMAIL="qicoding1@gmail.com" SUPER_ADMIN_PASSWORD="<password>" node scripts/seed-super-admin.mjs
  */
 import crypto from "node:crypto";
-import { initializeApp } from "firebase/app";
-import {
-  createUserWithEmailAndPassword,
-  getAuth,
-  signInWithEmailAndPassword,
-} from "firebase/auth";
-import {
-  collection,
-  doc,
-  getDocs,
-  getFirestore,
-  query,
-  setDoc,
-  where,
-} from "firebase/firestore";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const email = (process.env.SUPER_ADMIN_EMAIL || "qicoding1@gmail.com")
-  .trim()
-  .toLowerCase();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const functionsRequire = createRequire(
+  path.resolve(__dirname, "../functions/package.json"),
+);
+
+const { getApps, initializeApp } = functionsRequire("firebase-admin/app");
+const { getAuth } = functionsRequire("firebase-admin/auth");
+const { getFirestore } = functionsRequire("firebase-admin/firestore");
+
+const projectId =
+  process.env.FIREBASE_PROJECT_ID ||
+  process.env.VITE_FIREBASE_PROJECT_ID ||
+  "training-management-8b88e";
+
+const email = (process.env.SUPER_ADMIN_EMAIL || "").trim().toLowerCase();
 const password = process.env.SUPER_ADMIN_PASSWORD || "";
 
+if (!email) {
+  console.error("Error: Set SUPER_ADMIN_EMAIL before running this script.");
+  process.exit(1);
+}
 if (!password || password.length < 8) {
   console.error(
     "Error: Set SUPER_ADMIN_PASSWORD (min 8 chars) before running this script.",
@@ -35,51 +45,49 @@ if (!password || password.length < 8) {
   process.exit(1);
 }
 
-const app = initializeApp({
-  apiKey:
-    process.env.VITE_FIREBASE_API_KEY ||
-    "AIzaSyA4pM6J2vFyf9lB8jBfG6uHMJ8evLpY7Pc",
-  authDomain:
-    process.env.VITE_FIREBASE_AUTH_DOMAIN ||
-    "training-management-8b88e.firebaseapp.com",
-  projectId: process.env.VITE_FIREBASE_PROJECT_ID || "training-management-8b88e",
-  storageBucket:
-    process.env.VITE_FIREBASE_STORAGE_BUCKET ||
-    "training-management-8b88e.firebasestorage.app",
-  messagingSenderId:
-    process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "1039820052211",
-  appId:
-    process.env.VITE_FIREBASE_APP_ID ||
-    "1:1039820052211:web:f0aba3ac65250df8048986",
-});
+if (getApps().length === 0) {
+  initializeApp({ projectId });
+}
 
-const auth = getAuth(app);
-const db = getFirestore(app);
+const adminAuth = getAuth();
+const adminDb = getFirestore();
 
-let cred;
+let userRecord;
 try {
-  cred = await createUserWithEmailAndPassword(auth, email, password);
-  console.log(`Created Firebase Auth user: ${email} (uid=${cred.user.uid})`);
+  userRecord = await adminAuth.getUserByEmail(email);
+  await adminAuth.updateUser(userRecord.uid, {
+    password,
+    emailVerified: true,
+    displayName: userRecord.displayName || "Super Admin",
+  });
+  console.log(`Updated existing Firebase Auth user: ${email} (uid=${userRecord.uid})`);
 } catch (err) {
-  if (err?.code === "auth/email-already-in-use") {
-    cred = await signInWithEmailAndPassword(auth, email, password);
-    console.log(`Signed in existing Firebase Auth user: ${email} (uid=${cred.user.uid})`);
+  if (err?.code === "auth/user-not-found") {
+    userRecord = await adminAuth.createUser({
+      email,
+      password,
+      emailVerified: true,
+      displayName: "Super Admin",
+    });
+    console.log(`Created Firebase Auth user: ${email} (uid=${userRecord.uid})`);
   } else {
-    console.error("Failed to create/sign in Super Admin:", err?.code || err?.message || err);
+    console.error("Failed to create/update Super Admin:", err?.message || err);
     process.exit(1);
   }
 }
 
-const uid = cred.user.uid;
+const uid = userRecord.uid;
 const now = new Date().toISOString();
 
 async function ensureOrg(type, name) {
-  const snap = await getDocs(
-    query(collection(db, "organizations"), where("type", "==", type)),
-  );
+  const snap = await adminDb
+    .collection("organizations")
+    .where("type", "==", type)
+    .limit(1)
+    .get();
   if (!snap.empty) return snap.docs[0].id;
-  const id = crypto.randomUUID();
-  await setDoc(doc(db, "organizations", id), {
+  const id = `system-${type}-${crypto.randomUUID().slice(0, 8)}`;
+  await adminDb.collection("organizations").doc(id).set({
     id,
     name,
     type,
@@ -107,14 +115,14 @@ async function ensureOrg(type, name) {
 const platformOrgId = await ensureOrg("platform", "Quality International");
 await ensureOrg("independent", "Independent Learners");
 
-await setDoc(
-  doc(db, "bootstrap_super_admins", email),
+const batch = adminDb.batch();
+batch.set(
+  adminDb.collection("bootstrap_super_admins").doc(email),
   { email, created_at: now },
   { merge: true },
 );
-
-await setDoc(
-  doc(db, "profiles", uid),
+batch.set(
+  adminDb.collection("profiles").doc(uid),
   {
     id: uid,
     org_id: platformOrgId,
@@ -146,6 +154,7 @@ await setDoc(
   },
   { merge: true },
 );
+await batch.commit();
 
 console.log(
   `Provisioned super_admin profile in Firestore (uid=${uid}, platformOrgId=${platformOrgId}).`,

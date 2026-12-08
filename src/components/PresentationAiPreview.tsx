@@ -320,6 +320,7 @@ function PieChart({ chart }: { chart: SlideChart }) {
     const sweep = (Math.max(0, d.value) / total) * 360;
     const start = angle;
     angle += sweep;
+    const isFullCircle = sweep >= 359.99;
     const large = sweep > 180 ? 1 : 0;
     const r = 42;
     const startRad = (start * Math.PI) / 180;
@@ -331,6 +332,7 @@ function PieChart({ chart }: { chart: SlideChart }) {
     const path = `M50 50 L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
     return {
       path,
+      isFullCircle,
       color: CHART_COLORS[i % CHART_COLORS.length],
       label: d.label,
       value: d.value,
@@ -347,16 +349,32 @@ function PieChart({ chart }: { chart: SlideChart }) {
       ) : null}
       <div className="flex flex-col items-center gap-4 sm:flex-row">
         <svg viewBox="0 0 100 100" className="h-36 w-36 shrink-0 sm:h-40 sm:w-40">
-          {slices.map((s) => (
-            <path key={s.label} d={s.path} fill={s.color} opacity={0.92} />
-          ))}
+          {slices.map((s, i) =>
+            s.isFullCircle ? (
+              <circle
+                key={`${s.label}-${i}`}
+                cx="50"
+                cy="50"
+                r="42"
+                fill={s.color}
+                opacity={0.92}
+              />
+            ) : (
+              <path
+                key={`${s.label}-${i}`}
+                d={s.path}
+                fill={s.color}
+                opacity={0.92}
+              />
+            ),
+          )}
           {isDonut ? (
             <circle cx="50" cy="50" r="22" fill="#0b1224" />
           ) : null}
         </svg>
         <ul className="grid w-full gap-2 text-xs text-slate-200">
-          {slices.map((s) => (
-            <li key={s.label} className="flex items-center gap-2">
+          {slices.map((s, i) => (
+            <li key={`${s.label}-${i}`} className="flex items-center gap-2">
               <span
                 className="h-2.5 w-2.5 rounded-full"
                 style={{ background: s.color }}
@@ -565,18 +583,24 @@ export function PresentationAiPreview({
   const [aiNotes, setAiNotes] = useState("");
 
   useEffect(() => {
+    setIndex(0);
+    setMessage(null);
+    setAiOpen(false);
+  }, [asset.id]);
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setMessage(null);
-    setIndex(0);
-    setAiOpen(false);
     void (async () => {
       const fromJson = slidesFromContentJson(asset.content_json);
       if (fromJson.slides.length) {
         if (!cancelled) {
           setSlides(fromJson.slides);
           setTopic(fromJson.topic || asset.file_name);
+          setIndex((prev) =>
+            prev >= fromJson.slides.length ? 0 : prev,
+          );
           setLoading(false);
         }
         return;
@@ -589,6 +613,9 @@ export function PresentationAiPreview({
         if (!cancelled) {
           setSlides(parsed.slides);
           setTopic(parsed.topic || asset.file_name);
+          setIndex((prev) =>
+            prev >= parsed.slides.length ? 0 : prev,
+          );
           if (!parsed.slides.length) {
             setError(
               "Slides could not be read for AI editing. Regenerate this presentation with AI.",
@@ -634,17 +661,7 @@ export function PresentationAiPreview({
         },
       });
       if (fnError) {
-        let detail = fnError.message;
-        try {
-          const ctx = (fnError as { context?: Response }).context;
-          if (ctx) {
-            const body = (await ctx.json()) as { error?: string };
-            if (body?.error) detail = body.error;
-          }
-        } catch {
-          // keep generic
-        }
-        setError(detail);
+        setError(data?.error || fnError.message);
         return;
       }
       if (data?.error || !data?.asset || !data?.slide) {

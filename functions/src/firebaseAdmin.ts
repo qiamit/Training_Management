@@ -3,6 +3,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 
@@ -22,17 +23,39 @@ export function generateUuid(): string {
   return crypto.randomUUID();
 }
 
+const ALLOWED_ORIGINS = new Set([
+  "https://training-management-8b88e.web.app",
+  "https://training-management-8b88e.firebaseapp.com",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:5173",
+]);
+
 export function setCorsHeaders(req: Request, res: Response): void {
-  res.set("Access-Control-Allow-Origin", "*");
-  const requested = req.headers["access-control-request-headers"];
-  res.set(
-    "Access-Control-Allow-Headers",
-    typeof requested === "string" && requested.trim()
-      ? requested
-      : "authorization, content-type",
-  );
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.set("Access-Control-Allow-Origin", origin);
+    res.set("Vary", "Origin");
+  }
+  res.set("Access-Control-Allow-Headers", "authorization, content-type");
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.set("Access-Control-Max-Age", "86400");
+}
+
+export function handlePreflightOrMethod(
+  req: Request,
+  res: Response,
+): boolean {
+  if (req.method === "OPTIONS") {
+    setCorsHeaders(req, res);
+    res.status(204).send("");
+    return true;
+  }
+  if (req.method !== "POST") {
+    sendJson(req, res, { error: "Method not allowed. Use POST." }, 405);
+    return true;
+  }
+  return false;
 }
 
 export function sendJson(
@@ -63,7 +86,7 @@ export async function verifyBearerUser(
     return { error: "Missing authorization token", status: 401 };
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
     const snap = await adminDb.collection("profiles").doc(decoded.uid).get();
     const profile = snap.exists
       ? ({ id: snap.id, ...snap.data() } as Record<string, unknown>)
@@ -92,43 +115,61 @@ export function isApprovedQiStaff(
   );
 }
 
+export function isApprovedSuperAdmin(
+  profile: Record<string, unknown> | null,
+): boolean {
+  if (!profile) return false;
+  return (
+    profile.approval_status === "approved" &&
+    profile.is_active === true &&
+    String(profile.role ?? "") === "super_admin"
+  );
+}
+
 export async function ensureSystemOrg(
   type: "platform" | "independent",
   defaultName: string,
 ): Promise<string> {
-  const snap = await adminDb
+  const existing = await adminDb
     .collection("organizations")
     .where("type", "==", type)
     .limit(1)
     .get();
-  if (!snap.empty) {
-    return snap.docs[0].id;
+  if (!existing.empty) {
+    return existing.docs[0].id;
   }
-  const id = generateUuid();
-  const now = nowIso();
-  await adminDb.collection("organizations").doc(id).set({
-    id,
-    name: defaultName,
-    type,
-    industry: null,
-    employee_count: null,
-    iso_accreditations: [],
-    city: null,
-    country: null,
-    contact_email: null,
-    contact_phone: null,
-    contact_person_name: null,
-    status: "active",
-    notes: null,
-    gst_number: null,
-    address: null,
-    pin_code: null,
-    state: null,
-    logo_url: null,
-    created_at: now,
-    updated_at: now,
+
+  // Deterministic doc ID avoids duplicate system org creation under concurrent requests
+  const deterministicId = `system-${type}`;
+  const docRef = adminDb.collection("organizations").doc(deterministicId);
+  await adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    if (snap.exists) return;
+    const now = nowIso();
+    tx.set(docRef, {
+      id: deterministicId,
+      name: defaultName,
+      type,
+      industry: null,
+      employee_count: null,
+      iso_accreditations: [],
+      city: null,
+      country: null,
+      contact_email: null,
+      contact_phone: null,
+      contact_person_name: null,
+      status: "active",
+      notes: null,
+      gst_number: null,
+      address: null,
+      pin_code: null,
+      state: null,
+      logo_url: null,
+      created_at: now,
+      updated_at: now,
+    });
   });
-  return id;
+  return deterministicId;
 }
 
 // Lightweight Firestore + Storage query helper for migrated server handlers
@@ -373,6 +414,7 @@ class AdminQueryBuilder implements PromiseLike<{ data: any; error: { message: st
 }
 
 export function createAdminClient() {
+  const uploadedTokens = new Map<string, string>();
   return {
     from(table: string): AdminQueryBuilder {
       return new AdminQueryBuilder(table);
@@ -385,7 +427,7 @@ export function createAdminClient() {
             path: string,
             content: Buffer | Uint8Array | string | Blob,
             options?: { contentType?: string; upsert?: boolean },
-          ): Promise<{ data: { path: string } | null; error: { message: string } | null }> {
+          ): Promise<{ data: { path: string; token: string } | null; error: { message: string } | null }> {
             try {
               const fullPath = `${bucket}/${path.replace(/^\/+/, "")}`;
               const file = gcsBucket.file(fullPath);
@@ -409,8 +451,10 @@ export function createAdminClient() {
                   },
                 },
               });
-              return { data: { path }, error: null };
+              uploadedTokens.set(fullPath, downloadToken);
+              return { data: { path, token: downloadToken }, error: null };
             } catch (err) {
+              logger.error("Storage upload failed", { bucket, path, err });
               return {
                 data: null,
                 error: {
@@ -444,9 +488,11 @@ export function createAdminClient() {
               process.env.FIREBASE_STORAGE_BUCKET ||
               "training-management-8b88e.firebasestorage.app";
             const encoded = encodeURIComponent(fullPath);
+            const token = uploadedTokens.get(fullPath);
+            const tokenSuffix = token ? `&token=${encodeURIComponent(token)}` : "";
             return {
               data: {
-                publicUrl: `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encoded}?alt=media`,
+                publicUrl: `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encoded}?alt=media${tokenSuffix}`,
               },
             };
           },

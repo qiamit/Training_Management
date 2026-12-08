@@ -255,8 +255,15 @@ export function LoginPage() {
   const { role: roleParam } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { signIn, signUp, profile, session, assertPortalAccess, loading } =
-    useAuth();
+  const {
+    signIn,
+    signUp,
+    resetPassword,
+    profile,
+    session,
+    assertPortalAccess,
+    loading,
+  } = useAuth();
 
   const portal = isLoginRole(roleParam) ? roleParam : null;
   const config = portal ? roleConfigMap[portal] : null;
@@ -285,7 +292,25 @@ export function LoginPage() {
   const [contactEmail, setContactEmail] = useState<string | null>(BRAND.email);
   const isTrainerPortal = portal === "trainer";
 
+  const [resettingPassword, setResettingPassword] = useState(false);
+
   useEffect(() => {
+    setMode(initialMode);
+    setError(null);
+    setMessage(null);
+    setForm(() => {
+      const base: Record<string, string> = { inviteToken };
+      if (portal === "organization") {
+        base.industry = "testing_laboratory";
+        base.employeeCount = "1-50";
+        base.country = "India";
+      }
+      return base;
+    });
+  }, [portal, initialMode, inviteToken]);
+
+  useEffect(() => {
+    let cancelled = false;
     void firebaseClient
       .from("organizations")
       .select("name, contact_email")
@@ -294,6 +319,7 @@ export function LoginPage() {
       .limit(1)
       .maybeSingle()
       .then(({ data }) => {
+        if (cancelled) return;
         const row = data as {
           name?: string;
           contact_email?: string | null;
@@ -303,6 +329,9 @@ export function LoginPage() {
         const email = row?.contact_email?.trim();
         if (email) setContactEmail(email);
       });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -335,12 +364,29 @@ export function LoginPage() {
     ) {
       return <Navigate to="/login/trainer" replace />;
     }
+    const isActiveApproved =
+      profile.approval_status === "approved" && profile.is_active === true;
     const gate = assertPortalAccess(activePortal);
     if (
       !gate ||
-      (activePortal === "organization" && profile.role === "org_employee")
+      (isActiveApproved &&
+        activePortal === "organization" &&
+        profile.role === "org_employee")
     ) {
       return <Navigate to={dashboardPathForRole(profile.role)} replace />;
+    }
+  }
+
+  async function onForgotPassword() {
+    setError(null);
+    setMessage(null);
+    setResettingPassword(true);
+    try {
+      const res = await resetPassword(form.email ?? "");
+      if (res.error) setError(res.error);
+      if (res.message) setMessage(res.message);
+    } finally {
+      setResettingPassword(false);
     }
   }
 
@@ -364,19 +410,10 @@ export function LoginPage() {
           return;
         }
 
-        const { data: p, error: profileError } = await firebaseClient
-          .from("profiles")
-          .select("*")
-          .eq("id", user.uid)
-          .maybeSingle();
-
-        if (profileError) {
-          setError(profileError.message);
-          return;
-        }
-
+        const p = result.profile ?? null;
         if (!p) {
           setError("Profile not found. Contact support.");
+          await firebaseAuth.signOut();
           return;
         }
         if (p.approval_status === "pending") {
@@ -386,6 +423,11 @@ export function LoginPage() {
         }
         if (p.approval_status === "rejected") {
           setError("Your account was rejected.");
+          await firebaseAuth.signOut();
+          return;
+        }
+        if (!p.is_active) {
+          setError("Your account is inactive. Contact Quality International.");
           await firebaseAuth.signOut();
           return;
         }
@@ -677,6 +719,21 @@ export function LoginPage() {
                       <p className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
                         {message}
                       </p>
+                    ) : null}
+
+                    {mode === "login" ? (
+                      <div className="col-span-full flex justify-end">
+                        <button
+                          type="button"
+                          disabled={resettingPassword || submitting}
+                          onClick={() => void onForgotPassword()}
+                          className="text-xs font-medium text-indigo-600 hover:text-indigo-500 disabled:opacity-60"
+                        >
+                          {resettingPassword
+                            ? "Sending reset link…"
+                            : "Forgot password?"}
+                        </button>
+                      </div>
                     ) : null}
 
                     <div

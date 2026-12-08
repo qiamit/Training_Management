@@ -9,6 +9,7 @@ import {
 import { PresentationAiPreview } from "@/components/PresentationAiPreview";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { firebaseClient } from "@/lib/firebase/client";
+import { withCacheBuster } from "@/lib/security/sanitize-html";
 import type {
   Invoice,
   InvoiceStatus,
@@ -91,7 +92,7 @@ function HtmlPreviewFrame({
     <iframe
       title={title}
       srcDoc={html}
-      sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
+      sandbox="allow-scripts allow-popups allow-downloads"
       allow="fullscreen"
       className="h-full min-h-[280px] w-full rounded-lg border border-slate-200 bg-white"
     />
@@ -749,17 +750,7 @@ export function QiProgrammesPage() {
     });
     setGeneratingAiAsset(false);
     if (fnError) {
-      let detail = fnError.message;
-      try {
-        const ctx = (fnError as { context?: Response }).context;
-        if (ctx) {
-          const body = (await ctx.json()) as { error?: string };
-          if (body?.error) detail = body.error;
-        }
-      } catch {
-        // keep generic message
-      }
-      setError(detail);
+      setError(data?.error || fnError.message);
       return;
     }
     if (data?.error) {
@@ -4698,18 +4689,21 @@ export function QiStaffProfilesPage({
     }
     setError(null);
     setPhotoFile(file);
-    setPhotoPreview(URL.createObjectURL(file));
+    setPhotoPreview((prev) => {
+      if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
   }
 
   async function uploadStaffPhoto(userId: string, file: File) {
     const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
     const path = `profile-photos/${userId}/photo.${ext}`;
-    const { error: uploadError } = await firebaseClient.storage
+    const { data: uploadData, error: uploadError } = await firebaseClient.storage
       .from("org-assets")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (uploadError) throw new Error(uploadError.message);
     const { data: pub } = firebaseClient.storage.from("org-assets").getPublicUrl(path);
-    return `${pub.publicUrl}?t=${Date.now()}`;
+    return withCacheBuster(uploadData?.url || pub.publicUrl);
   }
 
   function formatSkills(raw: string | null | undefined) {

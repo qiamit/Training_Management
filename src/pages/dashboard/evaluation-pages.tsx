@@ -590,10 +590,10 @@ export function QiEvaluationPage() {
           ignoreDuplicates: true,
         });
       if (insertErr) {
-        // Non-fatal if unique race — still load whatever rows exist
-        const isDuplicate =
-          insertErr.code === "23505" ||
-          /duplicate key|unique constraint/i.test(insertErr.message);
+        // Non-fatal if duplicate race — still load whatever rows exist
+        const isDuplicate = /duplicate|already exists|unique/i.test(
+          insertErr.message,
+        );
         if (!isDuplicate) {
           setError(insertErr.message);
           return;
@@ -601,18 +601,26 @@ export function QiEvaluationPage() {
       }
     }
 
-    const { data: allEvals, error: evalErr } = await firebaseClient
-      .from("trainee_evaluations")
-      .select("*")
-      .in(
-        "training_request_id",
-        requests.map((r) => r.id),
-      )
-      .order("created_at", { ascending: false });
-    if (evalErr) {
-      setError(evalErr.message);
-      setRows([]);
-      return;
+    let allEvals = existing;
+    if (toInsert.length > 0) {
+      const { data: reloadedEvals, error: evalErr } = await firebaseClient
+        .from("trainee_evaluations")
+        .select("*")
+        .in(
+          "training_request_id",
+          requests.map((r) => r.id),
+        )
+        .order("created_at", { ascending: false });
+      if (evalErr) {
+        setError(evalErr.message);
+        setRows([]);
+        return;
+      }
+      allEvals = reloadedEvals;
+    } else if (Array.isArray(allEvals)) {
+      allEvals = [...allEvals].sort((a, b) =>
+        String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+      );
     }
 
     const reqById = new Map(requests.map((r) => [r.id, r]));

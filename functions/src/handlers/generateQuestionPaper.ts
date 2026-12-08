@@ -1,13 +1,22 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response as ExpressResponse } from "express";
 import {
   createAdminClient,
+  generateUuid,
+  handlePreflightOrMethod,
+  isApprovedQiStaff,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
+import {
+  generateAiJson,
+  parseJsonObjectFromAi,
+  resolvePlatformAiConfig,
+} from "../lib/aiClient";
+import { escapeHtml } from "../lib/html";
+import { loadMatterSummaries } from "../lib/matterFiles";
 
-type AdminClient = ReturnType<typeof createAdminClient>;
 type JsonResult = { status: number; payload: Record<string, unknown> };
 
 type Body = {
@@ -44,13 +53,12 @@ export async function handleGenerateQuestionPaper(
   req: Request,
   res: ExpressResponse,
 ): Promise<void> {
-
+  if (handlePreflightOrMethod(req, res)) return;
   const result = await runHandler(req);
   sendJson(req, res, result.payload, result.status);
 }
 
 async function runHandler(req: Request): Promise<JsonResult> {
-
   try {
     const authResult = await verifyBearerUser(req);
     if (!authResult.caller) {
@@ -59,21 +67,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
         authResult.status ?? 401,
       );
     }
-    const user = { id: authResult.caller.uid, email: authResult.caller.email };
-    const admin = createAdminClient();
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("role, approval_status, is_active")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    const allowedRoles = ["super_admin", "trainer", "employee"];
-    if (
-      !profile ||
-      profile.approval_status !== "approved" ||
-      profile.is_active !== true ||
-      !allowedRoles.includes(profile.role)
-    ) {
+    if (!isApprovedQiStaff(authResult.caller.profile)) {
       return json(
         {
           error:
@@ -82,6 +76,8 @@ async function runHandler(req: Request): Promise<JsonResult> {
         403,
       );
     }
+    const user = { id: authResult.caller.uid, email: authResult.caller.email };
+    const admin = createAdminClient();
 
     const body = (req.body ?? {}) as Body;
     const programmeId = body.programmeId?.trim() ?? "";
@@ -96,115 +92,21 @@ async function runHandler(req: Request): Promise<JsonResult> {
       return json({ error: "Programme not found" }, 404);
     }
 
-    const { data: platformOrg } = await admin
-      .from("organizations")
-      .select("id")
-      .eq("type", "platform")
-      .limit(1)
-      .maybeSingle();
-
-    if (!platformOrg?.id) {
-      return json({ error: "Platform organization not found" }, 500);
-    }
-
-    const { data: settings } = await admin
-      .from("company_settings")
-      .select(
-        "ai_enabled, ai_provider, ai_model, ai_api_key, ai_system_prompt",
-      )
-      .eq("org_id", platformOrg.id)
-      .maybeSingle();
-
-    const { data: activeProvider } = await admin
-      .from("company_ai_providers")
-      .select("provider, model_name, api_key")
-      .eq("org_id", platformOrg.id)
-      .eq("is_active", true)
-      .maybeSingle();
-
-    if (!settings?.ai_enabled) {
+    const aiResolved = await resolvePlatformAiConfig(admin);
+    if (!aiResolved.config) {
       return json(
-        {
-          error:
-            "AI is disabled. Enable it in Company Setting → AI Setting.",
-        },
-        400,
+        { error: aiResolved.error ?? "AI is not configured." },
+        aiResolved.status ?? 400,
       );
     }
+    const { provider, model, apiKey } = aiResolved.config;
+    const settings = { ai_system_prompt: aiResolved.config.systemPrompt };
 
-    const provider = String(
-      activeProvider?.provider || settings.ai_provider || "openai",
-    )
-      .toLowerCase()
-      .trim();
-    const model = String(
-      activeProvider?.model_name || settings.ai_model || "gpt-4o-mini",
-    ).trim();
-    const apiKey = String(
-      activeProvider?.api_key || settings.ai_api_key || "",
-    ).trim();
-
-    if (!apiKey) {
-      return json(
-        {
-          error:
-            "AI API key is missing. Set an active provider in Company Setting → AI Setting.",
-        },
-        400,
-      );
-    }
-
-    let matterQuery = admin
-      .from("programme_training_assets")
-      .select("*")
-      .eq("programme_id", programmeId)
-      .eq("category", "matter_files")
-      .order("created_at", { ascending: false });
-
-    if (body.matterAssetIds?.length) {
-      matterQuery = matterQuery.in("id", body.matterAssetIds);
-    }
-
-    const { data: matterAssets } = await matterQuery;
-    const assets = matterAssets ?? [];
-
-    const matterSummaries: string[] = [];
-    for (const asset of assets.slice(0, 12)) {
-      let excerpt = "";
-      const name = (asset.file_name || "").toLowerCase();
-      const mime = (asset.mime_type || "").toLowerCase();
-      const sourceType = asset.source_type || "file";
-      if (sourceType === "website" || sourceType === "youtube") {
-        matterSummaries.push(
-          `Source (${sourceType}): ${asset.file_name}\nURL: ${asset.file_url}`,
-        );
-        continue;
-      }
-      const isText =
-        sourceType === "text" ||
-        mime.startsWith("text/") ||
-        name.endsWith(".txt") ||
-        name.endsWith(".md") ||
-        name.endsWith(".csv");
-      if (isText && asset.storage_path && !String(asset.storage_path).startsWith("external/")) {
-        try {
-          const { data: blob, error: dlError } = await admin.storage
-            .from("training-assets")
-            .download(asset.storage_path);
-          if (!dlError && blob) {
-            const text = await blob.text();
-            excerpt = text.slice(0, 4000);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      matterSummaries.push(
-        excerpt
-          ? `File: ${asset.file_name}\nContent excerpt:\n${excerpt}`
-          : `File: ${asset.file_name} (binary/document — use filename and programme topic as guidance)`,
-      );
-    }
+    const matterSummaries = await loadMatterSummaries({
+      admin,
+      programmeId,
+      matterAssetIds: body.matterAssetIds,
+    });
 
     const systemPrompt = [
       settings.ai_system_prompt?.trim() ||
@@ -273,7 +175,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
     const modeTag = (body.documentMode || "PDF").replace(/[^\w]+/g, "");
     const fileName = `AI Question Paper - ${safeTopic} - ${modeTag} - ${stamp}.html`;
     const storagePath =
-      `${programmeId}/question_paper/${Date.now()}-ai-question-paper.html`;
+      `${programmeId}/question_paper/${generateUuid()}-ai-question-paper.html`;
 
     const { error: uploadError } = await admin.storage
       .from("training-assets")
@@ -319,6 +221,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
 
     return json({ ok: true, asset, questionCount, totalMarks: paper.totalMarks });
   } catch (err) {
+    logger.error("handleGenerateQuestionPaper failed", { err });
     const message = err instanceof Error ? err.message : "Unexpected error";
     return json({ error: message }, 500);
   }
@@ -332,135 +235,12 @@ async function generatePaper(args: {
   userPrompt: string;
   fallbackTitle: string;
 }): Promise<QuestionPaper> {
-  if (args.provider === "anthropic" || args.provider === "cohere") {
-    throw new Error(
-      `${args.provider} is not supported for question paper generation yet. Use OpenAI, Gemini, DeepSeek, Groq, or Mistral.`,
-    );
-  }
-  const content =
-    args.provider === "gemini" || args.provider === "google"
-      ? await callGemini(args)
-      : await callOpenAICompatible(args);
+  const content = await generateAiJson({ ...args, temperature: 0.35 });
   return parsePaper(content, args.fallbackTitle);
 }
 
-function chatCompletionsEndpoint(provider: string): string {
-  switch (provider) {
-    case "deepseek":
-      return "https://api.deepseek.com/chat/completions";
-    case "groq":
-      return "https://api.groq.com/openai/v1/chat/completions";
-    case "mistral":
-      return "https://api.mistral.ai/v1/chat/completions";
-    case "perplexity":
-      return "https://api.perplexity.ai/chat/completions";
-    case "openrouter":
-      return "https://openrouter.ai/api/v1/chat/completions";
-    case "together":
-    case "together_ai":
-      return "https://api.together.xyz/v1/chat/completions";
-    default:
-      return "https://api.openai.com/v1/chat/completions";
-  }
-}
-
-function normalizeChatModel(provider: string, model: string): string {
-  const trimmed = model.trim();
-  if (provider === "deepseek") {
-    const lower = trimmed.toLowerCase();
-    if (lower.includes("reasoner") || lower.includes("r1")) {
-      return "deepseek-reasoner";
-    }
-    return "deepseek-chat";
-  }
-  return trimmed || "gpt-4o-mini";
-}
-
-async function callOpenAICompatible(args: {
-  provider: string;
-  model: string;
-  apiKey: string;
-  systemPrompt: string;
-  userPrompt: string;
-}): Promise<string> {
-  const endpoint = chatCompletionsEndpoint(args.provider);
-  const model = normalizeChatModel(args.provider, args.model);
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${args.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.35,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: args.systemPrompt },
-        { role: "user", content: args.userPrompt },
-      ],
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const raw =
-      data?.error?.message ||
-      `${args.provider} request failed (${res.status})`;
-    throw new Error(
-      `${raw} (provider: ${args.provider}, model: ${model}, endpoint: ${endpoint})`,
-    );
-  }
-  return String(data?.choices?.[0]?.message?.content || "");
-}
-
-async function callGemini(args: {
-  model: string;
-  apiKey: string;
-  systemPrompt: string;
-  userPrompt: string;
-}): Promise<string> {
-  const model = args.model || "gemini-2.0-flash";
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${args.apiKey}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: args.systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: args.userPrompt }] }],
-      generationConfig: {
-        temperature: 0.35,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const raw =
-      data?.error?.message || `Gemini request failed (${res.status})`;
-    if (/denied access|PERMISSION_DENIED|API key not valid|leaked/i.test(raw)) {
-      throw new Error(
-        `${raw} Update a valid Gemini API key in Company Setting → AI Setting (from Google AI Studio).`,
-      );
-    }
-    throw new Error(raw);
-  }
-  return (
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p: { text?: string }) => p.text || "")
-      .join("") ?? ""
-  );
-}
-
 function parsePaper(content: string, fallbackTitle: string): QuestionPaper {
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error("AI returned invalid JSON");
-    parsed = JSON.parse(match[0]);
-  }
+  const parsed = parseJsonObjectFromAi<Record<string, unknown>>(content);
 
   const sectionsRaw = Array.isArray(parsed.sections) ? parsed.sections : [];
   const sections: Section[] = sectionsRaw.map((s, si) => {
@@ -660,14 +440,6 @@ function normalizeQuestionKind(q: Question): "mcq" | "clause" | "written" {
     return "clause";
   }
   return "written";
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 function json(payload: Record<string, unknown>, status = 200): JsonResult {

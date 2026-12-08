@@ -1,13 +1,14 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import {
   adminAuth,
   adminDb,
   generateUuid,
+  handlePreflightOrMethod,
   isApprovedQiStaff,
   nowIso,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
 
@@ -34,11 +35,7 @@ export async function handleCreateOrganization(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (req.method === "OPTIONS") {
-    setCorsHeaders(req, res);
-    res.status(204).send("");
-    return;
-  }
+  if (handlePreflightOrMethod(req, res)) return;
 
   try {
     const authResult = await verifyBearerUser(req);
@@ -121,58 +118,65 @@ export async function handleCreateOrganization(
     const orgId = generateUuid();
     const now = nowIso();
 
-    await adminDb.collection("organizations").doc(orgId).set({
-      id: orgId,
-      name: organizationName,
-      type: "tenant",
-      industry: body.industry?.trim() || null,
-      employee_count: body.employeeCount?.trim() || null,
-      iso_accreditations: [],
-      city: body.city?.trim() || null,
-      state: body.state?.trim() || null,
-      country: body.country?.trim() || null,
-      address: body.address?.trim() || null,
-      pin_code: body.pinCode?.trim() || null,
-      gst_number: body.gstNumber?.trim() || null,
-      contact_email: body.contactEmail?.trim() || adminEmail,
-      contact_phone: body.contactPhone?.trim() || null,
-      contact_person_name: body.contactPersonName?.trim() || adminFullName,
-      status: "active",
-      notes: null,
-      logo_url: null,
-      created_at: now,
-      updated_at: now,
-    });
+    try {
+      const batch = adminDb.batch();
+      batch.set(adminDb.collection("organizations").doc(orgId), {
+        id: orgId,
+        name: organizationName,
+        type: "tenant",
+        industry: body.industry?.trim() || null,
+        employee_count: body.employeeCount?.trim() || null,
+        iso_accreditations: [],
+        city: body.city?.trim() || null,
+        state: body.state?.trim() || null,
+        country: body.country?.trim() || null,
+        address: body.address?.trim() || null,
+        pin_code: body.pinCode?.trim() || null,
+        gst_number: body.gstNumber?.trim() || null,
+        contact_email: body.contactEmail?.trim() || adminEmail,
+        contact_phone: body.contactPhone?.trim() || null,
+        contact_person_name: body.contactPersonName?.trim() || adminFullName,
+        status: "active",
+        notes: null,
+        logo_url: null,
+        created_at: now,
+        updated_at: now,
+      });
 
-    await adminDb.collection("profiles").doc(createdUser.uid).set({
-      id: createdUser.uid,
-      org_id: orgId,
-      full_name: adminFullName,
-      role: "org_admin",
-      approval_status: "approved",
-      is_active: true,
-      email: adminEmail,
-      designation: body.adminDesignation?.trim() || null,
-      mobile: body.contactPhone?.trim() || null,
-      city: body.city?.trim() || null,
-      state: body.state?.trim() || null,
-      country: body.country?.trim() || null,
-      address: body.address?.trim() || null,
-      pin_code: body.pinCode?.trim() || null,
-      industry: body.industry?.trim() || null,
-      employee_count: body.employeeCount?.trim() || null,
-      occupation: null,
-      qualification: null,
-      photo_url: null,
-      education: null,
-      experience: null,
-      skills: null,
-      date_of_birth: null,
-      employee_code: null,
-      department: null,
-      created_at: now,
-      updated_at: now,
-    });
+      batch.set(adminDb.collection("profiles").doc(createdUser.uid), {
+        id: createdUser.uid,
+        org_id: orgId,
+        full_name: adminFullName,
+        role: "org_admin",
+        approval_status: "approved",
+        is_active: true,
+        email: adminEmail,
+        designation: body.adminDesignation?.trim() || null,
+        mobile: body.contactPhone?.trim() || null,
+        city: body.city?.trim() || null,
+        state: body.state?.trim() || null,
+        country: body.country?.trim() || null,
+        address: body.address?.trim() || null,
+        pin_code: body.pinCode?.trim() || null,
+        industry: body.industry?.trim() || null,
+        employee_count: body.employeeCount?.trim() || null,
+        occupation: null,
+        qualification: null,
+        photo_url: null,
+        education: null,
+        experience: null,
+        skills: null,
+        date_of_birth: null,
+        employee_code: null,
+        department: null,
+        created_at: now,
+        updated_at: now,
+      });
+      await batch.commit();
+    } catch (dbErr) {
+      await adminAuth.deleteUser(createdUser.uid).catch(() => {});
+      throw dbErr;
+    }
 
     sendJson(req, res, {
       ok: true,
@@ -181,11 +185,7 @@ export async function handleCreateOrganization(
       adminEmail,
     });
   } catch (err) {
-    sendJson(
-      req,
-      res,
-      { error: err instanceof Error ? err.message : "Unexpected error" },
-      500,
-    );
+    logger.error("handleCreateOrganization failed", { err });
+    sendJson(req, res, { error: "Failed to create organization." }, 500);
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { BrandLockup } from "@/components/brand-mark";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useAuth } from "@/features/auth/AuthProvider";
 
 export type DashboardNavItem = {
@@ -734,14 +735,21 @@ export function DashboardShell({
 
           <main className="min-h-0 min-w-0 flex-1 overflow-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
             <div className="mx-auto h-full w-full min-w-0 max-w-none">
-              {children}
+              <ErrorBoundary fallbackTitle="This section failed to load">
+                {children}
+              </ErrorBoundary>
             </div>
           </main>
         </div>
       </div>
 
       {mobileNavOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
+        <div
+          className="fixed inset-0 z-50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <button
             type="button"
             aria-label="Close menu"

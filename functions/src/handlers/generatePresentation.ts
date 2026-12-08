@@ -1,11 +1,21 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response as ExpressResponse } from "express";
 import {
   createAdminClient,
+  generateUuid,
+  handlePreflightOrMethod,
+  isApprovedQiStaff,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
+import {
+  generateAiJson,
+  parseJsonObjectFromAi,
+  resolvePlatformAiConfig,
+} from "../lib/aiClient";
+import { escapeHtml, safeJsonForScript } from "../lib/html";
+import { loadMatterSummaries } from "../lib/matterFiles";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 type JsonResult = { status: number; payload: Record<string, unknown> };
@@ -73,13 +83,12 @@ export async function handleGeneratePresentation(
   req: Request,
   res: ExpressResponse,
 ): Promise<void> {
-
+  if (handlePreflightOrMethod(req, res)) return;
   const result = await runHandler(req);
   sendJson(req, res, result.payload, result.status);
 }
 
 async function runHandler(req: Request): Promise<JsonResult> {
-
   try {
     const authResult = await verifyBearerUser(req);
     if (!authResult.caller) {
@@ -88,26 +97,15 @@ async function runHandler(req: Request): Promise<JsonResult> {
         authResult.status ?? 401,
       );
     }
-    const user = { id: authResult.caller.uid, email: authResult.caller.email };
-    const admin = createAdminClient();
-    const { data: profile } = await admin
-      .from("profiles")
-      .select("role, approval_status, is_active")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    const allowedRoles = ["super_admin", "trainer", "employee"];
-    if (
-      !profile ||
-      profile.approval_status !== "approved" ||
-      profile.is_active !== true ||
-      !allowedRoles.includes(profile.role)
-    ) {
+    if (!isApprovedQiStaff(authResult.caller.profile)) {
       return json(
         { error: "Only Quality International staff can generate presentations." },
         403,
       );
     }
+
+    const user = { id: authResult.caller.uid, email: authResult.caller.email };
+    const admin = createAdminClient();
 
     const body = (req.body ?? {}) as Body;
     const action =
@@ -136,115 +134,21 @@ async function runHandler(req: Request): Promise<JsonResult> {
       return json({ error: "Programme not found" }, 404);
     }
 
-    const { data: platformOrg } = await admin
-      .from("organizations")
-      .select("id")
-      .eq("type", "platform")
-      .limit(1)
-      .maybeSingle();
-
-    if (!platformOrg?.id) {
-      return json({ error: "Platform organization not found" }, 500);
-    }
-
-    const { data: settings } = await admin
-      .from("company_settings")
-      .select(
-        "ai_enabled, ai_provider, ai_model, ai_api_key, ai_system_prompt",
-      )
-      .eq("org_id", platformOrg.id)
-      .maybeSingle();
-
-    const { data: activeProvider } = await admin
-      .from("company_ai_providers")
-      .select("provider, model_name, api_key")
-      .eq("org_id", platformOrg.id)
-      .eq("is_active", true)
-      .maybeSingle();
-
-    if (!settings?.ai_enabled) {
+    const aiResolved = await resolvePlatformAiConfig(admin);
+    if (!aiResolved.config) {
       return json(
-        {
-          error:
-            "AI is disabled. Enable it in Company Setting → AI Setting.",
-        },
-        400,
+        { error: aiResolved.error ?? "AI is not configured." },
+        aiResolved.status ?? 400,
       );
     }
+    const { provider, model, apiKey } = aiResolved.config;
+    const settings = { ai_system_prompt: aiResolved.config.systemPrompt };
 
-    const provider = String(
-      activeProvider?.provider || settings.ai_provider || "openai",
-    )
-      .toLowerCase()
-      .trim();
-    const model = String(
-      activeProvider?.model_name || settings.ai_model || "gpt-4o-mini",
-    ).trim();
-    const apiKey = String(
-      activeProvider?.api_key || settings.ai_api_key || "",
-    ).trim();
-
-    if (!apiKey) {
-      return json(
-        {
-          error:
-            "AI API key is missing. Set an active provider in Company Setting → AI Setting.",
-        },
-        400,
-      );
-    }
-
-    let matterQuery = admin
-      .from("programme_training_assets")
-      .select("*")
-      .eq("programme_id", programmeId)
-      .eq("category", "matter_files")
-      .order("created_at", { ascending: false });
-
-    if (body.matterAssetIds?.length) {
-      matterQuery = matterQuery.in("id", body.matterAssetIds);
-    }
-
-    const { data: matterAssets } = await matterQuery;
-    const assets = matterAssets ?? [];
-
-    const matterSummaries: string[] = [];
-    for (const asset of assets.slice(0, 12)) {
-      let excerpt = "";
-      const name = (asset.file_name || "").toLowerCase();
-      const mime = (asset.mime_type || "").toLowerCase();
-      const sourceType = asset.source_type || "file";
-      if (sourceType === "website" || sourceType === "youtube") {
-        matterSummaries.push(
-          `Source (${sourceType}): ${asset.file_name}\nURL: ${asset.file_url}`,
-        );
-        continue;
-      }
-      const isText =
-        sourceType === "text" ||
-        mime.startsWith("text/") ||
-        name.endsWith(".txt") ||
-        name.endsWith(".md") ||
-        name.endsWith(".csv");
-      if (isText && asset.storage_path && !String(asset.storage_path).startsWith("external/")) {
-        try {
-          const { data: blob, error: dlError } = await admin.storage
-            .from("training-assets")
-            .download(asset.storage_path);
-          if (!dlError && blob) {
-            const text = await blob.text();
-            excerpt = text.slice(0, 4000);
-          }
-        } catch {
-          // ignore download failures; filename still used
-        }
-      }
-      matterSummaries.push(
-        excerpt
-          ? `File: ${asset.file_name}\nContent excerpt:\n${excerpt}`
-          : `File: ${asset.file_name} (binary/document — use filename and programme topic as guidance)`,
-      );
-    }
+    const matterSummaries = await loadMatterSummaries({
+      admin,
+      programmeId,
+      matterAssetIds: body.matterAssetIds,
+    });
 
     const systemPrompt = [
       settings.ai_system_prompt?.trim() ||
@@ -315,7 +219,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
     const modeTag = (body.documentMode || "PPT").replace(/[^\w]+/g, "");
     const fileName = `AI Presentation - ${safeTopic} - ${modeTag} - ${stamp}.html`;
     const storagePath =
-      `${programmeId}/presentation/${Date.now()}-ai-presentation.html`;
+      `${programmeId}/presentation/${generateUuid()}-ai-presentation.html`;
 
     const { error: uploadError } = await admin.storage
       .from("training-assets")
@@ -422,61 +326,15 @@ async function improveExistingSlide(args: {
     return json({ error: "slideIndex out of range" }, 400);
   }
 
-  const { data: platformOrg } = await admin
-    .from("organizations")
-    .select("id")
-    .eq("type", "platform")
-    .limit(1)
-    .maybeSingle();
-  if (!platformOrg?.id) {
-    return json({ error: "Platform organization not found" }, 500);
-  }
-
-  const { data: settings } = await admin
-    .from("company_settings")
-    .select(
-      "ai_enabled, ai_provider, ai_model, ai_api_key, ai_system_prompt",
-    )
-    .eq("org_id", platformOrg.id)
-    .maybeSingle();
-
-  const { data: activeProvider } = await admin
-    .from("company_ai_providers")
-    .select("provider, model_name, api_key")
-    .eq("org_id", platformOrg.id)
-    .eq("is_active", true)
-    .maybeSingle();
-
-  if (!settings?.ai_enabled) {
+  const aiResolved = await resolvePlatformAiConfig(admin);
+  if (!aiResolved.config) {
     return json(
-      {
-        error:
-          "AI is disabled. Enable it in Company Setting → AI Setting.",
-      },
-      400,
+      { error: aiResolved.error ?? "AI is not configured." },
+      aiResolved.status ?? 400,
     );
   }
-
-  const provider = String(
-    activeProvider?.provider || settings.ai_provider || "openai",
-  )
-    .toLowerCase()
-    .trim();
-  const model = String(
-    activeProvider?.model_name || settings.ai_model || "gpt-4o-mini",
-  ).trim();
-  const apiKey = String(
-    activeProvider?.api_key || settings.ai_api_key || "",
-  ).trim();
-  if (!apiKey) {
-    return json(
-      {
-        error:
-          "AI API key is missing. Set an active provider in Company Setting → AI Setting.",
-      },
-      400,
-    );
-  }
+  const { provider, model, apiKey } = aiResolved.config;
+  const settings = { ai_system_prompt: aiResolved.config.systemPrompt };
 
   const current = slides[slideIndex];
   const neighbors = slides
@@ -552,10 +410,18 @@ async function improveExistingSlide(args: {
     .from("training-assets")
     .getPublicUrl(storagePath);
 
+  const existingContent =
+    asset.content_json && typeof asset.content_json === "object"
+      ? (asset.content_json as Record<string, unknown>)
+      : {};
   const { data: updatedAsset, error: updateErr } = await admin
     .from("programme_training_assets")
     .update({
-      content_json: { topic, slides: nextSlides },
+      content_json: {
+        ...existingContent,
+        topic,
+        slides: nextSlides,
+      },
       file_size: bytes.byteLength,
       file_url: pub.publicUrl,
       mime_type: "text/html",
@@ -749,7 +615,7 @@ async function loadSlidesFromStorage(
     const topic = titleMatch
       ? titleMatch[1].replace(/<[^>]+>/g, "").trim()
       : "";
-    const match = html.match(/const slides = (\[[\s\S]*?\]);\s*let index/);
+    const match = html.match(/const slides = (\[[\s\S]*?\]);\s*(?:const |let )/);
     if (!match) return { topic, slides: [] };
     const parsed = JSON.parse(match[1]) as unknown[];
     const slides = parsed
@@ -768,68 +634,7 @@ async function generateSlideJson(args: {
   systemPrompt: string;
   userPrompt: string;
 }): Promise<string> {
-  if (args.provider === "anthropic" || args.provider === "cohere") {
-    throw new Error(
-      `${args.provider} is not supported yet. Use OpenAI, Gemini, DeepSeek, Groq, or Mistral.`,
-    );
-  }
-  if (isGeminiProvider(args.provider)) {
-    const model = args.model || "gemini-2.0-flash";
-    const url =
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${args.apiKey}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: args.systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: args.userPrompt }] }],
-        generationConfig: {
-          temperature: 0.45,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(
-        data?.error?.message || `Gemini request failed (${res.status})`,
-      );
-    }
-    return (
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p: { text?: string }) => p.text || "")
-        .join("") ?? ""
-    );
-  }
-
-  const endpoint = chatCompletionsEndpoint(args.provider);
-  const model = normalizeChatModel(args.provider, args.model);
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${args.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.45,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: args.systemPrompt },
-        { role: "user", content: args.userPrompt },
-      ],
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const raw =
-      data?.error?.message ||
-      `${args.provider} request failed (${res.status})`;
-    throw new Error(
-      `${raw} (provider: ${args.provider}, model: ${model}, endpoint: ${endpoint})`,
-    );
-  }
-  return String(data?.choices?.[0]?.message?.content || "");
+  return generateAiJson({ ...args, temperature: 0.45 });
 }
 
 function parseOneSlide(content: string): Slide | null {
@@ -849,47 +654,6 @@ function parseOneSlide(content: string): Slide | null {
   return normalizeSlide(slideRaw);
 }
 
-function isGeminiProvider(provider: string) {
-  return provider === "gemini" || provider === "google";
-}
-
-/** OpenAI-compatible chat completions endpoints by provider */
-function chatCompletionsEndpoint(provider: string): string {
-  switch (provider) {
-    case "deepseek":
-      return "https://api.deepseek.com/chat/completions";
-    case "groq":
-      return "https://api.groq.com/openai/v1/chat/completions";
-    case "mistral":
-      return "https://api.mistral.ai/v1/chat/completions";
-    case "perplexity":
-      return "https://api.perplexity.ai/chat/completions";
-    case "openrouter":
-      return "https://openrouter.ai/api/v1/chat/completions";
-    case "together":
-    case "together_ai":
-      return "https://api.together.xyz/v1/chat/completions";
-    case "openai":
-    case "azure_openai":
-    case "other":
-    default:
-      return "https://api.openai.com/v1/chat/completions";
-  }
-}
-
-function normalizeChatModel(provider: string, model: string): string {
-  const trimmed = model.trim();
-  if (provider === "deepseek") {
-    const lower = trimmed.toLowerCase();
-    if (lower.includes("reasoner") || lower.includes("r1")) {
-      return "deepseek-reasoner";
-    }
-    // DeepSeek chat models (V3/V4 Flash aliases → official id)
-    return "deepseek-chat";
-  }
-  return trimmed || "gpt-4o-mini";
-}
-
 async function generateSlides(args: {
   provider: string;
   model: string;
@@ -897,114 +661,29 @@ async function generateSlides(args: {
   systemPrompt: string;
   userPrompt: string;
 }): Promise<Slide[]> {
-  if (args.provider === "anthropic" || args.provider === "cohere") {
-    throw new Error(
-      `${args.provider} is not supported for presentation generation yet. Use OpenAI, Gemini, DeepSeek, Groq, or Mistral.`,
-    );
-  }
-  if (isGeminiProvider(args.provider)) {
-    return generateWithGemini(args);
-  }
-  return generateWithOpenAICompatible(args);
-}
-
-async function generateWithOpenAICompatible(args: {
-  provider: string;
-  model: string;
-  apiKey: string;
-  systemPrompt: string;
-  userPrompt: string;
-}): Promise<Slide[]> {
-  const endpoint = chatCompletionsEndpoint(args.provider);
-  const model = normalizeChatModel(args.provider, args.model);
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${args.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: args.systemPrompt },
-        { role: "user", content: args.userPrompt },
-      ],
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const raw =
-      data?.error?.message ||
-      `${args.provider} request failed (${res.status})`;
-    throw new Error(
-      `${raw} (provider: ${args.provider}, model: ${model}, endpoint: ${endpoint})`,
-    );
-  }
-  const content = data?.choices?.[0]?.message?.content;
-  return parseSlides(content);
-}
-
-async function generateWithGemini(args: {
-  model: string;
-  apiKey: string;
-  systemPrompt: string;
-  userPrompt: string;
-}): Promise<Slide[]> {
-  const model = args.model || "gemini-2.0-flash";
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${args.apiKey}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: args.systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: args.userPrompt }] }],
-      generationConfig: {
-        temperature: 0.4,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const raw =
-      data?.error?.message || `Gemini request failed (${res.status})`;
-    if (/denied access|PERMISSION_DENIED|API key not valid|leaked/i.test(raw)) {
-      throw new Error(
-        `${raw} Update a valid Gemini API key in Company Setting → AI Setting (from Google AI Studio).`,
-      );
-    }
-    throw new Error(raw);
-  }
-  const content = data?.candidates?.[0]?.content?.parts
-    ?.map((p: { text?: string }) => p.text || "")
-    .join("") ?? "";
+  const content = await generateAiJson({ ...args, temperature: 0.4 });
   return parseSlides(content);
 }
 
 function parseSlides(content: unknown): Slide[] {
   if (typeof content !== "string" || !content.trim()) return [];
-  let parsed: { slides?: unknown };
   try {
-    parsed = JSON.parse(content);
-  } catch {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) return [];
-    parsed = JSON.parse(match[0]);
+    const parsed = parseJsonObjectFromAi<{ slides?: unknown }>(content);
+    if (!Array.isArray(parsed.slides)) return [];
+    return parsed.slides
+      .map(normalizeSlide)
+      .filter((s): s is Slide => !!s);
+  } catch (err) {
+    logger.warn("parseSlides failed", { err });
+    return [];
   }
-  if (!Array.isArray(parsed.slides)) return [];
-  return parsed.slides
-    .map(normalizeSlide)
-    .filter((s): s is Slide => !!s);
 }
 
 function buildPresentationHtml(args: {
   topic: string;
   slides: Slide[];
 }): string {
-  const slidesJson = JSON.stringify(args.slides);
+  const slidesJson = safeJsonForScript(args.slides);
   const topic = escapeHtml(args.topic);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1123,10 +802,11 @@ function buildPresentationHtml(args: {
         const y1 = 50 + r * Math.sin(startRad);
         const x2 = 50 + r * Math.cos(endRad);
         const y2 = 50 + r * Math.sin(endRad);
+        const isFull = sweep >= 359.99;
         const path = "M50 50 L " + x1 + " " + y1 + " A " + r + " " + r + " 0 " + large + " 1 " + x2 + " " + y2 + " Z";
-        return { path: path, color: COLORS[i % COLORS.length], label: d.label, value: d.value };
+        return { path: path, isFull: isFull, color: COLORS[i % COLORS.length], label: d.label, value: d.value };
       });
-      const paths = slices.map(function(s){ return '<path d="' + s.path + '" fill="' + s.color + '" opacity="0.92"></path>'; }).join("");
+      const paths = slices.map(function(s){ return s.isFull ? '<circle cx="50" cy="50" r="42" fill="' + s.color + '" opacity="0.92"></circle>' : '<path d="' + s.path + '" fill="' + s.color + '" opacity="0.92"></path>'; }).join("");
       const donut = chart.type === "donut" ? '<circle cx="50" cy="50" r="22" fill="#0b1224"></circle>' : "";
       const legend = slices.map(function(s){ return '<div><span class="swatch" style="background:' + s.color + '"></span><span style="flex:1">' + escapeHtml(s.label) + '</span><strong>' + escapeHtml(String(s.value)) + '</strong></div>'; }).join("");
       return '<div class="panel"><h4>' + escapeHtml(chart.title || "Chart") + '</h4><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><svg viewBox="0 0 100 100" width="150" height="150">' + paths + donut + '</svg><div class="legend" style="flex:1;min-width:140px">' + legend + '</div></div></div>';
@@ -1200,14 +880,6 @@ function buildPresentationHtml(args: {
   </script>
 </body>
 </html>`;
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 function json(payload: Record<string, unknown>, status = 200): JsonResult {

@@ -1,15 +1,17 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import {
   adminAuth,
   adminDb,
   ensureSystemOrg,
+  handlePreflightOrMethod,
   isApprovedQiStaff,
   nowIso,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
+import { sanitizeHttpUrl } from "../lib/html";
 
 type CreateIndividualBody = {
   fullName?: string;
@@ -34,11 +36,7 @@ export async function handleCreateIndividual(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (req.method === "OPTIONS") {
-    setCorsHeaders(req, res);
-    res.status(204).send("");
-    return;
-  }
+  if (handlePreflightOrMethod(req, res)) return;
 
   try {
     const authResult = await verifyBearerUser(req);
@@ -113,41 +111,47 @@ export async function handleCreateIndividual(
       return;
     }
 
-    const independentOrgId = await ensureSystemOrg(
-      "independent",
-      "Independent Learners",
-    );
-    const now = nowIso();
+    try {
+      const independentOrgId = await ensureSystemOrg(
+        "independent",
+        "Independent Learners",
+      );
+      const now = nowIso();
+      const safePhoto = sanitizeHttpUrl(body.photoUrl) || null;
 
-    await adminDb.collection("profiles").doc(createdUser.uid).set({
-      id: createdUser.uid,
-      org_id: independentOrgId,
-      full_name: fullName,
-      role: "individual",
-      approval_status: "approved",
-      is_active: true,
-      email,
-      designation: null,
-      mobile: body.mobile?.trim() || null,
-      occupation: body.occupation?.trim() || null,
-      qualification: body.qualification?.trim() || null,
-      education: body.education?.trim() || null,
-      experience: body.experience?.trim() || null,
-      skills: body.skills?.trim() || null,
-      photo_url: body.photoUrl?.trim() || null,
-      date_of_birth: body.dateOfBirth?.trim() || null,
-      address: body.address?.trim() || null,
-      city: body.city?.trim() || null,
-      state: body.state?.trim() || null,
-      pin_code: body.pinCode?.trim() || null,
-      country: body.country?.trim() || null,
-      industry: null,
-      employee_count: null,
-      employee_code: null,
-      department: null,
-      created_at: now,
-      updated_at: now,
-    });
+      await adminDb.collection("profiles").doc(createdUser.uid).set({
+        id: createdUser.uid,
+        org_id: independentOrgId,
+        full_name: fullName,
+        role: "individual",
+        approval_status: "approved",
+        is_active: true,
+        email,
+        designation: null,
+        mobile: body.mobile?.trim() || null,
+        occupation: body.occupation?.trim() || null,
+        qualification: body.qualification?.trim() || null,
+        education: body.education?.trim() || null,
+        experience: body.experience?.trim() || null,
+        skills: body.skills?.trim() || null,
+        photo_url: safePhoto,
+        date_of_birth: body.dateOfBirth?.trim() || null,
+        address: body.address?.trim() || null,
+        city: body.city?.trim() || null,
+        state: body.state?.trim() || null,
+        pin_code: body.pinCode?.trim() || null,
+        country: body.country?.trim() || null,
+        industry: null,
+        employee_count: null,
+        employee_code: null,
+        department: null,
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (dbErr) {
+      await adminAuth.deleteUser(createdUser.uid).catch(() => {});
+      throw dbErr;
+    }
 
     sendJson(req, res, {
       ok: true,
@@ -155,11 +159,7 @@ export async function handleCreateIndividual(
       email,
     });
   } catch (err) {
-    sendJson(
-      req,
-      res,
-      { error: err instanceof Error ? err.message : "Unexpected error" },
-      500,
-    );
+    logger.error("handleCreateIndividual failed", { err });
+    sendJson(req, res, { error: "Failed to create individual profile." }, 500);
   }
 }

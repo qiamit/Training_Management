@@ -1,11 +1,12 @@
+import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import {
   adminAuth,
   adminDb,
-  isApprovedQiStaff,
+  handlePreflightOrMethod,
+  isApprovedSuperAdmin,
   sendJson,
-  setCorsHeaders,
   verifyBearerUser,
 } from "../firebaseAdmin";
 
@@ -19,11 +20,7 @@ export async function handleDeleteTrainer(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (req.method === "OPTIONS") {
-    setCorsHeaders(req, res);
-    res.status(204).send("");
-    return;
-  }
+  if (handlePreflightOrMethod(req, res)) return;
 
   try {
     const authResult = await verifyBearerUser(req);
@@ -37,11 +34,11 @@ export async function handleDeleteTrainer(
       return;
     }
 
-    if (!isApprovedQiStaff(authResult.caller.profile)) {
+    if (!isApprovedSuperAdmin(authResult.caller.profile)) {
       sendJson(
         req,
         res,
-        { error: "Only Quality International staff can manage trainers." },
+        { error: "Only Super Admin can manage trainer or staff accounts." },
         403,
       );
       return;
@@ -84,19 +81,23 @@ export async function handleDeleteTrainer(
         return;
       }
       await adminAuth.updateUser(userId, { password });
+      await adminAuth.revokeRefreshTokens(userId);
       sendJson(req, res, { ok: true });
       return;
     }
 
-    await adminAuth.deleteUser(userId);
+    try {
+      await adminAuth.deleteUser(userId);
+    } catch (authErr: unknown) {
+      const code = (authErr as { code?: string })?.code;
+      if (code !== "auth/user-not-found") {
+        throw authErr;
+      }
+    }
     await adminDb.collection("profiles").doc(userId).delete();
     sendJson(req, res, { ok: true });
   } catch (err) {
-    sendJson(
-      req,
-      res,
-      { error: err instanceof Error ? err.message : "Unexpected error" },
-      500,
-    );
+    logger.error("handleDeleteTrainer failed", { err });
+    sendJson(req, res, { error: "Failed to manage staff account." }, 500);
   }
 }

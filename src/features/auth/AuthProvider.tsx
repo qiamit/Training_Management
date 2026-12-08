@@ -4,12 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   type User,
@@ -39,11 +41,15 @@ type AuthContextValue = {
   isTrainerView: boolean;
   loading: boolean;
   refreshProfile: () => Promise<Profile | null>;
-  signIn: (email: string, password: string) => Promise<{ error?: string }>;
+  signIn: (
+    email: string,
+    password: string,
+  ) => Promise<{ error?: string; profile?: Profile | null }>;
   signUp: (
     portal: LoginRole,
     form: Record<string, string>,
   ) => Promise<{ error?: string; message?: string }>;
+  resetPassword: (email: string) => Promise<{ error?: string; message?: string }>;
   signOut: () => Promise<void>;
   assertPortalAccess: (portal: LoginRole) => string | null;
 };
@@ -69,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [preferredQiMode, setPreferredQiMode] =
     useState<QiWorkspaceMode>("admin");
   const [loading, setLoading] = useState(true);
+  const provisioningUidRef = useRef<string | null>(null);
 
   const session = useMemo<AuthSession | null>(
     () => (user ? { user } : null),
@@ -138,7 +145,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       setUser(nextUser);
       if (nextUser) {
+        if (provisioningUidRef.current === nextUser.uid) {
+          // signUp() is actively provisioning this user's profile; avoid clobbering with null
+          return;
+        }
         void fetchProfile(nextUser.uid).then(async (p) => {
+          if (provisioningUidRef.current === nextUser.uid) return;
           let resolved = p;
           if (
             !resolved &&
@@ -181,8 +193,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string) => {
       try {
         await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
-        await refreshProfile();
-        return {};
+        const loadedProfile = await refreshProfile();
+        return { profile: loadedProfile };
       } catch (err) {
         return {
           error:
@@ -193,6 +205,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [refreshProfile],
   );
 
+  const resetPassword = useCallback(async (email: string) => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      return { error: "Please enter your email address first." };
+    }
+    try {
+      await sendPasswordResetEmail(firebaseAuth, trimmed);
+      return {
+        message: "Password reset link sent. Please check your inbox.",
+      };
+    } catch (err) {
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not send password reset email.",
+      };
+    }
+  }, []);
+
   const signUp = useCallback(
     async (portal: LoginRole, form: Record<string, string>) => {
       const email = form.email?.trim();
@@ -200,7 +232,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!email || !password) {
         return { error: "Email and password are required." };
       }
-      if (form.confirmPassword && form.confirmPassword !== password) {
+      if (
+        form.confirmPassword !== undefined &&
+        form.confirmPassword !== password
+      ) {
         return { error: "Password and Retype Password do not match." };
       }
       if (password.length < 8) {
@@ -213,11 +248,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email,
           password,
         );
+        provisioningUidRef.current = cred.user.uid;
 
-        const createdProfile = await provisionUserProfile(
-          cred.user.uid,
-          email,
-          {
+        let createdProfile: Profile;
+        try {
+          createdProfile = await provisionUserProfile(cred.user.uid, email, {
             portal,
             full_name: form.fullName ?? "",
             designation: form.designation ?? "",
@@ -235,10 +270,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             address: form.address ?? "",
             pin_code: form.pinCode ?? "",
             state: form.state ?? "",
-          },
-        );
+          });
+        } finally {
+          provisioningUidRef.current = null;
+        }
 
         setProfile(createdProfile);
+        setLoading(false);
 
         if (createdProfile.approval_status === "pending") {
           await firebaseSignOut(firebaseAuth);
@@ -251,6 +289,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         return { message: "Account created. You are signed in." };
       } catch (err) {
+        provisioningUidRef.current = null;
         return {
           error:
             err instanceof Error ? err.message : "Could not create account.",
@@ -299,6 +338,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       signIn,
       signUp,
+      resetPassword,
       signOut,
       assertPortalAccess,
     }),
@@ -313,6 +353,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       signIn,
       signUp,
+      resetPassword,
       signOut,
       assertPortalAccess,
     ],
