@@ -24,6 +24,8 @@ export function generateUuid(): string {
 }
 
 const ALLOWED_ORIGINS = new Set([
+  "https://qictpl.com",
+  "https://www.qictpl.com",
   "https://training-management-8b88e.web.app",
   "https://training-management-8b88e.firebaseapp.com",
   "http://localhost:3000",

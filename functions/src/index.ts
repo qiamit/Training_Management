@@ -12,6 +12,8 @@ import { handleRateTrainingEffectiveness } from "./handlers/rateTrainingEffectiv
 import { handleSendTrainingInvitation } from "./handlers/sendTrainingInvitation";
 
 const ALLOWED_CORS_ORIGINS = [
+  "https://qictpl.com",
+  "https://www.qictpl.com",
   "https://training-management-8b88e.web.app",
   "https://training-management-8b88e.firebaseapp.com",
   "http://localhost:3000",

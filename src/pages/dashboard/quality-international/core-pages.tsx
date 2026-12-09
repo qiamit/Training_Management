@@ -9,7 +9,7 @@ import {
 import { useAuth } from "@/features/auth/AuthProvider";
 import { externalMeetingHref } from "@/lib/meetings/links";
 import { ensureTrainingPaymentInvoice } from "@/lib/invoices/training-payment-invoice";
-import { firebaseClient } from "@/lib/firebase/client";
+import { firebaseClient, siteUrl } from "@/lib/firebase/client";
 import { sanitizeHtml, withCacheBuster } from "@/lib/security/sanitize-html";
 import type {
   CompanyAiProvider,
@@ -2604,11 +2604,7 @@ export function QiAssignProgrammesPage() {
         );
       }
 
-      const site =
-        (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(
-          /\/$/,
-          "",
-        ) || window.location.origin;
+      const site = siteUrl.replace(/\/+$/, "");
       const payPath = paymentLinkDraft.isIndividual
         ? "/dashboard/individual/assigned-trainings"
         : "/dashboard/organization/training-payment";

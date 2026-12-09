@@ -80,5 +80,7 @@ fi
 
 echo ""
 echo "=================================================="
-echo " DONE! Live URL: https://${PROJECT_ID}.web.app"
+echo " DONE! Live URLs:"
+echo "   https://qictpl.com"
+echo "   https://${PROJECT_ID}.web.app"
 echo "=================================================="

@@ -69,9 +69,22 @@ export function getSecondaryAuth(): Auth {
   return getAuth(secondaryApp);
 }
 
+const envSiteUrl = (
+  (import.meta.env.VITE_SITE_URL as string | undefined) || ""
+)
+  .trim()
+  .replace(/\/+$/, "");
+
+const browserOrigin =
+  typeof window !== "undefined"
+    ? window.location.origin.replace(/\/+$/, "")
+    : "";
+
 export const siteUrl =
-  (import.meta.env.VITE_SITE_URL as string | undefined) ||
-  (typeof window !== "undefined" ? window.location.origin : "");
+  browserOrigin &&
+  !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(browserOrigin)
+    ? browserOrigin
+    : envSiteUrl || browserOrigin || "https://qictpl.com";
 
 export const bootstrapSuperAdminEmails: string[] = (
   import.meta.env.VITE_BOOTSTRAP_SUPER_ADMIN_EMAILS ||
