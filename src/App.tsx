@@ -2,9 +2,39 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ProtectedRoute } from "@/features/auth/ProtectedRoute";
-import { LandingPage } from "@/pages/LandingPage";
+import { PublicLayout } from "@/pages/public/PublicLayout";
+import { HomePage } from "@/pages/public/HomePage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { AuthCallbackPage } from "@/pages/AuthCallbackPage";
+
+const AboutPage = lazy(() =>
+  import("@/pages/public/AboutPage").then((m) => ({ default: m.AboutPage })),
+);
+const ServicesPage = lazy(() =>
+  import("@/pages/public/ServicesPage").then((m) => ({
+    default: m.ServicesPage,
+  })),
+);
+const StandardsPage = lazy(() =>
+  import("@/pages/public/StandardsPage").then((m) => ({
+    default: m.StandardsPage,
+  })),
+);
+const TrainingsPage = lazy(() =>
+  import("@/pages/public/TrainingsPage").then((m) => ({
+    default: m.TrainingsPage,
+  })),
+);
+const PortalsPage = lazy(() =>
+  import("@/pages/public/PortalsPage").then((m) => ({
+    default: m.PortalsPage,
+  })),
+);
+const ContactPage = lazy(() =>
+  import("@/pages/public/ContactPage").then((m) => ({
+    default: m.ContactPage,
+  })),
+);
 
 const QiDashboardLayout = lazy(() =>
   import("@/pages/dashboard/layouts").then((m) => ({
@@ -190,7 +220,15 @@ export default function App() {
     <ErrorBoundary>
       <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
-      <Route path="/" element={<LandingPage />} />
+      <Route element={<PublicLayout />}>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/about" element={<AboutPage />} />
+        <Route path="/services" element={<ServicesPage />} />
+        <Route path="/standards" element={<StandardsPage />} />
+        <Route path="/trainings" element={<TrainingsPage />} />
+        <Route path="/portals" element={<PortalsPage />} />
+        <Route path="/contact" element={<ContactPage />} />
+      </Route>
       <Route path="/login/:role" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
