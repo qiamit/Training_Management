@@ -200,10 +200,8 @@ export type VerifyResult = {
  * Staff confirm the money arrived: the payer's rows become "paid" and the
  * invoice is issued. Affects only this payer's rows.
  *
- * Billing settings are checked BEFORE anything is written, so a payment is
- * never marked paid when its invoice cannot be issued. If the invoice step
- * itself fails afterwards, running this again is safe: the invoice id is
- * deterministic.
+ * Billing settings are checked and the invoice is issued BEFORE the payment
+ * rows are written, so a payment is never marked paid without its invoice.
  */
 export async function verifyPayerGroup(
   group: PayerGroup,
@@ -224,24 +222,10 @@ export async function verifyPayerGroup(
     config = billing.config;
   }
 
-  const now = new Date().toISOString();
-  const updated: TrainingParticipantPayment[] = [];
-  for (const row of rows) {
-    const { data, error } = await firebaseClient
-      .from("training_participant_payments")
-      .update({
-        payment_status: "paid",
-        verified_at: now,
-        verified_by: actorId,
-        rejection_reason: null,
-      })
-      .eq("id", row.id)
-      .select("*")
-      .single();
-    if (error) throw new Error(error.message);
-    updated.push(data as TrainingParticipantPayment);
-  }
-
+  // Invoice first, then the payment rows. If the invoice cannot be issued
+  // nothing is marked paid, so the proof stays in the verification queue and
+  // "Verify & Mark Paid" can simply be pressed again. The invoice id is
+  // deterministic, so a retry after a later failure finds the same invoice.
   let invoice: EnsureTrainingInvoiceResult | null = null;
   if (chargeable.length > 0) {
     const proof = rows.find((p) => p.payment_reference?.trim());
@@ -262,12 +246,35 @@ export async function verifyPayerGroup(
       });
     } catch (e) {
       throw new Error(
-        `Payment marked paid, but the invoice could not be issued: ${
+        `The invoice could not be issued, so the payment was not marked paid: ${
           e instanceof Error ? e.message : "unknown error"
-        } Use "Verify & Mark Paid" again to retry the invoice.`,
+        }`,
       );
     }
   }
+
+  const now = new Date().toISOString();
+  const updated: TrainingParticipantPayment[] = [];
+  for (const row of rows) {
+    const { data, error } = await firebaseClient
+      .from("training_participant_payments")
+      .update({
+        payment_status: "paid",
+        verified_at: now,
+        verified_by: actorId,
+        rejection_reason: null,
+      })
+      .eq("id", row.id)
+      .select("*")
+      .single();
+    if (error) {
+      throw new Error(
+        `${invoice ? `Invoice ${invoice.invoice.invoice_number} is issued, but ` : ""}the payment could not be marked paid: ${error.message} Press "Verify & Mark Paid" again.`,
+      );
+    }
+    updated.push(data as TrainingParticipantPayment);
+  }
+
   return { payments: updated, invoice };
 }
 

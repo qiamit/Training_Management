@@ -1,3 +1,4 @@
+import { industryLabel } from "@/lib/auth/roles";
 import { useEffect, useState } from "react";
 import {
   EmptyState,
@@ -96,7 +97,7 @@ export function OrgOverviewPage() {
       <div className="grid gap-3 sm:grid-cols-3">
         <StatCard label="Members" value={employeeCount} />
         <StatCard label="Sessions" value={sessionCount} />
-        <StatCard label="Industry" value={org?.industry ?? "—"} />
+        <StatCard label="Industry" value={industryLabel(org?.industry)} />
       </div>
     </div>
   );

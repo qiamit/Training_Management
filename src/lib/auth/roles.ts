@@ -691,3 +691,20 @@ export function navForProfile(
   }
   return qualityInternationalNav;
 }
+
+const INDUSTRY_LABELS: Record<string, string> = {
+  testing_laboratory: "Testing Laboratory",
+  pharma: "Pharmaceutical",
+  manufacturing: "Manufacturing",
+  healthcare: "Healthcare",
+  energy: "Energy & Utilities",
+  it: "IT & Software",
+  education: "Education",
+  other: "Other",
+};
+
+/** Display name for a stored industry value ("testing_laboratory" → "Testing Laboratory"). */
+export function industryLabel(value: string | null | undefined): string {
+  if (!value) return "—";
+  return INDUSTRY_LABELS[value] ?? value;
+}

@@ -1,3 +1,4 @@
+import { industryLabel } from "@/lib/auth/roles";
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1164,7 +1165,7 @@ export function QiOrganizationsPage() {
                       </div>
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                      {org.industry ?? "—"}
+                      {industryLabel(org.industry)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       <button

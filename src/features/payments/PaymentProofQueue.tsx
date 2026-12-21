@@ -108,7 +108,8 @@ export function PaymentProofQueue({
           ),
         ),
       );
-      setError(null);
+      // Keep an error from verify/reject visible: they clear it themselves
+      // before acting, and this reload runs right after them.
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load payment proofs.");
     } finally {

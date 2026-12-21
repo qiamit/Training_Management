@@ -872,7 +872,9 @@ export function PageHeader({
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-3 sm:mb-6 sm:pb-4">
-      <div className="min-w-0 flex-1">
+      {/* On wider screens the title keeps its full width; wide action bars
+          wrap onto the next line instead of squeezing the title. */}
+      <div className="min-w-0 flex-1 sm:min-w-fit">
         <div className="flex items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
             {title}

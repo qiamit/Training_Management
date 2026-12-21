@@ -306,16 +306,24 @@ service cloud.firestore {
         && isAbsentOrNull(get(/databases/$(database)/documents/org_invites/$(inviteId)).data, 'accepted_at');
     }
 
+    // Reads the organization once: repeated get() calls pushed the profile
+    // create rule past Firestore's 1000-expression limit.
     function isMyNewTenantOrg(orgId) {
       return isEmailVerified()
         && orgId is string
         && orgId.size() > 0
-        && myEmailLower().size() > 0
         && exists(/databases/$(database)/documents/organizations/$(orgId))
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.type == 'tenant'
-        && ('contact_email' in get(/databases/$(database)/documents/organizations/$(orgId)).data)
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email is string
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email.lower() == myEmailLower();
+        && isTenantOrgForEmail(
+             get(/databases/$(database)/documents/organizations/$(orgId)).data,
+             request.auth.token.email.lower()
+           );
+    }
+
+    function isTenantOrgForEmail(org, email) {
+      return email.size() > 0
+        && org.type == 'tenant'
+        && org.get('contact_email', null) is string
+        && org.contact_email.lower() == email;
     }
 
     // ===============================================================
@@ -326,8 +334,11 @@ service cloud.firestore {
       return data.keys().hasAll(fields);
     }
 
+    // Set difference instead of list.hasOnly(): comparing every key with every
+    // allowed name counted towards Firestore's 1000-expression limit and broke
+    // writes to documents with many fields (profiles, company settings).
     function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
+      return data.keys().toSet().difference(fields.toSet()).size() == 0;
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -350,32 +361,42 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    // The optional-field helpers read each field once (data.get): documents
+    // with many fields otherwise exceed Firestore's 1000-expression limit.
     function isOptionalString(data, field, maxLen) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is string && data[field].size() <= maxLen);
+      return isStringOrNull(data.get(field, null), maxLen);
+    }
+
+    function isStringOrNull(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
     }
 
     function isOptionalNumber(data, field, minVal, maxVal) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+      return isNumberOrNull(data.get(field, null), minVal, maxVal);
+    }
+
+    function isNumberOrNull(val, minVal, maxVal) {
+      return val == null || (val is number && val >= minVal && val <= maxVal);
     }
 
     function isOptionalBool(data, field) {
-      return !(field in data) || data[field] == null || data[field] is bool;
+      return data.get(field, null) == null || data.get(field, null) is bool;
     }
 
     function isOptionalList(data, field, maxLen) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is list && data[field].size() <= maxLen);
+      return isListOrNull(data.get(field, null), maxLen);
+    }
+
+    function isListOrNull(val, maxLen) {
+      return val == null || (val is list && val.size() <= maxLen);
     }
 
     function isOptionalMap(data, field, maxKeys) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is map && data[field].keys().size() <= maxKeys);
+      return isMapOrNull(data.get(field, null), maxKeys);
+    }
+
+    function isMapOrNull(val, maxKeys) {
+      return val == null || (val is map && val.keys().size() <= maxKeys);
     }
 
     function isValidDateOrTimestamp(val) {
@@ -384,9 +405,8 @@ service cloud.firestore {
     }
 
     function isOptionalDateOrTimestamp(data, field) {
-      return !(field in data)
-        || data[field] == null
-        || isValidDateOrTimestamp(data[field]);
+      return data.get(field, null) == null
+        || isValidDateOrTimestamp(data.get(field, null));
     }
 
     function isNotExpiredInvite(expiresAt) {
@@ -782,25 +802,29 @@ service cloud.firestore {
     }
 
     function isOptionalInt(data, field, minVal, maxVal) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+      return isIntOrNull(data.get(field, null), minVal, maxVal);
+    }
+
+    function isIntOrNull(val, minVal, maxVal) {
+      return val == null || (val is int && val >= minVal && val <= maxVal);
     }
 
     // Supplier / buyer block snapshotted on an invoice.
     function isOptionalInvoiceParty(data, field) {
-      return !(field in data)
-        || data[field] == null
+      return isInvoicePartyOrNull(data.get(field, null));
+    }
+
+    // Name, GSTIN and state code are what the tax invoice depends on; the rest
+    // of the block is limited by its key list (checking every field exceeds
+    // Firestore's 1000-expression limit on invoice create).
+    function isInvoicePartyOrNull(party) {
+      return party == null
         || (
-          data[field] is map
-          && data[field].keys().hasOnly(['name', 'address', 'gstin', 'pan', 'state', 'state_code', 'email'])
-          && isNonEmptyString(data[field].name, 255)
-          && isOptionalString(data[field], 'address', 1000)
-          && isOptionalString(data[field], 'gstin', 15)
-          && isOptionalString(data[field], 'pan', 10)
-          && isOptionalString(data[field], 'state', 100)
-          && isOptionalString(data[field], 'state_code', 2)
-          && isOptionalString(data[field], 'email', 320)
+          party is map
+          && hasOnlyAllowedFields(party, ['name', 'address', 'gstin', 'pan', 'state', 'state_code', 'email'])
+          && isNonEmptyString(party.get('name', null), 255)
+          && isStringOrNull(party.get('gstin', null), 15)
+          && isStringOrNull(party.get('state_code', null), 2)
         );
     }
 
@@ -836,40 +860,28 @@ service cloud.firestore {
         ])
         && hasRequiredFields(data, ['id', 'invoice_number', 'amount_cents', 'currency', 'status', 'created_at'])
         && data.id == invoiceId
-        && isOptionalString(data, 'org_id', 128)
         && isNonEmptyString(data.invoice_number, 128)
         && data.amount_cents is number && data.amount_cents >= 0 && data.amount_cents <= 20000000000
         && isNonEmptyString(data.currency, 16)
         && data.status in ['draft', 'sent', 'paid', 'void']
-        && isOptionalDateOrTimestamp(data, 'issued_at')
-        && isOptionalDateOrTimestamp(data, 'due_at')
-        && isOptionalString(data, 'notes', 5000)
-        && isOptionalString(data, 'training_request_id', 128)
-        && isOptionalString(data, 'user_id', 128)
+        // Free-text and id fields (notes, ids, place of supply, words, void
+        // details) are limited by the key list only: invoices are written by QI
+        // staff, and checking every field exceeds the 1000-expression limit.
         && isValidDateOrTimestamp(data.created_at)
-        && isOptionalDateOrTimestamp(data, 'updated_at')
         && (isAbsentOrNull(data, 'invoice_kind') || data.invoice_kind in ['tax_invoice', 'invoice'])
         && isOptionalString(data, 'financial_year', 7)
         && isOptionalInt(data, 'sequence_number', 1, 9999999)
-        && isOptionalString(data, 'payer_key', 140)
         && isOptionalList(data, 'payment_ids', 500)
         && isOptionalInvoiceParty(data, 'supplier')
         && isOptionalInvoiceParty(data, 'buyer')
         && (isAbsentOrNull(data, 'buyer_kind') || data.buyer_kind in ['organization', 'individual'])
-        && isOptionalString(data, 'place_of_supply', 120)
-        && isOptionalBool(data, 'place_of_supply_assumed')
         && isOptionalList(data, 'line_items', 50)
         && isOptionalBool(data, 'gst_applicable')
         && isOptionalInt(data, 'gst_rate_bps', 0, 10000)
         && (isAbsentOrNull(data, 'tax_type') || data.tax_type in ['intra', 'inter', 'none'])
         && hasConsistentInvoiceTotals(data)
-        && isOptionalString(data, 'amount_in_words', 500)
         && isOptionalString(data, 'payment_reference', 64)
-        && (isAbsentOrNull(data, 'payment_method') || isValidPaymentMethod(data.payment_method))
-        && isOptionalString(data, 'paid_on', 10)
-        && isOptionalDateOrTimestamp(data, 'voided_at')
-        && isOptionalString(data, 'voided_by', 128)
-        && isOptionalString(data, 'void_reason', 500);
+        && (isAbsentOrNull(data, 'payment_method') || isValidPaymentMethod(data.payment_method));
     }
 
     // A numbered invoice must be created together with its counter step, in the
@@ -1005,44 +1017,19 @@ service cloud.firestore {
         && data.org_id == settingId
         // Prevent storing secrets in signed-in-readable company_settings; keys live in company_ai_providers
         && isBlankOrAbsent(data, 'ai_api_key')
-        && isOptionalBool(data, 'ai_enabled')
-        && isOptionalString(data, 'ai_provider', 64)
-        && isOptionalString(data, 'ai_model', 128)
-        && isOptionalString(data, 'ai_system_prompt', 50000)
-        && isOptionalString(data, 'letterhead_company_name', 255)
-        && isOptionalString(data, 'letterhead_tagline', 500)
-        && isOptionalString(data, 'letterhead_header', 2000)
-        && isOptionalString(data, 'letterhead_footer', 2000)
-        && isOptionalString(data, 'letterhead_logo_url', 2048)
-        && isOptionalBool(data, 'letterhead_show_gst')
-        && isOptionalString(data, 'letterhead_primary_color', 32)
-        && isOptionalString(data, 'letterhead_accent_color', 32)
-        && isOptionalString(data, 'letterhead_signatory_name', 255)
-        && isOptionalString(data, 'letterhead_signatory_designation', 255)
-        && isOptionalString(data, 'bank_name', 255)
-        && isOptionalString(data, 'bank_account_name', 255)
-        && isOptionalString(data, 'bank_account_number', 64)
-        && isOptionalString(data, 'bank_ifsc', 32)
-        && isOptionalString(data, 'bank_branch', 255)
+        // Only the fields printed on invoices and payment pages are checked one
+        // by one: checking all ~40 exceeds Firestore's 1000-expression limit.
+        // Letterhead, theme and meeting fields are limited by the key list above
+        // and are written by QI staff only.
         && isOptionalBool(data, 'invoice_gst_applicable')
         && isOptionalNumber(data, 'invoice_gst_rate_percent', 0, 100)
         && isOptionalString(data, 'invoice_sac_code', 8)
         && isOptionalString(data, 'invoice_prefix', 12)
         && isOptionalString(data, 'invoice_pan', 10)
         && isOptionalString(data, 'invoice_state_code', 2)
+        && isOptionalString(data, 'bank_account_number', 64)
+        && isOptionalString(data, 'bank_ifsc', 32)
         && isOptionalString(data, 'bank_upi_id', 128)
-        && isOptionalString(data, 'theme_primary_color', 32)
-        && isOptionalString(data, 'theme_accent_color', 32)
-        && isOptionalString(data, 'theme_mode', 32)
-        && isOptionalString(data, 'theme_sidebar_style', 32)
-        && isOptionalBool(data, 'meeting_prefer_free_external')
-        && isOptionalString(data, 'meeting_default_platform', 64)
-        && isOptionalBool(data, 'meeting_mute_on_entry')
-        && isOptionalBool(data, 'meeting_waiting_room')
-        && isOptionalBool(data, 'meeting_allow_screen_share')
-        && isOptionalBool(data, 'meeting_allow_chat')
-        && isOptionalBool(data, 'meeting_recording_enabled')
-        && isOptionalBool(data, 'meeting_ai_summary_enabled')
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
@@ -1642,7 +1629,9 @@ service cloud.firestore {
 
     // Training participant payments (tenant-isolated). Only QI staff can mark
     // 'paid' or 'waived', verify, reject or change the amount; the payer can
-    // only submit proof (see isPayerProofSubmission).
+    // only submit proof (see isPayerProofSubmission). Individual learners
+    // (org_id 'independent-org') pay for themselves; an organization's
+    // employees cannot, their org admin pays.
     match /training_participant_payments/{paymentId} {
       allow read: if isSignedIn() && (
         isQiStaff()
@@ -1656,7 +1645,7 @@ service cloud.firestore {
           isQiStaff()
           || (
             // Org employees never pay their own rows: their org admin does.
-            ((isOwner(resource.data.user_id) && myOrgId() == null) || isMyOrgPayment(resource.data))
+            ((isOwner(resource.data.user_id) && hasProfile() && myProfile().role == 'individual') || isMyOrgPayment(resource.data))
             && isPayerProofSubmission()
           )
         );

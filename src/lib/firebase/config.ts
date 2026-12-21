@@ -2,12 +2,13 @@ import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import { getAnalytics, isSupported, type Analytics } from "firebase/analytics";
 import {
   browserLocalPersistence,
+  connectAuthEmulator,
   getAuth,
   setPersistence,
   type Auth,
 } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
-import { getStorage, type FirebaseStorage } from "firebase/storage";
+import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
+import { connectStorageEmulator, getStorage, type FirebaseStorage } from "firebase/storage";
 import { getFunctions, type Functions } from "firebase/functions";
 
 export const firebaseConfig = {
@@ -44,6 +45,17 @@ if (typeof window !== "undefined") {
 export const firestore: Firestore = getFirestore(firebaseApp);
 export const firebaseStorage: FirebaseStorage = getStorage(firebaseApp);
 
+/**
+ * Local testing only (`npm run dev:emulators`): talk to the Firebase emulators
+ * instead of the live project, so test sign-ups and payments never touch real data.
+ */
+export const usingEmulators = import.meta.env.VITE_USE_EMULATORS === "true";
+if (usingEmulators) {
+  connectAuthEmulator(firebaseAuth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectFirestoreEmulator(firestore, "127.0.0.1", 8080);
+  connectStorageEmulator(firebaseStorage, "127.0.0.1", 9199);
+}
+
 export const firebaseFunctionsRegion =
   import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || "us-central1";
 
@@ -76,7 +88,11 @@ export function getSecondaryAuth(): Auth {
       getApps().find((a) => a.name === "secondary-auth") ??
       initializeApp(firebaseConfig, "secondary-auth");
   }
-  return getAuth(secondaryApp);
+  const auth = getAuth(secondaryApp);
+  if (usingEmulators && !auth.emulatorConfig) {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  }
+  return auth;
 }
 
 const envSiteUrl = (

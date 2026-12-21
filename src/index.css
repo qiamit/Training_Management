@@ -175,3 +175,18 @@ textarea:focus {
 .app-theme :is(button, a).bg-slate-900:disabled {
   opacity: 0.5;
 }
+
+/* Learner and organization portals used amber / emerald for action buttons:
+   in the app theme every primary action is Apple blue. Status badges keep
+   their colours (they are spans, not buttons or links). */
+.app-theme :is(button, a):is(.bg-amber-500, .bg-amber-600, .bg-emerald-600, .bg-emerald-700) {
+  background-color: var(--color-accent);
+  color: #fff;
+}
+.app-theme :is(button, a):is(.bg-amber-500, .bg-amber-600, .bg-emerald-600, .bg-emerald-700):hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+}
+.app-theme :is(button, a):is(.border-amber-300, .border-amber-400, .border-amber-500, .border-emerald-300, .border-emerald-500):is(.text-amber-700, .text-amber-800, .text-amber-600, .text-emerald-700) {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}

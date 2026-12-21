@@ -12,7 +12,9 @@
     "deploy": "npm run build && firebase deploy",
     "deploy:hosting": "npm run build && firebase deploy --only hosting",
     "deploy:functions": "firebase deploy --only functions",
-    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage"
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage",
+    "dev:emulators": "vite --mode emulator --port 3001",
+    "emulators": "npm run build:functions && firebase emulators:start --only auth,firestore,storage,functions"
   },
   "dependencies": {
     "firebase": "^11.10.0",

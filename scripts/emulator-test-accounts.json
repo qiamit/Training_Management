@@ -1,0 +1,11 @@
+{
+  "_note": "Test accounts for the local Firebase emulators only (npm run emulators + npm run dev:emulators). Never used on the live project.",
+  "password": "QaTest!2026pass",
+  "accounts": {
+    "superAdmin": "qa.superadmin@example.test",
+    "individual": "qa.learner@example.test",
+    "orgAdmin": "qa.orgadmin@example.test",
+    "orgEmployee": "qa.employee@example.test",
+    "trainer": "qa.trainer@example.test"
+  }
+}
