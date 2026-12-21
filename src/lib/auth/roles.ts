@@ -276,6 +276,11 @@ const individualNav: DashboardNavItem[] = [
     icon: "AT",
   },
   {
+    label: "Training Payment",
+    href: "/dashboard/individual/training-payment",
+    icon: "PY",
+  },
+  {
     label: "My Evaluations",
     href: "/dashboard/individual/evaluations",
     icon: "EV",
@@ -308,6 +313,11 @@ const orgEmployeeNav: DashboardNavItem[] = [
     label: "Ongoing Trainings",
     href: "/dashboard/individual/assigned-trainings",
     icon: "OT",
+  },
+  {
+    label: "Training Payment",
+    href: "/dashboard/individual/training-payment",
+    icon: "PY",
   },
   {
     label: "Training Evaluation",

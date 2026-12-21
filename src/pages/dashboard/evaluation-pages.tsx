@@ -5,14 +5,18 @@ import {
   Panel,
 } from "@/components/dashboard-shell";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
+import {
+  useWorkspaceReadOnly,
+  useWorkspaceScopedProfile,
+} from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
 import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
-import { firebaseClient } from "@/lib/firebase/client";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { firebaseClient, firestore } from "@/lib/firebase/client";
 import type {
   Certificate,
   CompanySettings,
@@ -22,6 +26,7 @@ import type {
   TraineeEvaluation,
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
+  TrainingParticipantPayment,
   TrainingProgramme,
   TrainingRequest,
 } from "@/lib/firebase/types";
@@ -61,6 +66,79 @@ function resolveTrainingCode(req?: TrainingRequest | null): string {
     return `TRN-${req.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
   }
   return "—";
+}
+
+/**
+ * Correct MCQ options live in a staff-only document, never on the evaluation
+ * the trainee reads. `trainee_evaluation_keys/{evaluationId}.answer_keys` maps a
+ * question id to its correct option index.
+ */
+const ANSWER_KEYS_COLLECTION = "trainee_evaluation_keys";
+
+/**
+ * A certificate is generated once the trainee is evaluated, but it is held in
+ * this staff-only collection until the trainee's payment is received. "Send
+ * Certificate" moves it into `certificates`, which the trainee and their
+ * organization can read.
+ */
+const CERTIFICATE_HOLDS_COLLECTION = "certificate_holds";
+
+type StaffCertificate = Certificate & { held: boolean };
+
+function splitAnswerKeys(questions: TraineeEvaluationQuestion[]): {
+  publicQuestions: TraineeEvaluationQuestion[];
+  keys: Record<string, number>;
+} {
+  const keys: Record<string, number> = {};
+  const publicQuestions = questions.map((q) => {
+    const { correctOptionIndex, ...rest } = q;
+    if (typeof correctOptionIndex === "number") keys[q.id] = correctOptionIndex;
+    return rest;
+  });
+  return { publicQuestions, keys };
+}
+
+async function saveAnswerKeys(
+  evaluationId: string,
+  trainingRequestId: string,
+  keys: Record<string, number>,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await setDoc(doc(firestore, ANSWER_KEYS_COLLECTION, evaluationId), {
+    id: evaluationId,
+    training_request_id: trainingRequestId,
+    answer_keys: keys,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+/** Staff only: put the correct options back onto questions for marking. */
+async function withAnswerKeys<T extends TraineeEvaluation>(
+  evaluations: T[],
+): Promise<T[]> {
+  return Promise.all(
+    evaluations.map(async (evaluation) => {
+      if (!evaluation.questions?.length) return evaluation;
+      try {
+        const snap = await getDoc(
+          doc(firestore, ANSWER_KEYS_COLLECTION, evaluation.id),
+        );
+        const keys = (snap.data()?.answer_keys ?? {}) as Record<string, number>;
+        if (!Object.keys(keys).length) return evaluation;
+        return {
+          ...evaluation,
+          questions: evaluation.questions.map((q) =>
+            typeof keys[q.id] === "number"
+              ? { ...q, correctOptionIndex: keys[q.id] }
+              : q,
+          ),
+        };
+      } catch {
+        return evaluation;
+      }
+    }),
+  );
 }
 
 function flattenQuestionsFromAsset(contentJson: unknown): TraineeEvaluationQuestion[] {
@@ -390,7 +468,7 @@ export function QiEvaluationPage() {
   const [certificatesGroup, setCertificatesGroup] =
     useState<ProgrammeEvalGroup | null>(null);
   const [certificatesByUser, setCertificatesByUser] = useState<
-    Record<string, Certificate>
+    Record<string, StaffCertificate>
   >({});
   const [certBusyId, setCertBusyId] = useState<string | null>(null);
   const [viewCert, setViewCert] = useState<{
@@ -624,7 +702,10 @@ export function QiEvaluationPage() {
     }
 
     const reqById = new Map(requests.map((r) => [r.id, r]));
-    const list: EvalRow[] = ((allEvals ?? []) as TraineeEvaluation[]).map(
+    const evalsWithKeys = await withAnswerKeys(
+      (allEvals ?? []) as TraineeEvaluation[],
+    );
+    const list: EvalRow[] = evalsWithKeys.map(
       (e) => {
         const req = reqById.get(e.training_request_id);
         const person = personById.get(e.user_id);
@@ -826,10 +907,23 @@ export function QiEvaluationPage() {
       }
       const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
       const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
+      // Keys first: if this fails the trainee never receives a paper that
+      // cannot be marked, and the paper itself never carries the answers.
+      const { publicQuestions, keys } = splitAnswerKeys(questions);
+      try {
+        await saveAnswerKeys(row.id, row.training_request_id, keys);
+      } catch (keyErr) {
+        setError(
+          keyErr instanceof Error
+            ? keyErr.message
+            : "Could not save the answer key.",
+        );
+        return;
+      }
       const { error: updErr } = await firebaseClient
         .from("trainee_evaluations")
         .update({
-          questions,
+          questions: publicQuestions,
           max_score: maxScore,
           status: "link_sent",
           link_sent_at: new Date().toISOString(),
@@ -1009,24 +1103,35 @@ export function QiEvaluationPage() {
     const userIds = liveTrainees.map((t) => t.user_id);
     if (!userIds.length) return;
 
-    let query = firebaseClient
-      .from("certificates")
-      .select("*")
-      .in("user_id", userIds)
-      .order("issued_at", { ascending: false });
-    if (group.programme_id) {
-      query = query.eq("programme_id", group.programme_id);
-    } else {
-      query = query.ilike("title", `%${group.programme_title}%`);
-    }
-    const { data, error: loadErr } = await query;
+    const loadFrom = (table: string) => {
+      let query = firebaseClient
+        .from(table)
+        .select("*")
+        .in("user_id", userIds)
+        .order("issued_at", { ascending: false });
+      if (group.programme_id) {
+        query = query.eq("programme_id", group.programme_id);
+      } else {
+        query = query.ilike("title", `%${group.programme_title}%`);
+      }
+      return query;
+    };
+    const [released, held] = await Promise.all([
+      loadFrom("certificates"),
+      loadFrom(CERTIFICATE_HOLDS_COLLECTION),
+    ]);
+    const loadErr = released.error ?? held.error;
     if (loadErr) {
       setError(loadErr.message);
       return;
     }
-    const map: Record<string, Certificate> = {};
-    for (const c of (data ?? []) as Certificate[]) {
-      if (!map[c.user_id]) map[c.user_id] = c;
+    const map: Record<string, StaffCertificate> = {};
+    // A released certificate wins over a held one for the same trainee.
+    for (const c of (released.data ?? []) as Certificate[]) {
+      if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
+    }
+    for (const c of (held.data ?? []) as Certificate[]) {
+      if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
     }
     setCertificatesByUser(map);
   }
@@ -1705,6 +1810,12 @@ export function QiEvaluationPage() {
     if (!certificatesGroup) return;
     setError(null);
     setMessage(null);
+    if (row.status !== "evaluated") {
+      setError(
+        `Evaluate ${row.trainee_name} first — a certificate is issued only after evaluation.`,
+      );
+      return;
+    }
     setCertBusyId(row.id);
     try {
       const issuedAt = new Date().toISOString();
@@ -1722,6 +1833,9 @@ export function QiEvaluationPage() {
       });
 
       const existing = certificatesByUser[row.user_id];
+      // New certificates start on hold; an already released one stays released.
+      const held = existing ? existing.held : true;
+      const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
       const certId = existing?.id ?? crypto.randomUUID();
       const previousPath = existing?.storage_path ?? null;
       // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
@@ -1743,7 +1857,7 @@ export function QiEvaluationPage() {
 
       if (existing) {
         const { data, error: updErr } = await firebaseClient
-          .from("certificates")
+          .from(certTable)
           .update({
             title,
             programme_id: row.programme_id,
@@ -1760,14 +1874,14 @@ export function QiEvaluationPage() {
         }
         setCertificatesByUser((prev) => ({
           ...prev,
-          [row.user_id]: data as Certificate,
+          [row.user_id]: { ...(data as Certificate), held },
         }));
         if (previousPath && previousPath !== storagePath) {
           await firebaseClient.storage.from("certificates").remove([previousPath]);
         }
       } else {
         const { data, error: insErr } = await firebaseClient
-          .from("certificates")
+          .from(certTable)
           .insert({
             id: certId,
             user_id: row.user_id,
@@ -1785,10 +1899,14 @@ export function QiEvaluationPage() {
         }
         setCertificatesByUser((prev) => ({
           ...prev,
-          [row.user_id]: data as Certificate,
+          [row.user_id]: { ...(data as Certificate), held },
         }));
       }
-      setMessage(`Certificate generated for ${row.trainee_name}.`);
+      setMessage(
+        held
+          ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
+          : `Certificate regenerated for ${row.trainee_name}.`,
+      );
     } finally {
       setCertBusyId(null);
     }
@@ -1868,6 +1986,44 @@ export function QiEvaluationPage() {
     setMessage(null);
     setCertBusyId(row.id);
     try {
+      if (cert.held) {
+        // Payment gate: a held certificate is released only once every
+        // charge raised for this trainee on this training is paid.
+        const { data: payments, error: payErr } = await firebaseClient
+          .from("training_participant_payments")
+          .select("*")
+          .eq("training_request_id", row.training_request_id)
+          .eq("user_id", row.user_id);
+        if (payErr) {
+          setError(payErr.message);
+          return;
+        }
+        const due = ((payments ?? []) as TrainingParticipantPayment[]).filter(
+          (p) => (p.amount_cents ?? 0) > 0 && p.payment_status !== "paid",
+        );
+        if (due.length > 0) {
+          setError(
+            `Payment from ${row.trainee_name} has not been received yet. The certificate stays on hold until it is marked paid.`,
+          );
+          return;
+        }
+        const { held: _held, ...certificate } = cert;
+        const { error: releaseErr } = await firebaseClient
+          .from("certificates")
+          .insert(certificate);
+        if (releaseErr) {
+          setError(releaseErr.message);
+          return;
+        }
+        await firebaseClient
+          .from(CERTIFICATE_HOLDS_COLLECTION)
+          .delete()
+          .eq("id", cert.id);
+        setCertificatesByUser((prev) => ({
+          ...prev,
+          [row.user_id]: { ...cert, held: false },
+        }));
+      }
       const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
@@ -2316,9 +2472,15 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           {cert ? (
                             <div>
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
-                                Generated
-                              </span>
+                              {cert.held ? (
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700">
+                                  On hold · awaiting payment
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                                  Released
+                                </span>
+                              )}
                               <div className="mt-1 text-[10px] text-slate-500">
                                 {new Date(cert.issued_at).toLocaleDateString(
                                   "en-IN",
@@ -2423,6 +2585,7 @@ export function QiEvaluationPage() {
             ref={viewFrameRef}
             title={viewCert.title}
             srcDoc={viewCert.html}
+            sandbox="allow-same-origin allow-modals"
             onLoad={() => setViewFrameLoadCount((count) => count + 1)}
             className="min-h-0 w-full flex-1 bg-slate-100"
           />
@@ -3055,7 +3218,7 @@ export function QiEvaluationPage() {
 }
 
 export function TraineeEvaluationsPage() {
-  const { profile } = useAuth();
+  const { profile } = useWorkspaceScopedProfile();
   const readOnly = useWorkspaceReadOnly();
   type EvalNotice = {
     id: string;

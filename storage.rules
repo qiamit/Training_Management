@@ -66,8 +66,10 @@ service firebase.storage {
     }
 
     // Training programme materials & AI-generated decks/papers (<= 25 MB, QI staff write only)
+    // Read is staff-only: this path holds question papers and answer sheets,
+    // and "read" also grants listing the folder.
     match /training-assets/{allPaths=**} {
-      allow read: if isSignedIn();
+      allow read: if isQiStaff();
       allow create, update: if isQiStaff()
         && request.resource != null
         && request.resource.size <= 25 * 1024 * 1024;
@@ -76,8 +78,11 @@ service firebase.storage {
 
     // Issued trainee certificates (scoped per userId; QI staff write only)
     match /certificates/{userId}/{fileName} {
-      allow read: if isQiStaff()
-        || (isSignedIn() && request.auth.uid == userId)
+      // Trainees and their organization can fetch a file by its path but not
+      // list the folder: a certificate on hold (awaiting payment) has a file
+      // here before its path is shared with them.
+      allow read: if isQiStaff();
+      allow get: if (isSignedIn() && request.auth.uid == userId)
         || (isOrgAdmin() && userBelongsToMyOrg(userId));
       allow create, update: if isQiStaff()
         && request.resource != null
@@ -85,6 +90,26 @@ service firebase.storage {
         && request.resource.contentType != null
         && (
           request.resource.contentType.matches('text/html.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+      allow delete: if isQiStaff();
+    }
+
+    // Payment proofs (screenshot / PDF of a bank transfer), stored under the
+    // uploader's own uid — a learner, or an org admin paying for their
+    // organization. The uploader may add a file and fetch it by path; QI staff
+    // may read it to verify the payment. Nobody else can read or list, and a
+    // submitted proof cannot be overwritten or deleted by the payer.
+    match /payment-proofs/{userId}/{fileName} {
+      allow read: if isQiStaff();
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType != null
+        && (
+          request.resource.contentType.matches('image/.*')
           || request.resource.contentType == 'application/pdf'
         );
       allow delete: if isQiStaff();

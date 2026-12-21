@@ -164,6 +164,11 @@ const OrgTrainingPaymentPage = lazy(() =>
     default: m.OrgTrainingPaymentPage,
   })),
 );
+const IndividualPaymentPage = lazy(() =>
+  import("@/features/payments/IndividualPaymentPage").then((m) => ({
+    default: m.IndividualPaymentPage,
+  })),
+);
 
 // Individual / learner pages
 const IndividualOverviewPage = lazy(() =>
@@ -314,6 +319,7 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="completed-trainings"
@@ -381,6 +387,7 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="completed-trainings"

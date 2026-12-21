@@ -4,28 +4,28 @@ export const LOGIN_OPTIONS = [
     label: "Organization Login",
     hint: "Labs, plants & tenant admins",
     mark: "OR",
-    markClass: "bg-[#2a4a6a]/45 text-[#d7e6f4] ring-[#7ea3c4]/35",
+    markClass: "bg-accent/10 text-accent ring-accent/20",
   },
   {
     role: "individual" as const,
     label: "Individual Login",
     hint: "Learners & organization employees",
     mark: "IN",
-    markClass: "bg-[#3a556f]/50 text-[#e8eef5] ring-[#9bb4c9]/30",
+    markClass: "bg-accent/10 text-accent ring-accent/20",
   },
   {
     role: "trainer" as const,
     label: "Trainer Login",
     hint: "All trainers — deliver & evaluate sessions",
     mark: "TR",
-    markClass: "bg-[#1e4d72]/55 text-[#dceaf6] ring-[#6f9bc0]/35",
+    markClass: "bg-accent/10 text-accent ring-accent/20",
   },
   {
     role: "quality-international" as const,
     label: "QI Staff Login",
     hint: "Platform operators & QI staff",
     mark: "QI",
-    markClass: "bg-white/12 text-white ring-white/25",
+    markClass: "bg-accent/10 text-accent ring-accent/20",
   },
 ];
 

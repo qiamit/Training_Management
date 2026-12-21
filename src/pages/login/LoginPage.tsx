@@ -138,8 +138,6 @@ const portalQuotes: Record<
 const panelTone: Record<
   NonNullable<(typeof roleConfigMap)[LoginRole]["accent"]>,
   {
-    left: string;
-    right: string;
     badge: string;
     tab: string;
     ring: string;
@@ -147,103 +145,69 @@ const panelTone: Record<
   }
 > = {
   indigo: {
-    left: "linear-gradient(165deg, rgba(15,23,42,0.94) 0%, rgba(30,41,59,0.88) 55%, rgba(49,46,129,0.75) 100%)",
-    right:
-      "linear-gradient(195deg, rgba(15,23,42,0.94) 0%, rgba(30,41,59,0.9) 50%, rgba(67,56,202,0.7) 100%)",
-    badge: "bg-slate-900/5 text-slate-700 ring-slate-300/80",
-    tab: "border-indigo-600 text-indigo-700",
-    ring: "focus:border-indigo-500 focus:ring-indigo-500/20",
-    topBar: "bg-indigo-600",
+    badge: "bg-accent/10 text-accent-ink ring-accent/20",
+    tab: "border-accent text-accent-ink",
+    ring: "focus:border-accent focus:ring-accent/20",
+    topBar: "bg-accent",
   },
   emerald: {
-    left: "linear-gradient(165deg, rgba(11,31,42,0.94) 0%, rgba(6,78,59,0.82) 100%)",
-    right:
-      "linear-gradient(195deg, rgba(11,31,42,0.94) 0%, rgba(15,118,110,0.78) 100%)",
-    badge: "bg-emerald-50 text-emerald-800 ring-emerald-200",
-    tab: "border-emerald-600 text-emerald-700",
-    ring: "focus:border-emerald-500 focus:ring-emerald-500/20",
-    topBar: "bg-emerald-600",
+    badge: "bg-accent/10 text-accent-ink ring-accent/20",
+    tab: "border-accent text-accent-ink",
+    ring: "focus:border-accent focus:ring-accent/20",
+    topBar: "bg-accent",
   },
   amber: {
-    left: "linear-gradient(165deg, rgba(28,25,23,0.94) 0%, rgba(120,53,15,0.82) 100%)",
-    right:
-      "linear-gradient(195deg, rgba(28,25,23,0.94) 0%, rgba(180,83,9,0.78) 100%)",
-    badge: "bg-amber-50 text-amber-900 ring-amber-200",
-    tab: "border-amber-600 text-amber-800",
-    ring: "focus:border-amber-500 focus:ring-amber-500/20",
-    topBar: "bg-amber-500",
+    badge: "bg-accent/10 text-accent-ink ring-accent/20",
+    tab: "border-accent text-accent-ink",
+    ring: "focus:border-accent focus:ring-accent/20",
+    topBar: "bg-accent",
   },
 };
 
 function QuotePanel({
   side,
   quotes,
-  overlay,
   companyName,
 }: {
   side: "left" | "right";
   quotes: Array<{ quote: string; author: string }>;
-  overlay: string;
   companyName: string;
 }) {
   return (
-    <aside
-      className={`relative hidden h-dvh overflow-hidden lg:block ${
-        side === "left" ? "border-r border-white/10" : "border-l border-white/10"
-      }`}
-    >
+    <aside className="relative hidden h-dvh overflow-hidden p-5 lg:block">
       <div
-        className="absolute inset-0 bg-cover bg-center"
-        style={{
-          backgroundImage:
-            side === "left"
-              ? "url(https://images.unsplash.com/photo-1582719471384-894fbb16e074?auto=format&fit=crop&w=1200&q=80)"
-              : "url(https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80)",
-        }}
-        aria-hidden="true"
-      />
-      <div
-        className="absolute inset-0"
-        style={{ background: overlay }}
-        aria-hidden="true"
-      />
-      <div
-        className="absolute inset-0 opacity-25"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 20% 15%, rgba(255,255,255,0.16), transparent 40%), radial-gradient(circle at 80% 85%, rgba(255,255,255,0.08), transparent 35%)",
-        }}
+        className="absolute inset-5 rounded-3xl border border-line bg-white/70 shadow-card backdrop-blur-xl"
         aria-hidden="true"
       />
 
       <div className="relative z-10 flex h-full flex-col px-8 py-12 xl:px-10 xl:py-14">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-3">
             {companyName}
           </p>
-          <p className="mt-3 text-sm font-semibold tracking-wide text-white">
+          <p className="mt-3 text-sm font-semibold tracking-wide text-ink">
             {side === "left" ? "Professional growth" : "Continuous learning"}
           </p>
-          <div className="mt-4 h-px w-12 bg-white/35" />
+          <div className="mt-4 h-px w-12 bg-accent" />
         </div>
 
         <div className="flex flex-1 flex-col justify-center gap-16 xl:gap-20">
           {quotes.map((item, index) => (
-            <blockquote key={item.quote} className="text-white">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">
+            <blockquote key={item.quote} className="text-ink">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-3">
                 Quote {String(index + 1).padStart(2, "0")}
               </p>
-              <p className="mt-4 text-[1.05rem] font-medium leading-8 tracking-tight text-white/95 xl:text-[1.15rem] xl:leading-9">
+              <p className="mt-4 text-[1.05rem] font-medium leading-8 tracking-tight text-ink xl:text-[1.15rem] xl:leading-9">
                 “{item.quote}”
               </p>
-              <footer className="mt-5 text-xs font-medium tracking-wide text-white/60">
+              <footer className="mt-5 text-xs font-medium tracking-wide text-ink-2">
                 {item.author}
               </footer>
             </blockquote>
           ))}
         </div>
 
-        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-white/40">
+        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink-3">
           Training & compliance
         </p>
       </div>
@@ -342,9 +306,9 @@ export function LoginPage() {
 
   const accentButton = useMemo(() => {
     return {
-      indigo: "bg-indigo-600 hover:bg-indigo-500",
-      emerald: "bg-emerald-600 hover:bg-emerald-500",
-      amber: "bg-amber-500 hover:bg-amber-400",
+      indigo: "bg-accent hover:bg-accent-hover",
+      emerald: "bg-accent hover:bg-accent-hover",
+      amber: "bg-accent hover:bg-accent-hover",
     }[config?.accent ?? "indigo"];
   }, [config]);
 
@@ -585,15 +549,14 @@ export function LoginPage() {
   }
 
   return (
-    <div className="grid h-dvh grid-cols-1 overflow-hidden bg-[#f4f6f8] lg:grid-cols-[25%_50%_25%]">
+    <div className="grid h-dvh grid-cols-1 overflow-hidden bg-surface-alt lg:grid-cols-[25%_50%_25%]">
       <QuotePanel
         side="left"
         quotes={quotes.left}
-        overlay={tone.left}
         companyName={companyName}
       />
 
-      <main className="relative flex h-dvh min-h-0 flex-col overflow-hidden bg-[#f5f7f9]">
+      <main className="relative flex h-dvh min-h-0 flex-col overflow-hidden bg-surface-alt">
         <div
           className="pointer-events-none absolute inset-0 opacity-60"
           style={{
@@ -616,7 +579,7 @@ export function LoginPage() {
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">
           <div className="flex min-h-full items-center justify-center p-4 sm:p-6 md:p-[10mm]">
             <div className="w-full max-w-3xl lg:max-w-none">
-              <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.08)]">
+              <div className="overflow-hidden rounded-3xl border border-line bg-white shadow-card">
                 <div className={`h-1.5 w-full ${tone.topBar}`} />
 
                 <div className="border-b border-slate-100 bg-gradient-to-b from-slate-50 to-white px-4 py-4 sm:px-7 sm:py-5">
@@ -727,7 +690,7 @@ export function LoginPage() {
                           type="button"
                           disabled={resettingPassword || submitting}
                           onClick={() => void onForgotPassword()}
-                          className="text-xs font-medium text-indigo-600 hover:text-indigo-500 disabled:opacity-60"
+                          className="text-xs font-medium text-accent-ink hover:text-accent disabled:opacity-60"
                         >
                           {resettingPassword
                             ? "Sending reset link…"
@@ -836,7 +799,6 @@ export function LoginPage() {
       <QuotePanel
         side="right"
         quotes={quotes.right}
-        overlay={tone.right}
         companyName={companyName}
       />
     </div>

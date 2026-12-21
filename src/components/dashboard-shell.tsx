@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { BrandLockup } from "@/components/brand-mark";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { InfoHint } from "@/components/info-hint";
+import { AssistantPanel } from "@/features/assistant/AssistantPanel";
 import { useAuth } from "@/features/auth/AuthProvider";
 
 export type DashboardNavItem = {
@@ -71,22 +73,16 @@ export type DashboardShellProps = {
   children: React.ReactNode;
 };
 
-const accentBar: Record<DashboardShellProps["portalAccent"], string> = {
-  indigo: "bg-indigo-500",
-  emerald: "bg-emerald-500",
-  amber: "bg-amber-500",
-};
-
 const accentSoft: Record<DashboardShellProps["portalAccent"], string> = {
-  indigo: "bg-indigo-500/15 text-indigo-200 ring-indigo-400/20",
-  emerald: "bg-emerald-500/15 text-emerald-200 ring-emerald-400/20",
-  amber: "bg-amber-500/15 text-amber-200 ring-amber-400/20",
+  indigo: "bg-accent/10 text-accent-ink ring-accent/20",
+  emerald: "bg-accent/10 text-accent-ink ring-accent/20",
+  amber: "bg-accent/10 text-accent-ink ring-accent/20",
 };
 
 const accentActive: Record<DashboardShellProps["portalAccent"], string> = {
-  indigo: "bg-indigo-500/20 text-white ring-1 ring-indigo-400/30",
-  emerald: "bg-emerald-500/20 text-white ring-1 ring-emerald-400/30",
-  amber: "bg-amber-500/20 text-white ring-1 ring-amber-400/30",
+  indigo: "bg-accent text-white",
+  emerald: "bg-accent text-white",
+  amber: "bg-accent text-white",
 };
 
 /** Full acronym from organization name, e.g. QIRLPL */
@@ -125,23 +121,17 @@ function brandMarkText(brand: DashboardBrand) {
 
 function OrgSidebarMark({
   brand,
-  portalAccent,
 }: {
   brand: DashboardBrand;
   portalAccent: DashboardShellProps["portalAccent"];
 }) {
   const mark = brandMarkText(brand);
-  const tone =
-    portalAccent === "amber"
-      ? "bg-amber-500/20 text-amber-100 ring-amber-400/30"
-      : portalAccent === "indigo"
-        ? "bg-indigo-500/20 text-indigo-100 ring-indigo-400/30"
-        : "bg-emerald-500/20 text-emerald-100 ring-emerald-400/30";
+  const tone = "bg-accent/10 text-accent-ink ring-accent/20";
 
   if (brand.logoUrl) {
     return (
       <div className="flex flex-col items-center gap-2">
-        <span className="inline-flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white ring-1 ring-white/20">
+        <span className="inline-flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white ring-1 ring-black/10">
           <img
             src={brand.logoUrl}
             alt=""
@@ -149,7 +139,7 @@ function OrgSidebarMark({
           />
         </span>
         {brand.markMode === "person" ? (
-          <p className="max-w-[11rem] truncate text-center text-xs font-semibold text-white">
+          <p className="max-w-[11rem] truncate text-center text-xs font-semibold text-ink">
             {brand.name}
           </p>
         ) : null}
@@ -167,7 +157,7 @@ function OrgSidebarMark({
       </span>
       {brand.markMode === "person" ? (
         <>
-          <p className="max-w-[11rem] truncate text-center text-sm font-semibold text-white">
+          <p className="max-w-[11rem] truncate text-center text-sm font-semibold text-ink">
             {brand.name}
           </p>
           {brand.subtitle ? (
@@ -184,7 +174,6 @@ function OrgSidebarMark({
 function OrgBrandLockup({
   brand,
   variant = "light",
-  portalAccent = "emerald",
 }: {
   brand: DashboardBrand;
   variant?: "dark" | "light";
@@ -192,25 +181,15 @@ function OrgBrandLockup({
 }) {
   const isLight = variant === "light";
   const mark = brandMarkText(brand);
-  const toneLight =
-    portalAccent === "amber"
-      ? "bg-amber-500/20 text-amber-100 ring-amber-400/30"
-      : portalAccent === "indigo"
-        ? "bg-indigo-500/20 text-indigo-100 ring-indigo-400/30"
-        : "bg-emerald-500/20 text-emerald-100 ring-emerald-400/30";
-  const toneDark =
-    portalAccent === "amber"
-      ? "bg-amber-50 text-amber-700 ring-amber-200"
-      : portalAccent === "indigo"
-        ? "bg-indigo-50 text-indigo-700 ring-indigo-200"
-        : "bg-emerald-50 text-emerald-700 ring-emerald-200";
+  const toneLight = "bg-accent/10 text-accent-ink ring-accent/20";
+  const toneDark = "bg-accent/10 text-accent-ink ring-accent/20";
 
   return (
     <div className="flex items-center gap-3">
       {brand.logoUrl ? (
         <span
           className={`inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1 ${
-            isLight ? "bg-white ring-white/20" : "bg-white ring-slate-200"
+            isLight ? "bg-white ring-black/10" : "bg-white ring-slate-200"
           }`}
         >
           <img
@@ -353,14 +332,14 @@ export function DashboardShell({
         } ${
           isActive
             ? accentActive[portalAccent]
-            : "text-slate-300 hover:bg-white/5 hover:text-white"
+            : "text-slate-600 hover:bg-black/5 hover:text-ink"
         }`}
       >
         <span
           className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${
             isActive
               ? "bg-white/15 text-white"
-              : "bg-white/5 text-slate-400"
+              : "bg-black/5 text-slate-400"
           }`}
           aria-hidden="true"
         >
@@ -371,7 +350,7 @@ export function DashboardShell({
           {item.description ? (
             <span
               className={`text-[11px] font-normal ${
-                isActive ? "text-slate-300" : "text-slate-500"
+                isActive ? "text-white/80" : "text-slate-500"
               }`}
             >
               {item.description}
@@ -399,7 +378,7 @@ export function DashboardShell({
         className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition ${
           light
             ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            : "bg-white/5 text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white"
+            : "bg-black/5 text-slate-700 ring-1 ring-black/5 hover:bg-black/10 hover:text-ink"
         } ${className}`}
       >
         <svg
@@ -415,17 +394,16 @@ export function DashboardShell({
   }
 
   return (
-    <div className="h-dvh w-full overflow-hidden bg-[#eef2f6] text-slate-900">
+    <div className="h-dvh w-full overflow-hidden app-theme bg-surface-alt text-ink">
       <div className="flex h-full w-full">
         <aside
-          className={`hidden h-full shrink-0 flex-col border-r border-slate-800/80 bg-[#0b1220] text-slate-100 transition-[width] duration-200 lg:flex ${
+          className={`hidden h-full shrink-0 flex-col border-r border-line bg-white text-ink transition-[width] duration-200 lg:flex ${
             sidebarOpen ? "w-[272px]" : "w-[64px]"
           }`}
         >
-          <div className={`h-1 w-full shrink-0 ${accentBar[portalAccent]}`} />
 
           <div
-            className={`shrink-0 border-b border-white/10 ${
+            className={`shrink-0 border-b border-black/10 ${
               sidebarOpen ? "px-4 py-4" : "px-2 py-4"
             }`}
           >
@@ -441,7 +419,7 @@ export function DashboardShell({
                   </div>
                 ) : (
                   <div className="min-w-0 flex-1">
-                    <BrandLockup variant="light" tagline={portalLabel} />
+                    <BrandLockup variant="dark" tagline={portalLabel} />
                     <span
                       className={`mt-3 inline-flex rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] ring-1 ${accentSoft[portalAccent]}`}
                     >
@@ -482,14 +460,14 @@ export function DashboardShell({
                           className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
                             childActive
                               ? accentActive[portalAccent]
-                              : "text-slate-300 hover:bg-white/5 hover:text-white"
+                              : "text-slate-600 hover:bg-black/5 hover:text-ink"
                           }`}
                         >
                           <span
                             className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${
                               childActive
                                 ? "bg-white/15 text-white"
-                                : "bg-white/5 text-slate-400"
+                                : "bg-black/5 text-slate-400"
                             }`}
                             aria-hidden="true"
                           >
@@ -514,7 +492,7 @@ export function DashboardShell({
                           </svg>
                         </button>
                         {isOpen ? (
-                          <div className="mt-1 ml-4 space-y-0.5 border-l border-white/10 pl-2">
+                          <div className="mt-1 ml-4 space-y-0.5 border-l border-black/10 pl-2">
                             {group.items.map((item) =>
                               renderNavLink(item, true),
                             )}
@@ -547,8 +525,8 @@ export function DashboardShell({
                 })}
               </nav>
 
-              <div className="mt-auto shrink-0 border-t border-white/10 p-4">
-                <div className="rounded-xl bg-white/5 p-3 text-center ring-1 ring-white/10">
+              <div className="mt-auto shrink-0 border-t border-black/10 p-4">
+                <div className="rounded-xl bg-black/5 p-3 text-center ring-1 ring-black/5">
                   <div className="relative">
                     {userMenuItems.length > 0 ? (
                       <div
@@ -564,7 +542,7 @@ export function DashboardShell({
                           className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition ${
                             userMenuOpen || userMenuActive
                               ? accentActive[portalAccent]
-                              : "bg-white/5 text-slate-300 ring-1 ring-white/10 hover:bg-white/10 hover:text-white"
+                              : "bg-black/5 text-slate-600 ring-1 ring-black/5 hover:bg-black/10 hover:text-ink"
                           }`}
                         >
                           <svg
@@ -584,9 +562,9 @@ export function DashboardShell({
                         {userMenuOpen ? (
                           <div
                             role="menu"
-                            className="absolute bottom-full left-0 z-40 mb-2 w-56 overflow-hidden rounded-xl border border-white/10 bg-[#121a2b] shadow-xl shadow-black/40"
+                            className="absolute bottom-full left-0 z-40 mb-2 w-56 overflow-hidden rounded-xl border border-black/10 bg-white shadow-xl shadow-black/10"
                           >
-                            <p className="border-b border-white/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                            <p className="border-b border-black/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                               Admin menu
                             </p>
                             {userMenuItems.map((item) => {
@@ -601,17 +579,17 @@ export function DashboardShell({
                                   role="menuitem"
                                   to={item.href}
                                   onClick={() => setUserMenuOpen(false)}
-                                  className={`flex items-center gap-2.5 border-b border-white/5 px-3 py-2.5 text-sm transition last:border-b-0 ${
+                                  className={`flex items-center gap-2.5 border-b border-black/5 px-3 py-2.5 text-sm transition last:border-b-0 ${
                                     isActive
-                                      ? "bg-white/10 text-white"
-                                      : "text-slate-300 hover:bg-white/5 hover:text-white"
+                                      ? "bg-accent text-white"
+                                      : "text-slate-600 hover:bg-black/5 hover:text-ink"
                                   }`}
                                 >
                                   <span
                                     className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-[10px] font-bold ${
                                       isActive
                                         ? "bg-white/15 text-white"
-                                        : "bg-white/5 text-slate-400"
+                                        : "bg-black/5 text-slate-400"
                                     }`}
                                     aria-hidden="true"
                                   >
@@ -633,7 +611,7 @@ export function DashboardShell({
                         userMenuItems.length > 0 ? "px-10" : ""
                       }`}
                     >
-                      <p className="truncate text-sm font-semibold text-white">
+                      <p className="truncate text-sm font-semibold text-ink">
                         {displayName}
                       </p>
                       <p className="truncate text-[11px] text-slate-400">
@@ -647,7 +625,7 @@ export function DashboardShell({
                   <button
                     type="button"
                     onClick={() => void signOut()}
-                    className="mt-3 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
+                    className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-black/10"
                   >
                     Sign out
                   </button>
@@ -658,7 +636,7 @@ export function DashboardShell({
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="shrink-0 border-b border-slate-200/80 bg-[#eef2f6]/95 px-3 py-3 backdrop-blur sm:px-6 sm:py-3.5 lg:px-8">
+          <header className="shrink-0 border-b border-slate-200/80 bg-white/80 px-3 py-3 backdrop-blur sm:px-6 sm:py-3.5 lg:px-8">
             <div className="relative flex items-center justify-between gap-2 lg:justify-start">
               <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:hidden">
                 <button
@@ -694,15 +672,7 @@ export function DashboardShell({
 
               <div className="hidden min-w-0 max-w-[min(90%,56rem)] lg:block">
                 <div className="text-left">
-                  <p
-                    className={`bg-gradient-to-r bg-clip-text text-xl font-bold tracking-tight text-transparent xl:text-2xl 2xl:text-3xl ${
-                      portalAccent === "emerald"
-                        ? "from-emerald-700 via-teal-600 to-cyan-600"
-                        : portalAccent === "amber"
-                          ? "from-amber-700 via-orange-600 to-rose-600"
-                          : "from-indigo-700 via-violet-600 to-fuchsia-600"
-                    }`}
-                  >
+                  <p className="text-xl font-semibold tracking-tight text-ink xl:text-2xl">
                     {headerTitle}
                   </p>
                   <p className="mt-0.5 text-[11px] font-medium uppercase tracking-[0.16em] text-slate-500">
@@ -753,22 +723,21 @@ export function DashboardShell({
           <button
             type="button"
             aria-label="Close menu"
-            className="absolute inset-0 bg-slate-950/50"
+            className="absolute inset-0 bg-black/30"
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="absolute inset-y-0 left-0 flex w-[min(20rem,88vw)] flex-col bg-[#0b1220] text-slate-100 shadow-2xl">
-            <div className={`h-1 w-full shrink-0 ${accentBar[portalAccent]}`} />
-            <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-4">
+          <div className="absolute inset-y-0 left-0 flex w-[min(20rem,88vw)] flex-col bg-white text-ink shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-black/10 px-4 py-4">
               {brand ? (
                 <OrgSidebarMark brand={brand} portalAccent={portalAccent} />
               ) : (
-                <BrandLockup variant="light" tagline={portalLabel} />
+                <BrandLockup variant="dark" tagline={portalLabel} />
               )}
               <button
                 type="button"
                 aria-label="Close menu"
                 onClick={() => setMobileNavOpen(false)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-slate-200 ring-1 ring-white/10"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-black/5 text-slate-700 ring-1 ring-black/5"
               >
                 <svg viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
                   <path d="M5.28 4.22a.75.75 0 00-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 101.06 1.06L10 11.06l4.72 4.72a.75.75 0 101.06-1.06L11.06 10l4.72-4.72a.75.75 0 00-1.06-1.06L10 8.94 5.28 4.22z" />
@@ -801,7 +770,7 @@ export function DashboardShell({
                         className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
                           childActive
                             ? accentActive[portalAccent]
-                            : "text-slate-300 hover:bg-white/5 hover:text-white"
+                            : "text-slate-600 hover:bg-black/5 hover:text-ink"
                         }`}
                       >
                         <span className="flex-1 text-left">{group.section}</span>
@@ -819,7 +788,7 @@ export function DashboardShell({
                         </svg>
                       </button>
                       {isOpen ? (
-                        <div className="mt-1 ml-3 space-y-0.5 border-l border-white/10 pl-2">
+                        <div className="mt-1 ml-3 space-y-0.5 border-l border-black/10 pl-2">
                           {group.items.map((item) => renderNavLink(item, true))}
                         </div>
                       ) : null}
@@ -844,7 +813,7 @@ export function DashboardShell({
                 );
               })}
               {userMenuItems.length > 0 ? (
-                <div className="mt-4 border-t border-white/10 pt-3">
+                <div className="mt-4 border-t border-black/10 pt-3">
                   <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
                     Admin menu
                   </p>
@@ -854,9 +823,9 @@ export function DashboardShell({
                 </div>
               ) : null}
             </nav>
-            <div className="shrink-0 border-t border-white/10 p-4">
-              <div className="rounded-xl bg-white/5 p-3 text-center ring-1 ring-white/10">
-                <p className="truncate text-sm font-semibold text-white">
+            <div className="shrink-0 border-t border-black/10 p-4">
+              <div className="rounded-xl bg-black/5 p-3 text-center ring-1 ring-black/5">
+                <p className="truncate text-sm font-semibold text-ink">
                   {displayName}
                 </p>
                 <p className="truncate text-[11px] text-slate-400">{userEmail}</p>
@@ -866,7 +835,7 @@ export function DashboardShell({
                 <button
                   type="button"
                   onClick={() => void signOut()}
-                  className="mt-3 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200"
+                  className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700"
                 >
                   Sign out
                 </button>
@@ -875,6 +844,7 @@ export function DashboardShell({
           </div>
         </div>
       ) : null}
+      <AssistantPanel />
     </div>
   );
 }
@@ -891,12 +861,14 @@ export function PageHeader({
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-3 sm:mb-6 sm:pb-4">
       <div className="min-w-0 flex-1">
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-          {title}
-        </h1>
-        {description ? (
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">{description}</p>
-        ) : null}
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+            {title}
+          </h1>
+          {description ? (
+            <InfoHint label={`About ${title}`}>{description}</InfoHint>
+          ) : null}
+        </div>
       </div>
       {actions ? (
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">

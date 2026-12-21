@@ -2603,6 +2603,7 @@ export function IndividualCertificatesPage() {
               ref={viewFrameRef}
               title={viewCert.title}
               srcDoc={viewCert.html}
+              sandbox="allow-same-origin allow-modals"
               onLoad={() => setViewFrameLoadCount((count) => count + 1)}
               className="min-h-0 w-full flex-1 bg-slate-100"
             />

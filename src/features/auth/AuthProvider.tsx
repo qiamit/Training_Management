@@ -11,6 +11,7 @@ import {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
@@ -18,7 +19,12 @@ import {
 } from "firebase/auth";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import { bootstrapSuperAdminEmails } from "@/lib/firebase/config";
-import { provisionUserProfile } from "@/lib/firebase/auth-provisioning";
+import {
+  clearPendingSignup,
+  loadPendingSignup,
+  provisionUserProfile,
+  savePendingSignup,
+} from "@/lib/firebase/auth-provisioning";
 import type { AppRole, Profile } from "@/lib/firebase/types";
 import {
   effectiveQiMode,
@@ -192,8 +198,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(
     async (email: string, password: string) => {
       try {
-        await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
-        const loadedProfile = await refreshProfile();
+        const cred = await signInWithEmailAndPassword(
+          firebaseAuth,
+          email.trim(),
+          password,
+        );
+        let loadedProfile = await refreshProfile();
+
+        // First sign-in after signup: the profile is created only once the
+        // email is verified.
+        if (!loadedProfile) {
+          const pending = await loadPendingSignup(cred.user.uid);
+          if (pending) {
+            await cred.user.reload();
+            if (!cred.user.emailVerified) {
+              await sendEmailVerification(cred.user).catch(() => {});
+              await firebaseSignOut(firebaseAuth);
+              return {
+                error:
+                  "Please verify your email first. We have sent the verification link again — open it, then sign in.",
+              };
+            }
+            // The security rules read email_verified from the ID token.
+            await cred.user.getIdToken(true);
+            provisioningUidRef.current = cred.user.uid;
+            try {
+              loadedProfile = await provisionUserProfile(
+                cred.user.uid,
+                cred.user.email ?? email.trim(),
+                pending,
+              );
+            } finally {
+              provisioningUidRef.current = null;
+            }
+            await clearPendingSignup(cred.user.uid);
+            setProfile(loadedProfile);
+          }
+        }
         return { profile: loadedProfile };
       } catch (err) {
         return {
@@ -248,11 +289,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email,
           password,
         );
+        // No profile yet: park the details, send the verification link and
+        // sign out. The account is provisioned on the first verified sign-in.
         provisioningUidRef.current = cred.user.uid;
-
-        let createdProfile: Profile;
         try {
-          createdProfile = await provisionUserProfile(cred.user.uid, email, {
+          await savePendingSignup(cred.user.uid, {
             portal,
             full_name: form.fullName ?? "",
             designation: form.designation ?? "",
@@ -271,23 +312,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             pin_code: form.pinCode ?? "",
             state: form.state ?? "",
           });
+          await sendEmailVerification(cred.user);
         } finally {
           provisioningUidRef.current = null;
-        }
-
-        setProfile(createdProfile);
-        setLoading(false);
-
-        if (createdProfile.approval_status === "pending") {
           await firebaseSignOut(firebaseAuth);
           setProfile(null);
-          return {
-            message:
-              "Account created. Your account is pending approval by a super admin.",
-          };
+          setLoading(false);
         }
 
-        return { message: "Account created. You are signed in." };
+        return {
+          message: `Account created. We sent a verification link to ${email}. Open it, then sign in here to finish setting up your account.`,
+        };
       } catch (err) {
         provisioningUidRef.current = null;
         return {
