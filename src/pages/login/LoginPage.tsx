@@ -7,6 +7,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { BrandLockup } from "@/components/brand-mark";
+import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { BRAND } from "@/lib/brand";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
@@ -186,7 +187,7 @@ function QuotePanel({
             {companyName}
           </p>
           <p className="mt-3 text-sm font-semibold tracking-wide text-ink">
-            {side === "left" ? "Professional growth" : "Continuous learning"}
+            {side === "left" ? "Professional Growth" : "Continuous Learning"}
           </p>
           <div className="mt-4 h-px w-12 bg-accent" />
         </div>
@@ -208,7 +209,7 @@ function QuotePanel({
         </div>
 
         <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink-3">
-          Training & compliance
+          Training & Compliance
         </p>
       </div>
     </aside>
@@ -594,6 +595,13 @@ export function LoginPage() {
                         {isTrainerPortal || mode === "login"
                           ? `Welcome Back ${companyName}`
                           : `Join ${companyName}`}
+                        <span className="ml-2 inline-flex align-middle">
+                          <InfoHint label="About this portal">
+                            {isTrainerPortal
+                              ? "Trainer accounts are created by QI admin from the portal."
+                              : `Secure access to ${companyName} training workspace.`}
+                          </InfoHint>
+                        </span>
                       </h1>
                     </div>
                     <span
@@ -621,13 +629,23 @@ export function LoginPage() {
                     }`}
                   >
                     {fields.map((field) => (
-                      <label
+                      <div
                         key={field.name}
                         className={`block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 ${fieldColClass(field)}`}
                       >
-                        {field.label}
+                        <span className="flex items-center gap-1.5">
+                          <label htmlFor={`login-field-${field.name}`}>
+                            {field.label}
+                          </label>
+                          {field.helpText ? (
+                            <InfoHint label={`About ${field.label}`}>
+                              {field.helpText}
+                            </InfoHint>
+                          ) : null}
+                        </span>
                         {field.type === "select" ? (
                           <select
+                            id={`login-field-${field.name}`}
                             required={field.required}
                             value={form[field.name] ?? ""}
                             onChange={(ev) =>
@@ -649,6 +667,7 @@ export function LoginPage() {
                           </select>
                         ) : (
                           <input
+                            id={`login-field-${field.name}`}
                             type={field.type}
                             required={field.required}
                             placeholder={field.placeholder}
@@ -665,12 +684,7 @@ export function LoginPage() {
                             className={`mt-2 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:bg-white focus:ring-4 ${tone.ring}`}
                           />
                         )}
-                        {field.helpText ? (
-                          <span className="mt-1.5 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
-                            {field.helpText}
-                          </span>
-                        ) : null}
-                      </label>
+                      </div>
                     ))}
 
                     {error ? (
@@ -693,8 +707,8 @@ export function LoginPage() {
                           className="text-xs font-medium text-accent-ink hover:text-accent disabled:opacity-60"
                         >
                           {resettingPassword
-                            ? "Sending reset link…"
-                            : "Forgot password?"}
+                            ? "Sending Reset Link…"
+                            : "Forgot Password?"}
                         </button>
                       </div>
                     ) : null}
@@ -768,11 +782,6 @@ export function LoginPage() {
                     </div>
                   </form>
 
-                  <p className="mt-5 text-center text-[11px] leading-5 text-slate-400">
-                    {isTrainerPortal
-                      ? "Trainer accounts are created by QI admin from the portal."
-                      : `Secure access to ${companyName} training workspace`}
-                  </p>
                 </div>
               </div>
 

@@ -423,13 +423,13 @@ export function OrgTrainingPaymentPage() {
                     Persons
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-right">
-                    Per person
+                    Per Person
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-right">
-                    Total payable
+                    Total Payable
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
-                    Payment status
+                    Payment Status
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
                     Action
@@ -501,7 +501,7 @@ export function OrgTrainingPaymentPage() {
                         {canUpdate &&
                         (row.payerState === "awaiting" ||
                           row.payerState === "rejected")
-                          ? "Pay / Submit proof"
+                          ? "Pay / Submit Proof"
                           : "View"}
                       </button>
                     </td>
@@ -560,7 +560,7 @@ export function OrgTrainingPaymentPage() {
                         Email
                       </th>
                       <th className="border-b border-slate-200 px-3 py-2 text-center">
-                        Charges (before tax)
+                        Charges (Before Tax)
                       </th>
                       <th className="border-b border-slate-200 px-3 py-2 text-center">
                         Status
@@ -705,7 +705,7 @@ export function OrgTrainingPaymentPage() {
                         onClick={() => setViewInvoice(activeRow.invoice)}
                         className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
                       >
-                        View / download invoice
+                        View / Download Invoice
                       </button>
                     ) : null}
                   </div>

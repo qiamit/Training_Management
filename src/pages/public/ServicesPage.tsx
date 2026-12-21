@@ -123,7 +123,9 @@ export function ServicesPage() {
   return (
     <PageShell
       eyebrow="Services"
-      title="What we deliver for your laboratory"
+      title="What We Deliver for Your Laboratory"
+      hint="Ten specialized service lines covering annual laboratory training plans, custom SOP sessions, technical test-method coaching, measurement uncertainty workshops, independent internal audits, and audit-ready competence documentation."
+      hintLabel="About our services"
       tabs={SERVICES_TABS}
       active={tab}
       onChange={setTab}
@@ -131,16 +133,9 @@ export function ServicesPage() {
     >
       {/* Services catalogue */}
       <TabPanel id="catalogue" active={tab} fill>
-        <p className="text-sm leading-6 text-ink-2">
-          Ten specialized service lines covering annual laboratory training
-          plans, custom SOP sessions, technical test-method coaching,
-          measurement uncertainty workshops, independent internal audits, and
-          audit-ready competence documentation.
-        </p>
-
         {/* Category Filter Chips */}
         <div
-          className="mt-3 flex flex-wrap gap-2"
+          className="flex flex-wrap gap-2"
           role="group"
           aria-label="Filter services by category"
         >
@@ -219,7 +214,7 @@ export function ServicesPage() {
         <PanelHeading
           className="max-w-2xl"
           eyebrow="Flexible Delivery Formats"
-          title="Choose the mode that fits your lab operations"
+          title="Choose the Mode That Fits Your Lab Operations"
         />
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {DELIVERY_MODES.map((item) => (

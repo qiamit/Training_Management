@@ -158,16 +158,17 @@ export function IndividualPaymentPage() {
 
   return (
     <div>
-      <PageHeader title="Training Payment" />
+      <PageHeader
+        title="Training Payment"
+        description={
+          profile && !selfPays
+            ? "Your training charges are paid by your organization. This page shows their status."
+            : undefined
+        }
+      />
 
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
-      {profile && !selfPays ? (
-        <p className="mb-3 rounded-xl border border-line bg-slate-50 px-4 py-3 text-sm text-ink-2">
-          Your training charges are paid by your organization. This page shows
-          their status.
-        </p>
-      ) : null}
 
       {loading ? (
         <EmptyState message="Loading your training charges…" />
@@ -216,7 +217,7 @@ export function IndividualPaymentPage() {
                         onClick={() => setViewInvoice(row.invoice)}
                         className="rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-semibold text-ink-2 hover:bg-slate-50"
                       >
-                        View invoice
+                        View Invoice
                       </button>
                     ) : null}
                     <button
@@ -228,7 +229,7 @@ export function IndividualPaymentPage() {
                       {expanded
                         ? "Hide"
                         : canSubmit && (state === "awaiting" || state === "rejected")
-                          ? "Pay / Submit proof"
+                          ? "Pay / Submit Proof"
                           : "Details"}
                     </button>
                   </div>

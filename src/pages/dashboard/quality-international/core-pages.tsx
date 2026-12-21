@@ -241,7 +241,7 @@ export function QiOverviewPage() {
               to="/dashboard/quality-international/assign-programmes"
               className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
             >
-              Assign programmes
+              Assign Programmes
             </Link>
           </div>
         }
@@ -253,11 +253,11 @@ export function QiOverviewPage() {
           value={loading ? "…" : stats.individuals}
         />
         <StatCard
-          label="Published programmes"
+          label="Published Programmes"
           value={loading ? "…" : stats.programmes}
         />
         <StatCard
-          label="Active sessions"
+          label="Active Sessions"
           value={loading ? "…" : stats.sessions}
         />
         <StatCard
@@ -265,15 +265,15 @@ export function QiOverviewPage() {
           value={loading ? "…" : stats.enrollments}
         />
         <StatCard
-          label="Pending approvals"
+          label="Pending Approvals"
           value={loading ? "…" : stats.pending}
         />
         <StatCard
-          label="Open requests"
+          label="Open Requests"
           value={loading ? "…" : stats.requests}
         />
         <StatCard
-          label="Paid revenue"
+          label="Paid Revenue"
           value={loading ? "…" : inr(stats.revenuePaid)}
         />
       </div>
@@ -281,7 +281,7 @@ export function QiOverviewPage() {
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <Panel>
           <h2 className="text-sm font-semibold text-slate-900">
-            Upcoming sessions
+            Upcoming Sessions
           </h2>
           {upcoming.length === 0 ? (
             <EmptyState message="No upcoming sessions. Assign a programme and send invitations to schedule delivery." />
@@ -306,13 +306,13 @@ export function QiOverviewPage() {
         <Panel>
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              Pending training requests
+              Pending Training Requests
             </h2>
             <Link
               to="/dashboard/quality-international/training-requests"
               className="text-xs font-semibold text-indigo-600"
             >
-              View all
+              View All
             </Link>
           </div>
           {requests.length === 0 ? (
@@ -1017,7 +1017,7 @@ export function QiOrganizationsPage() {
                   to={`/dashboard/quality-international/org-workspace/${viewOrg.id}/programme-request`}
                   className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                 >
-                  Open full dashboard
+                  Open Full Dashboard
                 </Link>
                 <button
                   type="button"
@@ -3115,7 +3115,7 @@ export function QiAssignProgrammesPage() {
                       onClick={clearFilters}
                       className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
                     >
-                      Clear filters
+                      Clear Filters
                     </button>
                   ) : null}
                 </div>
@@ -3325,8 +3325,8 @@ export function QiAssignProgrammesPage() {
                                 return (
                                   <span className="text-xs text-slate-400">
                                     {row.session_id
-                                      ? "No link"
-                                      : "Not scheduled"}
+                                      ? "No Link"
+                                      : "Not Scheduled"}
                                   </span>
                                 );
                               }
@@ -3602,7 +3602,7 @@ export function QiAssignProgrammesPage() {
                               <option value="link_sent">Link Sent</option>
                               {status === "submitted" ? (
                                 <option value="submitted" disabled>
-                                  Proof submitted
+                                  Proof Submitted
                                 </option>
                               ) : null}
                               <option value="paid">Paid</option>
@@ -3631,7 +3631,7 @@ export function QiAssignProgrammesPage() {
                                     }
                                     className="font-semibold text-indigo-700 underline"
                                   >
-                                    View proof file
+                                    View Proof File
                                   </button>
                                 ) : (
                                   <div className="text-slate-400">No file attached</div>
@@ -3646,7 +3646,7 @@ export function QiAssignProgrammesPage() {
                                   onClick={() => void updatePaymentStatus(p.id, "paid")}
                                   className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                 >
-                                  {busy ? "…" : "Verify & mark paid"}
+                                  {busy ? "…" : "Verify & Mark Paid"}
                                 </button>
                                 <button
                                   type="button"
@@ -3743,19 +3743,19 @@ export function QiAssignProgrammesPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Total persons</dt>
+                    <dt className="text-slate-500">Total Persons</dt>
                     <dd className="font-semibold text-slate-900">
                       {paymentLinkDraft.participantIds.length}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Per person</dt>
+                    <dt className="text-slate-500">Per Person</dt>
                     <dd className="font-medium text-slate-900">
                       {inr(paymentLinkDraft.perPersonCents)}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3 border-t border-slate-200 pt-2">
-                    <dt className="font-semibold text-slate-700">Total amount</dt>
+                    <dt className="font-semibold text-slate-700">Total Amount</dt>
                     <dd className="text-base font-bold text-indigo-700">
                       {inr(paymentLinkDraft.totalCents)}
                     </dd>
@@ -3800,7 +3800,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="mt-4 rounded-xl border border-slate-200 p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Bank details
+                Bank Details
               </p>
               {paymentLinkDraft.bank &&
               (paymentLinkDraft.bank.bank_name ||
@@ -3814,13 +3814,13 @@ export function QiAssignProgrammesPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500">Account name</dt>
+                    <dt className="text-xs text-slate-500">Account Name</dt>
                     <dd className="font-medium text-slate-900">
                       {paymentLinkDraft.bank.bank_account_name || "—"}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500">Account number</dt>
+                    <dt className="text-xs text-slate-500">Account Number</dt>
                     <dd className="font-medium text-slate-900">
                       {paymentLinkDraft.bank.bank_account_number || "—"}
                     </dd>
@@ -3924,7 +3924,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold text-slate-600">
-                Meeting platform *
+                Meeting Platform *
                 <select
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={inviteForm.platform}
@@ -3943,7 +3943,7 @@ export function QiAssignProgrammesPage() {
                 </select>
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Meeting link *
+                Meeting Link *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   placeholder="https://..."
@@ -3960,7 +3960,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <label className="text-xs font-semibold text-slate-600">
-                Meeting password
+                Meeting Password
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   placeholder="Optional — Zoom / Teams passcode"
@@ -3974,7 +3974,7 @@ export function QiAssignProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Training date *
+                Training Date *
                 <input
                   type="date"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -3988,7 +3988,7 @@ export function QiAssignProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Training time *
+                Training Time *
                 <input
                   type="time"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -4016,8 +4016,8 @@ export function QiAssignProgrammesPage() {
                 >
                   {inviteParticipants.length > 0 &&
                   inviteSelectedIds.length === inviteParticipants.length
-                    ? "Clear all"
-                    : "Select all"}
+                    ? "Clear All"
+                    : "Select All"}
                 </button>
               </div>
               {inviteLoadingPeople ? (
@@ -4160,7 +4160,7 @@ export function QiAssignProgrammesPage() {
                             }}
                             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                           >
-                            Use default template
+                            Use Default Template
                           </button>
                         ) : null}
                         <button
@@ -4193,12 +4193,12 @@ export function QiAssignProgrammesPage() {
                           <option value="professional">Professional</option>
                           <option value="friendly">Friendly</option>
                           <option value="formal">Formal</option>
-                          <option value="warm">Warm &amp; encouraging</option>
+                          <option value="warm">Warm &amp; Encouraging</option>
                           <option value="concise">Concise</option>
                         </select>
                       </label>
                       <label className="text-xs font-semibold text-slate-600">
-                        Message type
+                        Message Type
                         <select
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                           value={inviteDraftAi.messageType}
@@ -4211,7 +4211,7 @@ export function QiAssignProgrammesPage() {
                         >
                           <option value="invitation">Invitation</option>
                           <option value="reminder">Reminder</option>
-                          <option value="reschedule">Reschedule notice</option>
+                          <option value="reschedule">Reschedule Notice</option>
                           <option value="confirmation">Confirmation</option>
                         </select>
                       </label>
@@ -4250,7 +4250,7 @@ export function QiAssignProgrammesPage() {
                         </select>
                       </label>
                       <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
-                        Extra instructions
+                        Extra Instructions
                         <textarea
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                           rows={2}
@@ -4552,8 +4552,8 @@ export function QiAssignProgrammesPage() {
                 filteredAssignCandidates.every((p) =>
                   pickerDraftIds.includes(p.id),
                 )
-                  ? "Clear visible"
-                  : "Select visible"}
+                  ? "Clear Visible"
+                  : "Select Visible"}
               </button>
             </div>
 
@@ -4664,7 +4664,7 @@ export function QiAssignProgrammesPage() {
                   id="confirm-delete-assigned-title"
                   className="text-lg font-semibold text-slate-900"
                 >
-                  Delete assigned training?
+                  Delete Assigned Training?
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
                   "{confirmDeleteRow.programme_title}" will be permanently
@@ -5134,8 +5134,11 @@ export function QiIndividualsPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <p className="text-xs font-semibold text-slate-600">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   Individual Photo
+                  <InfoHint label="About the individual photo">
+                    JPG/PNG up to 5 MB. Shown on the individuals table.
+                  </InfoHint>
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-4">
                   <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-50">
@@ -5158,9 +5161,6 @@ export function QiIndividualsPage() {
                         onPhotoSelected(e.target.files?.[0] ?? null)
                       }
                     />
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      JPG/PNG up to 5 MB. Shown on the individuals table.
-                    </p>
                     {photoPreview ? (
                       <button
                         type="button"
@@ -5170,7 +5170,7 @@ export function QiIndividualsPage() {
                           updateForm("photoUrl", "");
                         }}
                       >
-                        Remove photo
+                        Remove Photo
                       </button>
                     ) : null}
                   </div>
@@ -6455,14 +6455,14 @@ export function QiCompanySettingsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 Company Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                PNG or JPG, shown in the QI portal sidebar and top bar.
+                <InfoHint label="About the company logo">
+                  PNG or JPG, shown in the QI portal sidebar and top bar.
+                </InfoHint>
               </p>
               <label className="mt-2 inline-flex cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                {uploadingLogo ? "Uploading…" : "Upload logo"}
+                {uploadingLogo ? "Uploading…" : "Upload Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -6634,7 +6634,7 @@ export function QiCompanySettingsPage() {
                         />
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
-                        Display name
+                        Display Name
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Provider
@@ -6805,7 +6805,7 @@ export function QiCompanySettingsPage() {
 
             <div className="grid gap-3">
               <label className="text-xs font-semibold text-slate-600">
-                Display name *
+                Display Name *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiProviderForm.displayName}
@@ -6872,7 +6872,7 @@ export function QiCompanySettingsPage() {
                           {model}
                         </option>
                       ))}
-                      <option value="__custom__">Custom model…</option>
+                      <option value="__custom__">Custom Model…</option>
                     </select>
                     {!modelChoicesFor(aiProviderForm.provider).includes(
                       aiProviderForm.modelName,
@@ -6984,10 +6984,10 @@ export function QiCompanySettingsPage() {
                         />
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
-                        Skill name
+                        Skill Name
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        Skill key
+                        Skill Key
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Description
@@ -7153,7 +7153,7 @@ export function QiCompanySettingsPage() {
 
             <div className="grid gap-3">
               <label className="text-xs font-semibold text-slate-600">
-                Skill name *
+                Skill Name *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiSkillForm.skillName}
@@ -7173,7 +7173,7 @@ export function QiCompanySettingsPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Skill key *
+                Skill Key *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiSkillForm.skillKey}
@@ -7201,7 +7201,7 @@ export function QiCompanySettingsPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Skill prompt *
+                Skill Prompt *
                 <textarea
                   rows={6}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -7261,14 +7261,14 @@ export function QiCompanySettingsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 Letterhead Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Used on certificates, invoices, and official letters.
+                <InfoHint label="About the letterhead logo">
+                  Used on certificates, invoices, and official letters.
+                </InfoHint>
               </p>
               <label className="mt-2 inline-flex cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                {uploadingLetterhead ? "Uploading…" : "Upload letterhead logo"}
+                {uploadingLetterhead ? "Uploading…" : "Upload Letterhead Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -7370,10 +7370,15 @@ export function QiCompanySettingsPage() {
                 })
               }
             />
-            Show GST number on letterhead
+            Show GST Number on Letterhead
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Letterhead Primary Color
+            <span className="inline-flex items-center gap-1.5">
+              Letterhead Primary Color
+              <InfoHint label="About the letterhead primary color">
+                Header band and headings on certificates.
+              </InfoHint>
+            </span>
             <div className="mt-1 flex items-center gap-2">
               <input
                 type="color"
@@ -7397,12 +7402,14 @@ export function QiCompanySettingsPage() {
                 }
               />
             </div>
-            <span className="mt-1 block font-normal text-slate-500">
-              Header band and headings on certificates.
-            </span>
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Letterhead Accent Color
+            <span className="inline-flex items-center gap-1.5">
+              Letterhead Accent Color
+              <InfoHint label="About the letterhead accent color">
+                Borders, rules, and seal highlights on certificates.
+              </InfoHint>
+            </span>
             <div className="mt-1 flex items-center gap-2">
               <input
                 type="color"
@@ -7426,9 +7433,6 @@ export function QiCompanySettingsPage() {
                 }
               />
             </div>
-            <span className="mt-1 block font-normal text-slate-500">
-              Borders, rules, and seal highlights on certificates.
-            </span>
           </label>
           <button
             type="button"
@@ -7557,7 +7561,7 @@ export function QiCompanySettingsPage() {
               </label>
 
               <label className="text-xs font-semibold text-slate-700">
-                Legal name (as on GST registration)
+                Legal Name (as on GST Registration)
                 <input
                   className={field}
                   value={org.name}
@@ -7605,7 +7609,7 @@ export function QiCompanySettingsPage() {
                     });
                   }}
                 >
-                  <option value="">Select state…</option>
+                  <option value="">Select State…</option>
                   {GST_STATES.map((st) => (
                     <option key={st.code} value={st.code}>
                       {st.code} — {st.name}
@@ -7617,7 +7621,7 @@ export function QiCompanySettingsPage() {
                 </span>
               </label>
               <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
-                Registered address
+                Registered Address
                 <textarea
                   className={field}
                   rows={2}
@@ -7634,7 +7638,7 @@ export function QiCompanySettingsPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-700">
-                PIN code
+                PIN Code
                 <input
                   className={field}
                   value={org.pin_code ?? ""}
@@ -7643,7 +7647,7 @@ export function QiCompanySettingsPage() {
               </label>
               <label className="text-xs font-semibold text-slate-700">
                 <span className="inline-flex items-center gap-1.5">
-                  SAC code
+                  SAC Code
                   <InfoHint label="About the SAC code">
                     Default 999293 (commercial training and coaching). Confirm
                     the correct SAC with your accountant.
@@ -7664,7 +7668,7 @@ export function QiCompanySettingsPage() {
               </label>
               <label className="text-xs font-semibold text-slate-700">
                 <span className="inline-flex items-center gap-1.5">
-                  Default GST rate (%)
+                  Default GST Rate (%)
                   <InfoHint label="How the rate is split">
                     Split as CGST + SGST (half each) for a buyer in{" "}
                     {cfg.supplier.state || "your state"}, IGST otherwise.
@@ -7689,7 +7693,7 @@ export function QiCompanySettingsPage() {
               </label>
               <label className="text-xs font-semibold text-slate-700">
                 <span className="inline-flex items-center gap-1.5">
-                  Invoice number prefix
+                  Invoice Number Prefix
                   <InfoHint label="About invoice numbering">
                     Numbers restart at 0001 every 1 April (Indian financial
                     year) and are never reused, even when an invoice is voided.
@@ -7815,7 +7819,7 @@ export function QiCompanySettingsPage() {
             >
               <option value="dark">Dark</option>
               <option value="light">Light</option>
-              <option value="brand">Brand colored</option>
+              <option value="brand">Brand Colored</option>
             </select>
           </label>
           <button

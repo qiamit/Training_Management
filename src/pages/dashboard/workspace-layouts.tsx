@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useParams } from "react-router-dom";
 import { DashboardShell } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import {
   WorkspacePreviewProvider,
@@ -73,14 +74,16 @@ function PreviewBanner({
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-          QI preview — view only
-        </p>
+        <div className="flex items-center gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
+            QI Preview — View Only
+          </p>
+          <InfoHint label="About QI preview">
+            Super Administrator, QI Staff &amp; Trainer can view this dashboard
+            but cannot edit or delete.
+          </InfoHint>
+        </div>
         <p className="text-sm font-semibold text-indigo-950">{label}</p>
-        <p className="mt-0.5 text-xs text-indigo-800/80">
-          Super Administrator, QI Staff &amp; Trainer can view this dashboard
-          but cannot edit or delete.
-        </p>
       </div>
       <Link
         to={backTo}
@@ -259,7 +262,7 @@ export function QiIndividualWorkspaceLayout() {
         brand={{
           name: learnerName,
           logoUrl: null,
-          subtitle: "Individual preview",
+          subtitle: "Individual Preview",
           markMode: "person",
         }}
         workspaceTitle={learnerName}

@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { InfoHint } from "@/components/info-hint";
 import { BRAND, brandMapsUrl } from "@/lib/brand";
 import { PageShell, PanelHeading, TabPanel } from "./PageTabs";
 import { usePageTab } from "./page-tabs-hooks";
@@ -58,7 +59,7 @@ export function HomePage() {
             {BRAND.legalName}
           </span>
           <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-ink sm:text-5xl">
-            Train for standards. Prove competence. Stay audit-ready.
+            Train for Standards. Prove Competence. Stay Audit-Ready.
           </h1>
           <p className="mx-auto mt-4 max-w-3xl text-base leading-7 text-ink-2">
             India&apos;s dedicated laboratory compliance &amp; technical training
@@ -113,7 +114,8 @@ export function HomePage() {
         <PanelHeading
           className="mx-auto max-w-3xl text-center"
           eyebrow="Managed Training Lifecycle"
-          title="From annual training plan to audit-ready evidence"
+          title="From Annual Training Plan to Audit-Ready Evidence"
+          hintLabel="About the training lifecycle"
         >
           QICTPL manages the complete competence-development cycle for your
           laboratory — planning requirements, coordinating expert delivery,
@@ -148,7 +150,8 @@ export function HomePage() {
           <PanelHeading
             className="max-w-2xl"
             eyebrow="What We Deliver"
-            title={<>Specialized training, internal audits &amp; QMS coaching</>}
+            title={<>Specialized Training, Internal Audits &amp; QMS Coaching</>}
+            hintLabel="About our services"
           >
             Every service is built specifically for testing, calibration, PT,
             and industrial QC laboratories.
@@ -199,7 +202,8 @@ export function HomePage() {
         <PanelHeading
           className="max-w-3xl"
           eyebrow="Standards Coverage"
-          title="Aligned to global accreditation frameworks"
+          title="Aligned to Global Accreditation Frameworks"
+          hintLabel="About standards coverage"
         >
           Our training curricula, internal audit checklists, and competence
           evaluations map clause-by-clause to international standards.
@@ -219,7 +223,7 @@ export function HomePage() {
           to="/standards"
           className="mt-5 inline-flex w-fit text-sm font-bold text-accent hover:text-accent-hover"
         >
-          Read full Standards &amp; Audit Readiness guide →
+          Read the Full Standards &amp; Audit Readiness Guide →
         </Link>
       </TabPanel>
 
@@ -228,7 +232,8 @@ export function HomePage() {
         <PanelHeading
           className="max-w-3xl"
           eyebrow="Who We Serve"
-          title={<>Built for laboratories, plants &amp; QA teams</>}
+          title={<>Built for Laboratories, Plants &amp; QA Teams</>}
+          hintLabel="About who we serve"
         >
           Whether you operate an accredited testing facility, calibration lab,
           PT scheme, or industrial plant QC lab, QICTPL scales to your team.
@@ -251,7 +256,8 @@ export function HomePage() {
         <PanelHeading
           className="mx-auto max-w-3xl text-center"
           eyebrow="Digital Training Platform"
-          title="One unified platform for every stakeholder"
+          title="One Unified Platform for Every Stakeholder"
+          hintLabel="About the portals"
         >
           Sign in to your role-based workspace to manage training plans, join
           sessions, submit evaluations, and download certificates.
@@ -285,7 +291,7 @@ export function HomePage() {
             to="/portals"
             className="text-sm font-semibold text-accent hover:text-accent-hover"
           >
-            Learn how each portal works &amp; view FAQs →
+            Learn How Each Portal Works &amp; View FAQs →
           </Link>
         </div>
       </TabPanel>
@@ -298,13 +304,15 @@ export function HomePage() {
               Ready for Your Next Assessment?
             </p>
             <h2 className="mt-1.5 text-2xl font-extrabold text-ink">
-              Plan your laboratory&apos;s annual training or internal audit with
+              Plan Your Laboratory&apos;s Annual Training or Internal Audit with
               QICTPL
+              <span className="ml-2 inline-flex align-middle">
+                <InfoHint label="About our office">
+                  Headquartered at Siltara Industrial Area, Raipur — delivering
+                  online &amp; on-site across India.
+                </InfoHint>
+              </span>
             </h2>
-            <p className="mt-2 text-sm text-ink-2">
-              Headquartered at Siltara Industrial Area, Raipur — delivering
-              online &amp; on-site across India.
-            </p>
           </div>
           <div className="flex shrink-0 flex-wrap justify-center gap-3">
             <Link

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { InfoHint } from "@/components/info-hint";
 import {
   BRAND,
   brandMapsEmbedUrl,
@@ -69,6 +70,8 @@ export function ContactPage() {
     <PageShell
       eyebrow="Contact Us"
       title="Connect with Quality International"
+      hint="Reach out for annual laboratory training proposals, custom SOP workshops, ISO/IEC 17025 or 17043 internal audits, or portal onboarding assistance."
+      hintLabel="About contacting us"
       tabs={CONTACT_TABS}
       active={tab}
       onChange={setTab}
@@ -76,23 +79,19 @@ export function ContactPage() {
     >
       {/* Quick Training / Audit Enquiry Form */}
       <TabPanel id="enquiry" active={tab} alt center>
-        <p className="max-w-5xl text-sm leading-6 text-ink-2">
-          Reach out for annual laboratory training proposals, custom SOP
-          workshops, ISO/IEC 17025 or 17043 internal audits, or portal
-          onboarding assistance.
-        </p>
-
-        <div className="mt-3 rounded-2xl border border-line bg-white p-5">
+        <div className="rounded-2xl border border-line bg-white p-5">
           <p className="text-xs font-bold uppercase tracking-wider text-accent">
             Request a Proposal
           </p>
-          <h2 className="mt-1 text-xl font-extrabold text-ink">
-            Training or Internal Audit Enquiry
-          </h2>
-          <p className="mt-1 text-sm text-ink-2">
-            Share your requirements below and send directly via Email or
-            WhatsApp for a fast response from our team.
-          </p>
+          <div className="mt-1 flex items-center gap-2">
+            <h2 className="text-xl font-extrabold text-ink">
+              Training or Internal Audit Enquiry
+            </h2>
+            <InfoHint label="About the enquiry form">
+              Share your requirements below and send directly via Email or
+              WhatsApp for a fast response from our team.
+            </InfoHint>
+          </div>
 
           <form
             onSubmit={onEmailSubmit}
@@ -190,8 +189,8 @@ export function ContactPage() {
 
             <label className="block text-sm sm:col-span-2 lg:col-span-4">
               <span className={LABEL_CLASS}>
-                Additional Requirements (Team size, preferred dates, test
-                methods)
+                Additional Requirements (Team Size, Preferred Dates, Test
+                Methods)
               </span>
               <textarea
                 rows={3}

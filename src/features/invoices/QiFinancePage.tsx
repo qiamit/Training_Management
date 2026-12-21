@@ -337,10 +337,10 @@ export function QiFinancePage() {
 
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <StatCard label="Paid (incl. GST)" value={formatInr(totalPaid)} />
-        <StatCard label="GST in paid invoices" value={formatInr(gstPaid)} />
-        <StatCard label="Invoices issued" value={rows.length} />
+        <StatCard label="GST in Paid Invoices" value={formatInr(gstPaid)} />
+        <StatCard label="Invoices Issued" value={rows.length} />
         <StatCard
-          label="Unpaid (draft / sent)"
+          label="Unpaid (Draft / Sent)"
           value={live.filter((r) => r.status !== "paid").length}
         />
       </div>
@@ -360,7 +360,7 @@ export function QiFinancePage() {
                   <th className="border border-line px-3 py-2.5 text-left">Invoice No.</th>
                   <th className="border border-line px-3 py-2.5 text-left">Date</th>
                   <th className="border border-line px-3 py-2.5 text-left">Buyer</th>
-                  <th className="border border-line px-3 py-2.5 text-right">Taxable value</th>
+                  <th className="border border-line px-3 py-2.5 text-right">Taxable Value</th>
                   <th className="border border-line px-3 py-2.5 text-right">GST</th>
                   <th className="border border-line px-3 py-2.5 text-right">Total</th>
                   <th className="border border-line px-3 py-2.5 text-center">Status</th>
@@ -617,7 +617,7 @@ export function QiFinancePage() {
         >
           <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
             <h2 id="void-invoice-title" className="text-lg font-semibold text-ink">
-              Void invoice {voiding.invoice_number}?
+              Void Invoice {voiding.invoice_number}?
             </h2>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-2">
               <li>
@@ -696,7 +696,7 @@ export function QiFinancePage() {
                 onClick={() => void confirmVoid()}
                 className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {voidBusy ? "Voiding…" : "Void invoice"}
+                {voidBusy ? "Voiding…" : "Void Invoice"}
               </button>
             </div>
           </div>

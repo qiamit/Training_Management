@@ -38,7 +38,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
           Your account is pending approval by a super admin.
         </p>
         <a href="/" className="text-sm text-indigo-600 underline">
-          Back to home
+          Back to Home
         </a>
       </div>
     );
@@ -50,7 +50,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
           Your account was rejected. Contact Quality International.
         </p>
         <a href="/" className="text-sm text-indigo-600 underline">
-          Back to home
+          Back to Home
         </a>
       </div>
     );
@@ -62,7 +62,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
           Your account is inactive.
         </p>
         <a href="/" className="text-sm text-indigo-600 underline">
-          Back to home
+          Back to Home
         </a>
       </div>
     );
@@ -91,7 +91,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
         <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-100 px-4 text-center">
           <p className="text-sm font-medium text-slate-800">{err}</p>
           <a href="/" className="text-sm text-indigo-600 underline">
-            Back to home
+            Back to Home
           </a>
         </div>
       );

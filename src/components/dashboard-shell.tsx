@@ -537,7 +537,7 @@ export function DashboardShell({
                           type="button"
                           aria-expanded={userMenuOpen}
                           aria-haspopup="menu"
-                          title="Settings menu"
+                          title="Settings Menu"
                           onClick={() => setUserMenuOpen((open) => !open)}
                           className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition ${
                             userMenuOpen || userMenuActive
@@ -565,7 +565,7 @@ export function DashboardShell({
                             className="absolute bottom-full left-0 z-40 mb-2 w-56 overflow-hidden rounded-xl border border-black/10 bg-white shadow-xl shadow-black/10"
                           >
                             <p className="border-b border-black/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                              Admin menu
+                              Admin Menu
                             </p>
                             {userMenuItems.map((item) => {
                               const isActive = itemIsActive(
@@ -627,7 +627,7 @@ export function DashboardShell({
                     onClick={() => void signOut()}
                     className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-black/10"
                   >
-                    Sign out
+                    Sign Out
                   </button>
                 </div>
               </div>
@@ -697,7 +697,7 @@ export function DashboardShell({
                   onClick={() => void signOut()}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:px-3"
                 >
-                  Sign out
+                  Sign Out
                 </button>
               </div>
             </div>
@@ -815,7 +815,7 @@ export function DashboardShell({
               {userMenuItems.length > 0 ? (
                 <div className="mt-4 border-t border-black/10 pt-3">
                   <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                    Admin menu
+                    Admin Menu
                   </p>
                   <div className="space-y-1">
                     {userMenuItems.map((item) => renderNavLink(item))}
@@ -837,7 +837,7 @@ export function DashboardShell({
                   onClick={() => void signOut()}
                   className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700"
                 >
-                  Sign out
+                  Sign Out
                 </button>
               </div>
             </div>

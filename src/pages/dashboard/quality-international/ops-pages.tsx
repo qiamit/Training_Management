@@ -72,7 +72,7 @@ function HtmlPreviewFrame({
           rel="noreferrer"
           className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
         >
-          Open externally
+          Open Externally
         </a>
       </div>
     );
@@ -1433,13 +1433,13 @@ export function QiProgrammesPage() {
                           ← Back
                         </button>
                         <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-10 text-center hover:bg-slate-100">
-                          <span className="text-sm font-semibold text-slate-800">
+                          <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800">
                             {uploadingMatterFile
                               ? "Uploading…"
-                              : "Choose a file to upload"}
-                          </span>
-                          <span className="mt-1 text-xs text-slate-500">
-                            PDF, Word, Excel, PowerPoint, images, zip, and more
+                              : "Choose a File to Upload"}
+                            <InfoHint label="Supported file types">
+                              PDF, Word, Excel, PowerPoint, images, zip, and more.
+                            </InfoHint>
                           </span>
                           <input
                             type="file"
@@ -1465,7 +1465,7 @@ export function QiProgrammesPage() {
                           ← Back
                         </button>
                         <label className="block text-xs font-semibold text-slate-600">
-                          Title (optional)
+                          Title (Optional)
                           <input
                             value={sourceTitle}
                             onChange={(e) => setSourceTitle(e.target.value)}
@@ -1513,7 +1513,7 @@ export function QiProgrammesPage() {
                             }
                             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                           >
-                            {savingSource ? "Saving…" : "Add source"}
+                            {savingSource ? "Saving…" : "Add Source"}
                           </button>
                         </div>
                       </div>
@@ -1529,7 +1529,7 @@ export function QiProgrammesPage() {
                           ← Back
                         </button>
                         <label className="block text-xs font-semibold text-slate-600">
-                          Title (optional)
+                          Title (Optional)
                           <input
                             value={sourceTitle}
                             onChange={(e) => setSourceTitle(e.target.value)}
@@ -1562,7 +1562,7 @@ export function QiProgrammesPage() {
                             onClick={() => void saveTextSource()}
                             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                           >
-                            {savingSource ? "Saving…" : "Add text"}
+                            {savingSource ? "Saving…" : "Add Text"}
                           </button>
                         </div>
                       </div>
@@ -1975,7 +1975,7 @@ export function QiProgrammesPage() {
                             </label>
 
                             <label className="text-xs font-semibold text-slate-600">
-                              Answer format on sheet
+                              Answer Format on Sheet
                               <select
                                 value={aiForm.answerFormat}
                                 onChange={(e) =>
@@ -2058,8 +2058,8 @@ export function QiProgrammesPage() {
                                 ids.every((id) =>
                                   aiSelectedSourceIds.includes(id),
                                 )
-                                  ? "Clear all"
-                                  : "Select all"}
+                                  ? "Clear All"
+                                  : "Select All"}
                               </button>
                             );
                           })()}
@@ -2103,7 +2103,7 @@ export function QiProgrammesPage() {
                     ) : null}
 
                     <label className="mt-3 block text-xs font-semibold text-slate-600">
-                      Extra notes (optional)
+                      Extra Notes (Optional)
                       <textarea
                         rows={2}
                         value={aiForm.notes}
@@ -2168,7 +2168,7 @@ export function QiProgrammesPage() {
                       <p className="mb-3 text-sm text-red-600">{error}</p>
                     ) : null}
                     <label className="block text-xs font-semibold text-slate-600">
-                      Source name
+                      Source Name
                       <input
                         type="text"
                         value={renameValue}
@@ -2195,7 +2195,7 @@ export function QiProgrammesPage() {
                         onClick={() => void saveRenameMatterAsset()}
                         className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
                       >
-                        {savingRename ? "Saving…" : "Save name"}
+                        {savingRename ? "Saving…" : "Save Name"}
                       </button>
                     </div>
                   </div>
@@ -2353,18 +2353,31 @@ export function QiProgrammesPage() {
                           {sourceTypeEmoji(getAssetSourceType(previewAsset))}{" "}
                           {previewAsset.file_name}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="flex items-center gap-1.5 text-xs text-slate-500">
                           {getAssetSourceType(previewAsset) === "youtube"
                             ? "YouTube preview"
                             : getAssetSourceType(previewAsset) === "website"
                               ? "Website preview"
                               : isHtmlAsset(previewAsset)
                                 ? previewAsset.category === "question_paper"
-                                  ? "In-app question paper — scroll, download, or print"
+                                  ? "In-app question paper"
                                   : previewAsset.category === "presentation"
-                                    ? "Slide preview — use AI Improve / Recreate on each slide"
+                                    ? "Slide preview"
                                     : "In-app preview"
                                 : "In-app preview"}
+                          {isHtmlAsset(previewAsset) &&
+                          getAssetSourceType(previewAsset) !== "youtube" &&
+                          getAssetSourceType(previewAsset) !== "website" ? (
+                            previewAsset.category === "question_paper" ? (
+                              <InfoHint label="About this preview">
+                                Scroll, download, or print the question paper here.
+                              </InfoHint>
+                            ) : previewAsset.category === "presentation" ? (
+                              <InfoHint label="About this preview">
+                                Use AI Improve / Recreate on each slide.
+                              </InfoHint>
+                            ) : null
+                          ) : null}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -2413,7 +2426,7 @@ export function QiProgrammesPage() {
                                 rel="noreferrer"
                                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                               >
-                                Open externally
+                                Open Externally
                               </a>
                             </div>
                           );
@@ -2439,7 +2452,7 @@ export function QiProgrammesPage() {
                                 rel="noreferrer"
                                 className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                               >
-                                Open externally
+                                Open Externally
                               </a>
                             </div>
                           );
@@ -2509,18 +2522,18 @@ export function QiProgrammesPage() {
         >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-3">
-              <div>
+              <div className="flex items-center gap-2">
                 <h2
                   id="add-programme-title"
                   className="text-lg font-semibold text-slate-900"
                 >
                   {editingProgrammeId ? "Edit Programme" : "Add Programme"}
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
+                <InfoHint label="About this form">
                   {editingProgrammeId
                     ? "Update programme details for organizations and individuals."
                     : "Create a programme for organizations and individuals."}
-                </p>
+                </InfoHint>
               </div>
               <button
                 type="button"
@@ -2573,7 +2586,7 @@ export function QiProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Duration (hours)
+                Duration (Hours)
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={form.duration_hours}
@@ -2593,7 +2606,7 @@ export function QiProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Delivery mode
+                Delivery Mode
                 <select
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={form.delivery_mode}
@@ -2632,8 +2645,8 @@ export function QiProgrammesPage() {
                     ? "Saving…"
                     : "Publishing…"
                   : editingProgrammeId
-                    ? "Save changes"
-                    : "Publish programme"}
+                    ? "Save Changes"
+                    : "Publish Programme"}
               </button>
             </div>
           </div>
@@ -2642,12 +2655,14 @@ export function QiProgrammesPage() {
 
       {pendingSubmissions.length > 0 ? (
         <Panel className="mb-4 border-amber-200 bg-amber-50/60">
-          <h2 className="text-sm font-semibold text-amber-900">
-            Pending submissions ({pendingSubmissions.length})
-          </h2>
-          <p className="mt-1 text-xs text-amber-800">
-            Review and click Go Live to publish these programmes for booking.
-          </p>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-amber-900">
+              Pending Submissions ({pendingSubmissions.length})
+            </h2>
+            <InfoHint label="About pending submissions">
+              Review and click Go Live to publish these programmes for booking.
+            </InfoHint>
+          </div>
           <div className="mt-3 grid gap-2">
             {pendingSubmissions.map((p) => (
               <div
@@ -3044,7 +3059,7 @@ export function QiSessionsPage() {
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
 
       <Panel className="mb-4 grid gap-2 sm:grid-cols-2">
-        <h2 className="sm:col-span-2 text-sm font-semibold">Create session</h2>
+        <h2 className="sm:col-span-2 text-sm font-semibold">Create Session</h2>
         <label className="text-xs font-semibold">
           Programme
           <select
@@ -3071,7 +3086,7 @@ export function QiSessionsPage() {
           </select>
         </label>
         <label className="text-xs font-semibold">
-          Session title
+          Session Title
           <input
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
             value={form.title}
@@ -3099,7 +3114,12 @@ export function QiSessionsPage() {
           />
         </label>
         <label className="text-xs font-semibold">
-          Organization (optional — auto-enrolls employees)
+          <span className="inline-flex items-center gap-1.5">
+            Organization (Optional)
+            <InfoHint label="About organization">
+              Choosing an organization auto-enrolls its employees in this session.
+            </InfoHint>
+          </span>
           <select
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
             value={form.org_id}
@@ -3131,7 +3151,7 @@ export function QiSessionsPage() {
           </select>
         </label>
         <label className="text-xs font-semibold">
-          Location / meeting link
+          Location / Meeting Link
           <input
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
             value={form.location}
@@ -3163,7 +3183,7 @@ export function QiSessionsPage() {
           </select>
         </label>
         <label className="text-xs font-semibold">
-          Assessment title
+          Assessment Title
           <input
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
             value={form.assessment_title}
@@ -3177,13 +3197,13 @@ export function QiSessionsPage() {
           onClick={() => void createSession()}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:col-span-2 sm:w-fit"
         >
-          Create session
+          Create Session
         </button>
       </Panel>
 
       <Panel className="mb-6 grid gap-2 sm:grid-cols-3">
         <h2 className="sm:col-span-3 text-sm font-semibold">
-          Enroll learner / issue certificates
+          Enroll Learner / Issue Certificates
         </h2>
         <select
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3222,7 +3242,7 @@ export function QiSessionsPage() {
             onClick={() => void issueCertsForSession()}
             className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
           >
-            Issue certificates
+            Issue Certificates
           </button>
         </div>
       </Panel>
@@ -3675,7 +3695,7 @@ export function QiTrainingRequestsPage() {
                       onClick={clearFilters}
                       className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
                     >
-                      Clear filters
+                      Clear Filters
                     </button>
                   ) : null}
                 </div>
@@ -3723,7 +3743,7 @@ export function QiTrainingRequestsPage() {
                     Total Employee
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
-                    Preferred date
+                    Preferred Date
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
                     Received
@@ -3969,7 +3989,7 @@ export function QiTrainingRequestsPage() {
                     {viewingOrg?.name || "Organization Details"}
                   </h2>
                   <p className="text-xs font-medium uppercase tracking-wide text-indigo-100">
-                    Organization information
+                    Organization Information
                   </p>
                   {viewingOrg?.status ? (
                     <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-white ring-1 ring-white/30">
@@ -4095,7 +4115,7 @@ export function QiTrainingRequestsPage() {
                   id="confirm-delete-title"
                   className="text-lg font-semibold text-slate-900"
                 >
-                  Delete this request?
+                  Delete This Request?
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
                   "{displayTitle(confirmDeleteRow)}" will be removed from your
@@ -4621,8 +4641,11 @@ export function QiStaffProfilesPage({
 
             <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-12">
               <div className="lg:col-span-12">
-                <p className="text-xs font-semibold text-slate-600">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   {roleLabel} Photo
+                  <InfoHint label="About the photo">
+                    JPG/PNG up to 5 MB. Shown on the {isTrainer ? "trainers" : "employees"} table.
+                  </InfoHint>
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-4">
                   <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-50">
@@ -4645,9 +4668,6 @@ export function QiStaffProfilesPage({
                         onPhotoSelected(e.target.files?.[0] ?? null)
                       }
                     />
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      JPG/PNG up to 5 MB. Shown on the {isTrainer ? "trainers" : "employees"} table.
-                    </p>
                     {photoPreview ? (
                       <button
                         type="button"
@@ -4658,7 +4678,7 @@ export function QiStaffProfilesPage({
                           updateForm("photoUrl", "");
                         }}
                       >
-                        Remove photo
+                        Remove Photo
                       </button>
                     ) : null}
                   </div>

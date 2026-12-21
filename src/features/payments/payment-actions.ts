@@ -264,7 +264,7 @@ export async function verifyPayerGroup(
       throw new Error(
         `Payment marked paid, but the invoice could not be issued: ${
           e instanceof Error ? e.message : "unknown error"
-        } Use "Verify & mark paid" again to retry the invoice.`,
+        } Use "Verify & Mark Paid" again to retry the invoice.`,
       );
     }
   }

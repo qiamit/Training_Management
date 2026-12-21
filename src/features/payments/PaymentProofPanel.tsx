@@ -153,7 +153,7 @@ export function PaymentProofPanel({
                   onClick={() => void viewProof(proofRow.proof_storage_path!)}
                   className="text-xs font-semibold text-indigo-700 underline"
                 >
-                  View file
+                  View File
                 </button>
               ) : proofRow.proof_storage_path ? (
                 "Uploaded"
@@ -168,7 +168,7 @@ export function PaymentProofPanel({
       {canSubmit && uploaderId && (state === "awaiting" || state === "rejected") ? (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
           <h3 className="text-sm font-semibold text-ink">
-            {state === "rejected" ? "Resubmit payment proof" : "Submit payment proof"}
+            {state === "rejected" ? "Resubmit Payment Proof" : "Submit Payment Proof"}
           </h3>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <label className="block text-sm sm:col-span-3">
@@ -240,7 +240,7 @@ export function PaymentProofPanel({
               onClick={() => void submit()}
               className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
             >
-              {busy ? "Submitting…" : "Submit payment proof"}
+              {busy ? "Submitting…" : "Submit Payment Proof"}
             </button>
           </div>
         </div>

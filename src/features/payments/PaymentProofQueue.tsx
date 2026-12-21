@@ -184,9 +184,9 @@ export function PaymentProofQueue({
   return (
     <Panel className="mb-4">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-        Payment proofs awaiting verification ({items.length})
+        Payment Proofs Awaiting Verification ({items.length})
         <InfoHint label="About verification">
-          Check the reference against the bank statement. “Verify & mark paid”
+          Check the reference against the bank statement. “Verify & Mark Paid”
           marks only this payer's charges paid and issues their invoice;
           “Reject” sends it back to the payer with your reason.
         </InfoHint>
@@ -198,7 +198,7 @@ export function PaymentProofQueue({
           <table className="w-full border-collapse text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-ink-2">
               <tr>
-                {["Training", "Submitted by", "Reference (UTR)", "Method", "Paid on", "Charges (excl. tax)", "Proof", "Action"].map(
+                {["Training", "Submitted By", "Reference (UTR)", "Method", "Paid On", "Charges (Excl. Tax)", "Proof", "Action"].map(
                   (h) => (
                     <th key={h} className="border border-line px-3 py-2 text-left">
                       {h}
@@ -245,7 +245,7 @@ export function PaymentProofQueue({
                           onClick={() => void viewFile(first.proof_storage_path!)}
                           className="text-xs font-semibold text-indigo-700 underline"
                         >
-                          View file
+                          View File
                         </button>
                       ) : (
                         <span className="text-xs text-ink-2">No file</span>
@@ -259,7 +259,7 @@ export function PaymentProofQueue({
                           onClick={() => void verify(item)}
                           className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
-                          {busy ? "…" : "Verify & mark paid"}
+                          {busy ? "…" : "Verify & Mark Paid"}
                         </button>
                         <button
                           type="button"
@@ -324,7 +324,7 @@ export function RejectProofDialog({
           id="reject-proof-title"
           className="flex items-center gap-2 text-base font-semibold text-ink"
         >
-          Reject payment proof
+          Reject Payment Proof
           <InfoHint label="What rejecting does">
             The payment goes back to “awaiting payment” and the payer is
             notified with this reason so they can submit the proof again.
@@ -358,7 +358,7 @@ export function RejectProofDialog({
             onClick={onConfirm}
             className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? "Rejecting…" : "Reject proof"}
+            {busy ? "Rejecting…" : "Reject Proof"}
           </button>
         </div>
       </div>

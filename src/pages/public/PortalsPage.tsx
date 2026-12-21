@@ -131,7 +131,9 @@ export function PortalsPage() {
   return (
     <PageShell
       eyebrow="Digital Competence Platform"
-      title="Role-based portals for complete training governance"
+      title="Role-Based Portals for Complete Training Governance"
+      hint="QICTPL combines expert training delivery with a dedicated cloud platform — eliminating scattered spreadsheets, missing attendance sheets, and last-minute certificate hunts before NABL assessments."
+      hintLabel="About the portals"
       tabs={PORTALS_TABS}
       active={tab}
       onChange={setTab}
@@ -139,17 +141,11 @@ export function PortalsPage() {
     >
       {/* 4 Portals */}
       <TabPanel id="portals" active={tab} center>
-        <p className="max-w-5xl text-sm leading-6 text-ink-2">
-          QICTPL combines expert training delivery with a dedicated cloud
-          platform — eliminating scattered spreadsheets, missing attendance
-          sheets, and last-minute certificate hunts before NABL assessments.
-        </p>
-
         {fit ? (
           /* Desktop fit layout: portal selector + selected portal detail */
           <>
             <div
-              className="mt-4 grid grid-cols-4 gap-3"
+              className="grid grid-cols-4 gap-3"
               role="group"
               aria-label="Choose a portal"
             >
@@ -204,7 +200,7 @@ export function PortalsPage() {
           </>
         ) : (
           /* Mobile / scrolling layout: every portal card */
-          <div className="mt-6 grid gap-5 md:grid-cols-2">
+          <div className="grid gap-5 md:grid-cols-2">
             {PORTAL_DETAILS.map((portal) => (
               <article
                 key={portal.role}
@@ -241,7 +237,7 @@ export function PortalsPage() {
         <PanelHeading
           className="text-center"
           eyebrow="Frequently Asked Questions"
-          title={<>Common questions from labs &amp; learners</>}
+          title={<>Common Questions from Labs &amp; Learners</>}
         />
 
         <div className="mt-5 space-y-2">

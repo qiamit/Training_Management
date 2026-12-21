@@ -183,7 +183,7 @@ export function ApiAccessCard() {
               {copied === "key" ? "Copied" : "Copy"}
             </button>
             <button type="button" onClick={() => setNewKey(null)} className={copyButtonClass}>
-              I have saved it
+              I Have Saved It
             </button>
           </div>
         </div>
@@ -221,7 +221,7 @@ export function ApiAccessCard() {
           onClick={() => void createKey()}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
         >
-          {creating ? "Creating…" : "Create API key"}
+          {creating ? "Creating…" : "Create API Key"}
         </button>
       </div>
 
@@ -234,7 +234,7 @@ export function ApiAccessCard() {
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Key</th>
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Scopes</th>
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Created</th>
-                <th className="border border-slate-200 px-3 py-2.5 text-left">Last used</th>
+                <th className="border border-slate-200 px-3 py-2.5 text-left">Last Used</th>
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Status</th>
                 <th className="border border-slate-200 px-3 py-2.5 text-center">Action</th>
               </tr>
@@ -286,7 +286,7 @@ export function ApiAccessCard() {
                             onClick={() => void revokeKey(k)}
                             className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
                           >
-                            {revokingId === k.id ? "Revoking…" : "Confirm revoke"}
+                            {revokingId === k.id ? "Revoking…" : "Confirm Revoke"}
                           </button>
                           <button
                             type="button"
@@ -317,7 +317,7 @@ export function ApiAccessCard() {
 
       <div className="grid gap-3 rounded-xl border border-slate-200 p-3">
         <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">Connect an agent</h3>
+          <h3 className="text-sm font-semibold text-slate-900">Connect an Agent</h3>
           <InfoHint label="How to connect an agent">
             Send the key as <code className="font-mono">Authorization: Bearer YOUR_API_KEY</code>.
             Read keys can look things up; write keys can also change requests, send
@@ -343,7 +343,7 @@ export function ApiAccessCard() {
         <div className="grid gap-3 lg:grid-cols-2">
           <div className="min-w-0">
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              MCP client config (Streamable HTTP)
+              MCP Client Config (Streamable HTTP)
             </p>
             <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">
               {MCP_CONFIG_SNIPPET}
@@ -351,7 +351,7 @@ export function ApiAccessCard() {
           </div>
           <div className="min-w-0">
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              REST example
+              REST Example
             </p>
             <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">
               {REST_SNIPPET}

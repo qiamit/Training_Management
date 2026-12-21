@@ -1,4 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
+import { InfoHint } from "@/components/info-hint";
 import type { PageTabDef } from "./page-tabs-hooks";
 
 type PageTabsBarProps = {
@@ -70,6 +71,10 @@ type PageShellProps = {
   eyebrow?: string;
   /** Page <h1>. Omit when the first panel carries its own hero heading. */
   title?: ReactNode;
+  /** Explanatory text shown behind a "?" next to the title. */
+  hint?: ReactNode;
+  /** Accessible name for the hint button. */
+  hintLabel?: string;
   tabs: readonly PageTabDef[];
   active: string;
   onChange: (id: string) => void;
@@ -87,6 +92,8 @@ type PageShellProps = {
 export function PageShell({
   eyebrow,
   title,
+  hint,
+  hintLabel = "About this page",
   tabs,
   active,
   onChange,
@@ -114,6 +121,11 @@ export function PageShell({
               ) : null}
               <h1 className="mt-1.5 text-3xl font-extrabold leading-tight tracking-tight text-ink [@media(min-width:1024px)_and_(min-height:700px)]:mt-0.5 [@media(min-width:1024px)_and_(min-height:700px)]:text-2xl">
                 {title}
+                {hint ? (
+                  <span className="ml-2 inline-flex align-middle">
+                    <InfoHint label={hintLabel}>{hint}</InfoHint>
+                  </span>
+                ) : null}
               </h1>
             </div>
           ) : null}
@@ -233,16 +245,21 @@ export function Pager({
   );
 }
 
-/** Eyebrow + heading (+ optional lead) used at the top of a panel. */
+/**
+ * Eyebrow + heading used at the top of a panel. Explanatory text passed as
+ * children is shown behind a "?" next to the heading, not as a paragraph.
+ */
 export function PanelHeading({
   eyebrow,
   title,
   children,
+  hintLabel = "About this section",
   className = "",
 }: {
   eyebrow: string;
   title: ReactNode;
   children?: ReactNode;
+  hintLabel?: string;
   className?: string;
 }) {
   return (
@@ -252,10 +269,12 @@ export function PanelHeading({
       </p>
       <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-ink">
         {title}
+        {children ? (
+          <span className="ml-2 inline-flex align-middle">
+            <InfoHint label={hintLabel}>{children}</InfoHint>
+          </span>
+        ) : null}
       </h2>
-      {children ? (
-        <p className="mt-2 text-sm leading-6 text-ink-2">{children}</p>
-      ) : null}
     </div>
   );
 }

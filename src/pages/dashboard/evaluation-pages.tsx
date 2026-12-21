@@ -243,13 +243,13 @@ function fallbackQuestions(programmeTitle: string): TraineeEvaluationQuestion[] 
 function statusLabel(status: TraineeEvaluation["status"]) {
   switch (status) {
     case "pending_send":
-      return "Pending send";
+      return "Pending Send";
     case "link_sent":
-      return "Link sent";
+      return "Link Sent";
     case "in_progress":
-      return "In progress";
+      return "In Progress";
     case "submitted":
-      return "Answer received";
+      return "Answer Received";
     case "evaluated":
       return "Evaluated";
     default:
@@ -267,9 +267,9 @@ function groupEvalStatus(trainees: EvalRow[]): {
   const anySubmitted = trainees.some(
     (t) => t.status === "submitted" || t.status === "evaluated",
   );
-  if (anySubmitted) return { label: "Pending evaluation", tone: "amber" };
+  if (anySubmitted) return { label: "Pending Evaluation", tone: "amber" };
   const anySent = trainees.some((t) => t.status !== "pending_send");
-  if (anySent) return { label: "In progress", tone: "sky" };
+  if (anySent) return { label: "In Progress", tone: "sky" };
   return { label: "Pending", tone: "slate" };
 }
 
@@ -282,7 +282,7 @@ function effectivenessLabel(
     case "partial":
       return "Partial";
     case "not_effective":
-      return "Not effective";
+      return "Not Effective";
     default:
       return "Pending";
   }
@@ -330,7 +330,7 @@ function EffectivenessRow({
         </div>
         {row.score != null ? (
           <div className="mt-1 text-[10px] font-semibold text-slate-500">
-            Eval score: {row.score}
+            Eval Score: {row.score}
             {row.max_score != null ? ` / ${row.max_score}` : ""}
             {row.passed == null ? "" : row.passed ? " · Pass" : " · Fail"}
           </div>
@@ -2474,7 +2474,7 @@ export function QiEvaluationPage() {
                             <div>
                               {cert.held ? (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700">
-                                  On hold · awaiting payment
+                                  On Hold · Awaiting Payment
                                 </span>
                               ) : (
                                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
@@ -2546,7 +2546,7 @@ export function QiEvaluationPage() {
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-900 via-teal-900 to-slate-800 px-4 py-3 text-white shadow-sm">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-200/90">
-                Official certificate preview
+                Official Certificate Preview
               </p>
               <h2 className="truncate text-base font-semibold text-white">
                 {viewCert.title}
@@ -2567,7 +2567,7 @@ export function QiEvaluationPage() {
                   rel="noreferrer"
                   className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
                 >
-                  Open in new tab
+                  Open in New Tab
                 </a>
               ) : null}
               <button
@@ -2917,7 +2917,7 @@ export function QiEvaluationPage() {
                   </p>
                 ) : null}
                 <label className="text-xs font-semibold text-slate-600">
-                  Instructions (optional)
+                  Instructions (Optional)
                   <textarea
                     rows={3}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900"
@@ -3027,7 +3027,7 @@ export function QiEvaluationPage() {
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <div className="rounded-lg bg-slate-50 p-3 text-sm">
                         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                          Trainee answer
+                          Trainee Answer
                         </p>
                         <p className="mt-1 text-slate-800">
                           {traineeAnswer || (
@@ -3036,7 +3036,7 @@ export function QiEvaluationPage() {
                         </p>
                         {correctText ? (
                           <p className="mt-2 text-xs text-slate-500">
-                            Answer key:{" "}
+                            Answer Key:{" "}
                             <span className="font-medium text-slate-700">
                               {correctText}
                             </span>
@@ -3045,7 +3045,7 @@ export function QiEvaluationPage() {
                       </div>
                       <div className="grid gap-2">
                         <label className="text-xs font-semibold text-slate-600">
-                          Marks awarded (max {q.marks})
+                          Marks Awarded (Max {q.marks})
                           <input
                             type="number"
                             min={0}
@@ -3094,12 +3094,12 @@ export function QiEvaluationPage() {
 
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
                 <h3 className="text-sm font-semibold text-indigo-950">
-                  Total & result
+                  Total & Result
                 </h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-3">
                   <div>
                     <p className="text-xs font-semibold text-slate-600">
-                      Total marks
+                      Total Marks
                     </p>
                     <p className="mt-1 text-lg font-semibold text-slate-900">
                       {evaluationTotals().total}
@@ -3123,7 +3123,7 @@ export function QiEvaluationPage() {
                     </select>
                   </label>
                   <label className="text-xs font-semibold text-slate-600 sm:col-span-1">
-                    Overall notes
+                    Overall Notes
                     <textarea
                       rows={2}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"

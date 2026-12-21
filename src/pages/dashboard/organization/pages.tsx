@@ -5,6 +5,7 @@ import {
   Panel,
   StatCard,
 } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import {
@@ -753,7 +754,7 @@ export function OrgEmployeesPage() {
                 onClick={() => void saveEdit()}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
               >
-                {submitting ? "Saving…" : "Save changes"}
+                {submitting ? "Saving…" : "Save Changes"}
               </button>
               <button
                 type="button"
@@ -920,10 +921,10 @@ export function OrgEmployeesPage() {
                             Status
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
-                            Link sent
+                            Link Sent
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
-                            Answer submitted
+                            Answer Submitted
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
                             Score
@@ -1041,7 +1042,7 @@ export function OrgEmployeesPage() {
       ) : null}
 
       <h2 className="mb-2 text-sm font-semibold text-slate-800">
-        Active members
+        Active Members
       </h2>
       {employees.length === 0 ? (
         <EmptyState message="No members yet. Click Add Employee to create one." />
@@ -1474,12 +1475,14 @@ export function OrgDetailsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
-                Organization Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                PNG or JPG, shown in the sidebar and top bar.
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-slate-900">
+                  Organization Logo
+                </p>
+                <InfoHint label="About the organization logo">
+                  PNG or JPG, shown in the sidebar and top bar.
+                </InfoHint>
+              </div>
               <label
                 className={`mt-2 inline-flex rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 ${
                   canManage
@@ -1487,7 +1490,7 @@ export function OrgDetailsPage() {
                     : "cursor-not-allowed opacity-50"
                 }`}
               >
-                {uploadingLogo ? "Uploading…" : "Upload logo"}
+                {uploadingLogo ? "Uploading…" : "Upload Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -1618,7 +1621,7 @@ export function OrgDetailsPage() {
             disabled={!canManage}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white sm:col-span-2 sm:w-fit disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Save changes
+            Save Changes
           </button>
         </Panel>
         </fieldset>
@@ -2250,7 +2253,7 @@ export function OrgTrainingPlanPage() {
                       <>
                         <div className="mb-2 flex items-center justify-between">
                           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                            Organization members (Admin + Employees)
+                            Organization Members (Admin + Employees)
                           </p>
                           <button
                             type="button"
@@ -2258,8 +2261,8 @@ export function OrgTrainingPlanPage() {
                             className="text-xs font-semibold text-emerald-700"
                           >
                             {selectedEmployeeIds.length === employees.length
-                              ? "Clear all"
-                              : "Select all"}
+                              ? "Clear All"
+                              : "Select All"}
                           </button>
                         </div>
                         <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">

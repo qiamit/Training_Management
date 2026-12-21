@@ -6,6 +6,7 @@ import {
   Panel,
   StatCard,
 } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
@@ -98,8 +99,8 @@ export function IndividualOverviewPage() {
         </div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
-          <StatCard label="Enrolled sessions" value={counts.sessions} />
-          <StatCard label="Assessment attempts" value={counts.assessments} />
+          <StatCard label="Enrolled Sessions" value={counts.sessions} />
+          <StatCard label="Assessment Attempts" value={counts.assessments} />
           <StatCard label="Certificates" value={counts.certificates} />
         </div>
       )}
@@ -1610,7 +1611,7 @@ export function IndividualAssignedTrainingsPage() {
                           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           onClick={() => void dismissInvitation(viewInvite.id)}
                         >
-                          Mark as read
+                          Mark as Read
                         </button>
                       ) : (
                         <span className="self-center text-[11px] text-slate-400">
@@ -2314,7 +2315,7 @@ export function IndividualCertificatesPage() {
               onClick={() => void downloadSelected()}
               className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
             >
-              Download selected ({selectedIds.length})
+              Download Selected ({selectedIds.length})
             </button>
           ) : undefined
         }
@@ -2417,7 +2418,7 @@ export function IndividualCertificatesPage() {
               </h2>
               <p className="truncate text-xs text-slate-500">
                 {profile?.full_name?.trim() || profile?.email || "Learner"} ·
-                Answer sheet & training details
+                Answer Sheet & Training Details
               </p>
             </div>
             <button
@@ -2433,7 +2434,7 @@ export function IndividualCertificatesPage() {
             <div className="mx-auto w-full max-w-4xl space-y-6">
               <section className="rounded-xl border border-slate-200 bg-slate-50/80 p-4">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-                  Training details
+                  Training Details
                 </h3>
                 <dl className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div>
@@ -2519,7 +2520,7 @@ export function IndividualCertificatesPage() {
 
               <section>
                 <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
-                  Answer sheet
+                  Answer Sheet
                 </h3>
                 {trainingDetail.questions.length === 0 ? (
                   <EmptyState message="No answer sheet found for this training yet." />
@@ -2587,7 +2588,7 @@ export function IndividualCertificatesPage() {
                 rel="noreferrer"
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Open in new tab
+                Open in New Tab
               </a>
               <button
                 type="button"
@@ -3125,9 +3126,12 @@ export function IndividualProfilePage() {
                 {saving ? "Saving…" : "Save Profile"}
               </button>
             ) : (
-              <p className="text-xs font-semibold text-slate-500">
-                View only — profile cannot be edited in QI preview.
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-semibold text-slate-500">View Only</p>
+                <InfoHint label="About view-only profile">
+                  The profile cannot be edited in QI preview.
+                </InfoHint>
+              </div>
             )}
           </div>
         </Panel>

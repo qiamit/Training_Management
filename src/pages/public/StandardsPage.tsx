@@ -82,7 +82,9 @@ export function StandardsPage() {
   return (
     <PageShell
       eyebrow="Standards & Compliance"
-      title={<>International standards &amp; NABL accreditation readiness</>}
+      title={<>International Standards &amp; NABL Accreditation Readiness</>}
+      hint="Explore the ISO/IEC standards, metrology frameworks, and accreditation guidelines supported by QICTPL's faculty, auditors, and digital competence platform."
+      hintLabel="About standards"
       tabs={STANDARDS_TABS}
       active={tab}
       onChange={setTab}
@@ -90,15 +92,9 @@ export function StandardsPage() {
     >
       {/* Standards */}
       <TabPanel id="standards" active={tab} fill>
-        <p className="max-w-4xl text-sm leading-6 text-ink-2">
-          Explore the ISO/IEC standards, metrology frameworks, and accreditation
-          guidelines supported by QICTPL&apos;s faculty, auditors, and digital
-          competence platform.
-        </p>
-
         {fit ? (
           /* Desktop fit layout: standards list + selected standard detail */
-          <div className="mt-4 grid min-h-0 flex-1 grid-cols-[21rem_1fr] gap-5">
+          <div className="grid min-h-0 flex-1 grid-cols-[21rem_1fr] gap-5">
             <ul
               className="min-h-0 space-y-1 overflow-y-auto rounded-2xl border border-line bg-surface-alt p-1.5"
               aria-label="Standards"
@@ -136,7 +132,7 @@ export function StandardsPage() {
           </div>
         ) : (
           /* Mobile / scrolling layout: every standard card */
-          <div className="mt-6 grid gap-5">
+          <div className="grid gap-5">
             {STANDARDS_LIST.map((std) => (
               <StandardCard key={std.code} std={std} />
             ))}
@@ -150,7 +146,7 @@ export function StandardsPage() {
           className="max-w-3xl"
           eyebrow="Audit Readiness Evidence"
           title={
-            <>How QICTPL satisfies NABL &amp; accreditation assessor checks</>
+            <>How QICTPL Satisfies NABL &amp; Accreditation Assessor Checks</>
           }
         />
         <div className="mt-5 grid gap-3 md:grid-cols-2">

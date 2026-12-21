@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { functionsClient } from "@/lib/firebase/client";
 
@@ -129,11 +130,11 @@ export function AssistantPanel() {
       className="fixed inset-x-3 bottom-3 z-[60] flex max-h-[min(640px,calc(100dvh-1.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-card sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[400px] print:hidden"
     >
       <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <div>
-          <h2 className="text-sm font-semibold text-ink">QI assistant</h2>
-          <p className="text-xs text-ink-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-ink">QI Assistant</h2>
+          <InfoHint label="About QI assistant">
             Ask about requests, payments, trainers and certificates.
-          </p>
+          </InfoHint>
         </div>
         <div className="flex items-center gap-1">
           {messages.length > 0 ? (
@@ -201,7 +202,7 @@ export function AssistantPanel() {
         {pending ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-              Needs your confirmation
+              Needs Your Confirmation
             </p>
             <p className="mt-1 text-sm font-semibold text-ink">
               {pending.title}

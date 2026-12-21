@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { InfoHint } from "@/components/info-hint";
 import { BRAND, brandMapsUrl, brandPhoneTel, brandWhatsAppUrl } from "@/lib/brand";
 import { PageShell, PanelHeading, TabPanel } from "./PageTabs";
 import { usePageTab } from "./page-tabs-hooks";
@@ -32,12 +33,12 @@ const METHODOLOGY_STEPS = [
 const MISSION_CARDS = [
   {
     tag: "Our Mission",
-    title: "Practical competence, not just certificates",
+    title: "Practical Competence, Not Just Certificates",
     body: "To empower laboratory personnel and quality leaders with hands-on technical mastery, metrology clarity, and structured compliance records that stand up to the toughest assessments.",
   },
   {
     tag: "Our Vision",
-    title: "India's most trusted lab competence partner",
+    title: "India's Most Trusted Lab Competence Partner",
     body: "To become the benchmark digital-first training and internal-audit ecosystem for accredited laboratories, uniting expert faculty with effortless compliance documentation.",
   },
   {
@@ -54,7 +55,7 @@ export function AboutPage() {
     <PageShell
       eyebrow="About Us"
       title={
-        <>Competence training &amp; compliance built for audit-ready laboratories</>
+        <>Competence Training &amp; Compliance Built for Audit-Ready Laboratories</>
       }
       tabs={ABOUT_TABS}
       active={tab}
@@ -93,7 +94,7 @@ export function AboutPage() {
         <PanelHeading
           className="max-w-2xl"
           eyebrow="How We Work"
-          title="Three-stage competence assurance model"
+          title="Three-Stage Competence Assurance Model"
         />
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {METHODOLOGY_STEPS.map((item) => (
@@ -116,7 +117,7 @@ export function AboutPage() {
         <PanelHeading
           className="max-w-2xl"
           eyebrow="Why Quality International"
-          title="Built for laboratories that must stay audit-ready"
+          title="Built for Laboratories That Must Stay Audit-Ready"
         />
         <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {WHY_QI_PILLARS.map((pillar) => (
@@ -141,12 +142,14 @@ export function AboutPage() {
               Key Contacts &amp; Leadership
             </p>
             <h2 className="mt-2 text-xl font-extrabold text-ink">
-              Speak directly with our team
+              Speak Directly with Our Team
+              <span className="ml-2 inline-flex align-middle">
+                <InfoHint label="About our contacts">
+                  Have questions about annual training contracts, ISO/IEC 17025
+                  internal audits, or custom workshops? Reach out directly.
+                </InfoHint>
+              </span>
             </h2>
-            <p className="mt-2 text-sm text-ink-2">
-              Have questions about annual training contracts, ISO/IEC 17025
-              internal audits, or custom workshops? Reach out directly:
-            </p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {BRAND.contactPeople.map((person) => (
                 <div

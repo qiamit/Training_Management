@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { InfoHint } from "@/components/info-hint";
 import { firebaseClient } from "@/lib/firebase/client";
 import { PageShell, Pager, PanelHeading, TabPanel } from "./PageTabs";
 import { useFitLayout, usePageTab, usePagination } from "./page-tabs-hooks";
@@ -105,7 +106,9 @@ export function TrainingsPage() {
   return (
     <PageShell
       eyebrow="Training Calendar & Programmes"
-      title={<>Upcoming trainings &amp; core curriculum</>}
+      title={<>Upcoming Trainings &amp; Core Curriculum</>}
+      hint="Browse live scheduled batches directly from our training platform or explore our standard ISO/IEC, measurement uncertainty, and technical method courses. Need a custom date for your lab? Submit a request through the Organization or Individual portal."
+      hintLabel="About trainings"
       tabs={TRAININGS_TABS}
       active={tab}
       onChange={setTab}
@@ -113,22 +116,16 @@ export function TrainingsPage() {
     >
       {/* Live Scheduled Trainings */}
       <TabPanel id="calendar" active={tab}>
-        <p className="text-sm leading-6 text-ink-2">
-          Browse live scheduled batches directly from our training platform or
-          explore our standard ISO/IEC, measurement uncertainty, and technical
-          method courses. Need a custom date for your lab? Submit a request
-          through the Organization or Individual portal.
-        </p>
-        <div className="mt-3">
+        <div>
           <div className="rounded-2xl border border-line bg-white p-4">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
+              <div className="flex items-center gap-2">
                 <h2 className="text-lg font-extrabold text-ink">
                   Live Upcoming &amp; Active Trainings
                 </h2>
-                <p className="mt-0.5 text-xs text-ink-2">
+                <InfoHint label="About live trainings">
                   Synced directly with QICTPL&apos;s live training schedule.
-                </p>
+                </InfoHint>
               </div>
               <input
                 type="search"
@@ -299,7 +296,8 @@ export function TrainingsPage() {
           <PanelHeading
             className="max-w-2xl"
             eyebrow="Signature Programmes"
-            title={<>Standard &amp; on-demand laboratory courses</>}
+            title={<>Standard &amp; On-Demand Laboratory Courses</>}
+            hintLabel="About the curriculum"
           >
             Available for open individual enrollment or dedicated in-house
             batches customized to your laboratory&apos;s scope.
@@ -392,7 +390,7 @@ export function TrainingsPage() {
                     id="training-login-choice-title"
                     className="text-lg font-bold text-ink"
                   >
-                    {scheduled ? "Join Training as" : "Continue as"}
+                    {scheduled ? "Join Training As" : "Continue As"}
                   </h2>
                   <p className="mt-2 text-sm leading-6 text-ink-2">
                     {scheduled
