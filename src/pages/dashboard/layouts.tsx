@@ -20,6 +20,24 @@ export function QiDashboardLayout() {
     Organization,
     "name" | "logo_url"
   > | null>(null);
+  const [proofsWaiting, setProofsWaiting] = useState(0);
+
+  // Payment proofs submitted by payers and not yet verified: shown as a
+  // count on Finance Management so staff notice new proofs.
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+    void firebaseClient
+      .from("training_participant_payments")
+      .select("id")
+      .eq("payment_status", "submitted")
+      .then(({ data, error }) => {
+        if (!cancelled && !error) setProofsWaiting((data ?? []).length);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, location.pathname]);
 
   useEffect(() => {
     const loadCompany = () => {
@@ -107,7 +125,11 @@ export function QiDashboardLayout() {
       }}
       workspaceTitle={companyName}
       workspaceControls={modeSwitch}
-      navItems={navForProfile(profile.role, qiMode)}
+      navItems={navForProfile(profile.role, qiMode).map((item) =>
+        item.href === "/dashboard/quality-international/finance" && proofsWaiting > 0
+          ? { ...item, badge: proofsWaiting }
+          : item,
+      )}
     >
       <Outlet />
     </DashboardShell>

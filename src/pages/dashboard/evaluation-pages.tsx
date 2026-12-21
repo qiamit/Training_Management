@@ -15,7 +15,7 @@ import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { firebaseClient, firestore } from "@/lib/firebase/client";
 import type {
   Certificate,
@@ -125,6 +125,18 @@ async function withAnswerKeys<T extends TraineeEvaluation>(
           doc(firestore, ANSWER_KEYS_COLLECTION, evaluation.id),
         );
         const keys = (snap.data()?.answer_keys ?? {}) as Record<string, number>;
+        // Evaluations made before keys were split out still carry the correct
+        // options where the trainee can read them: move them to the key doc.
+        const embedded = splitAnswerKeys(evaluation.questions);
+        if (Object.keys(embedded.keys).length) {
+          const merged = { ...embedded.keys, ...keys };
+          await saveAnswerKeys(evaluation.id, evaluation.training_request_id, merged);
+          await updateDoc(doc(firestore, "trainee_evaluations", evaluation.id), {
+            questions: embedded.publicQuestions,
+            updated_at: new Date().toISOString(),
+          });
+          Object.assign(keys, merged);
+        }
         if (!Object.keys(keys).length) return evaluation;
         return {
           ...evaluation,

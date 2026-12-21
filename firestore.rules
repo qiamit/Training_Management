@@ -1655,7 +1655,8 @@ service cloud.firestore {
         && (
           isQiStaff()
           || (
-            (isOwner(resource.data.user_id) || isMyOrgPayment(resource.data))
+            // Org employees never pay their own rows: their org admin does.
+            ((isOwner(resource.data.user_id) && myOrgId() == null) || isMyOrgPayment(resource.data))
             && isPayerProofSubmission()
           )
         );

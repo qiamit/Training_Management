@@ -17,6 +17,8 @@ export type DashboardNavItem = {
   sectionDropdown?: boolean;
   /** Show in user-card dropdown instead of main nav */
   userMenu?: boolean;
+  /** Count of items waiting for action, shown as a small pill */
+  badge?: number;
 };
 
 type NavGroup = {
@@ -357,6 +359,16 @@ export function DashboardShell({
             </span>
           ) : null}
         </span>
+        {item.badge ? (
+          <span
+            className={`ml-auto inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold ${
+              isActive ? "bg-white text-accent" : "bg-red-500 text-white"
+            }`}
+            aria-label={`${item.badge} waiting`}
+          >
+            {item.badge}
+          </span>
+        ) : null}
       </Link>
     );
   }

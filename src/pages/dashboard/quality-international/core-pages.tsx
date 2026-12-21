@@ -2493,6 +2493,32 @@ export function QiAssignProgrammesPage() {
       const amountCents = parseChargeRupees(chargeDrafts[userId] ?? "0");
       const paymentUpdates: Record<string, TrainingParticipantPayment> = {};
 
+      // A paid payment with a live GST invoice cannot simply be moved back:
+      // the invoice would stay "paid". Voiding it in Finance reopens the payment.
+      if (status !== "paid") {
+        const paidIds = targetIds
+          .map((id) => participantPayments[id])
+          .filter((pay) => pay?.payment_status === "paid")
+          .map((pay) => pay!.id);
+        if (paidIds.length > 0) {
+          const { data: invoiceRows, error: invErr } = await firebaseClient
+            .from("invoices")
+            .select("*")
+            .eq("training_request_id", viewingParticipants.id);
+          if (invErr) throw new Error(invErr.message);
+          const live = ((invoiceRows ?? []) as Invoice[]).find(
+            (inv) =>
+              inv.status !== "void" &&
+              (inv.payment_ids ?? []).some((pid) => paidIds.includes(pid)),
+          );
+          if (live) {
+            throw new Error(
+              `This payment is covered by GST invoice ${live.invoice_number}. Void that invoice in Finance Management first; voiding sends the payment back for verification.`,
+            );
+          }
+        }
+      }
+
       // Marking paid goes through verifyPayerGroup below, so here the rows are
       // only created / given their charges; other statuses are written directly.
       for (const id of targetIds) {
@@ -5593,6 +5619,17 @@ export function QiIndividualsPage() {
                               : p.pending_request_count}
                           </span>
                         ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="ml-2 inline-flex items-center rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={() =>
+                          navigate(
+                            `/dashboard/quality-international/individual-workspace/${p.id}`,
+                          )
+                        }
+                      >
+                        Open Workspace
                       </button>
                     </td>
                   </tr>
