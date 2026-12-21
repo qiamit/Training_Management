@@ -30,20 +30,26 @@ export function financialYearOf(date: Date): FinancialYear {
   };
 }
 
-export const DEFAULT_INVOICE_PREFIX = "QICTPL";
+export const DEFAULT_INVOICE_PREFIX = "QI";
 /** Rule 46(b) of the CGST Rules caps a tax invoice number at 16 characters. */
 export const GST_INVOICE_NUMBER_MAX_LENGTH = 16;
+
+/**
+ * Longest prefix that keeps "<prefix>/26-27/0001" within the 16 characters
+ * GST allows (11 characters are taken by "/26-27/0001").
+ */
+export const INVOICE_PREFIX_MAX_LENGTH = 5;
 
 /** Upper-case letters, digits and hyphens only; falls back to the default. */
 export function sanitizeInvoicePrefix(raw: string | null | undefined): string {
   const cleaned = (raw ?? "")
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, "")
-    .slice(0, 12);
+    .slice(0, INVOICE_PREFIX_MAX_LENGTH);
   return cleaned || DEFAULT_INVOICE_PREFIX;
 }
 
-/** "QICTPL/26-27/0001". Numbers above 9999 simply grow wider. */
+/** "QI/26-27/0001". Throws if the number would exceed the GST length limit. */
 export function formatInvoiceNumber(
   prefix: string | null | undefined,
   fy: FinancialYear,
@@ -52,7 +58,13 @@ export function formatInvoiceNumber(
   if (!Number.isInteger(sequence) || sequence < 1) {
     throw new Error("Invoice sequence must be a positive whole number.");
   }
-  return `${sanitizeInvoicePrefix(prefix)}/${fy.label}/${String(sequence).padStart(4, "0")}`;
+  const number = `${sanitizeInvoicePrefix(prefix)}/${fy.label}/${String(sequence).padStart(4, "0")}`;
+  if (number.length > GST_INVOICE_NUMBER_MAX_LENGTH) {
+    throw new Error(
+      `Invoice number ${number} is longer than the ${GST_INVOICE_NUMBER_MAX_LENGTH} characters GST allows. Use a shorter invoice prefix in Company Setting → Invoice & GST.`,
+    );
+  }
+  return number;
 }
 
 export function invoiceCounterId(fy: FinancialYear): string {

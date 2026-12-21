@@ -1025,48 +1025,68 @@ const writeTools: ToolDefinition[] = [
     },
   },
   {
-    name: "mark_payment_paid",
-    title: "Mark a participant payment as paid",
+    name: "record_payment_received",
+    title: "Record a payment for staff verification",
     description:
-      "Records that money was received for a participant payment (find the id with list_payments or get_training_request). Works for participants who belong to a client organization. Exactly like the dashboard, billing is per organization: every participant of the same organization on that training request is marked paid together (a missing payment row is created with the same amount), No invoice is created: staff issue the numbered GST invoice from the Finance page. Only call this after the money has really been received — it unlocks paid-only steps for learners and cannot be undone through this API. The optional reference (bank/UPI reference) is appended to the payment's notes. A payment that is already paid is left unchanged; a waived payment and payments of individual learners are refused (staff handle those in the dashboard).",
+      "Records that an organization says it has paid for a training (find the id with list_payments or get_training_request). Billing is per organization: every participant of the same organization on that training request is recorded together (a missing payment row is created with the same amount). The payments move to 'submitted' with the bank/UPI reference and appear in the dashboard's Payment Proofs queue; QI staff then press Verify, which marks them paid and issues the numbered GST invoice. This tool never marks a payment paid by itself, so no payment is ever paid without its invoice. A payment that is already paid is left unchanged; a waived payment and payments of individual learners are refused (they submit proof in their own portal).",
     scope: "write",
     inputSchema: schema(
       {
         payment_id: idProp("Id of the participant payment."),
         reference: {
           type: "string",
-          description: "Optional bank / UPI / cheque reference.",
+          description: "Bank UTR / UPI / cheque reference of the payment.",
           minLength: 1,
-          maxLength: 120,
+          maxLength: 64,
         },
+        method: {
+          type: "string",
+          description: "How the money was paid.",
+          enum: ["upi", "neft", "imps", "rtgs", "cheque", "cash", "other"],
+        },
+        paid_on: dateProp("Date the money was paid, YYYY-MM-DD. Defaults to today (India time)."),
       },
-      ["payment_id"],
+      ["payment_id", "reference", "method"],
     ),
     annotations: {
       readOnlyHint: false,
-      destructiveHint: true,
+      destructiveHint: false,
       idempotentHint: true,
       openWorldHint: false,
     },
     targetArg: "payment_id",
-    handler: markPaymentPaid,
+    handler: recordPaymentReceived,
   },
 ];
 
+function todayInIndia(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 /**
- * Mirrors updatePaymentStatus(userId, "paid") + ensureTrainingPaymentInvoice()
- * from the Quality International dashboard (core-pages.tsx,
- * src/lib/invoices/training-payment-invoice.ts).
+ * Puts an organization's payment for a training into the staff verification
+ * queue, exactly as if its org admin had submitted proof. Staff verification
+ * in the dashboard (verifyPayerGroup) then issues the GST invoice and marks
+ * the rows paid, so the API can never create a paid payment without invoice.
  */
-async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
+async function recordPaymentReceived(ctx: ToolContext, args: Args): Promise<Row> {
   const { data } = ctx;
   const paymentId = String(args.payment_id);
+  const reference = String(args.reference).trim();
+  const method = String(args.method);
+  const paidOn = typeof args.paid_on === "string" ? args.paid_on : todayInIndia();
+  if (!reference) {
+    throw new ToolError("invalid_arguments", '"reference" must not be empty.');
+  }
+  if (!isCalendarDate(paidOn) || paidOn > todayInIndia()) {
+    throw new ToolError("invalid_arguments", '"paid_on" must be a valid date that is not in the future.');
+  }
   const payment = await requireRow(ctx, "training_participant_payments", paymentId, "Payment");
   if (payment.payment_status === "paid") {
-    return { payment_id: paymentId, already_paid: true, payments_marked_paid: [], invoice: null };
+    return { payment_id: paymentId, already_paid: true, payments_recorded: [] };
   }
   if (payment.payment_status === "waived") {
-    throw new ToolError("conflict", "This payment is waived and cannot be marked paid through the API.");
+    throw new ToolError("conflict", "This payment is waived; there is nothing to record.");
   }
 
   const requestId = safeId(payment.training_request_id);
@@ -1084,9 +1104,8 @@ async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
   const payerOrgId = payer ? safeId(payer.org_id) : null;
   const payerOrg = payerOrgId ? await data.get("organizations", payerOrgId) : null;
   // Only the unambiguous case is automated: an organization's employee, billed
-  // through their (tenant) organization. For individual learners the dashboard
-  // groups everyone under the shared "independent" system organization, which
-  // would mark unrelated learners paid together — that is left to staff.
+  // through their (tenant) organization. Individual learners all share the
+  // "independent" system organization and submit their own proof.
   if (
     !payer ||
     !payerOrgId ||
@@ -1096,7 +1115,7 @@ async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
   ) {
     throw new ToolError(
       "conflict",
-      "Only payments of an organization's employees can be marked paid through the API. For individual learners (or participants no longer on the request), mark the payment paid in the dashboard.",
+      "Only payments of an organization's employees can be recorded through the API. Individual learners submit their payment proof in their own portal.",
     );
   }
   const targetIds = participants
@@ -1114,7 +1133,15 @@ async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
   existingByUser.set(payerId, payment);
 
   const sourceAmount = num(payment.amount_cents);
-  const marked: string[] = [];
+  const proof = {
+    payment_status: "submitted",
+    payment_reference: reference,
+    payment_method: method,
+    paid_on: paidOn,
+    proof_storage_path: null,
+    proof_submitted_by: ctx.principal.userId,
+  };
+  const recorded: string[] = [];
   const created: string[] = [];
   let totalCents = 0;
 
@@ -1122,17 +1149,19 @@ async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
     const existing = existingByUser.get(userId);
     const now = data.now();
     if (existing && typeof existing.id === "string") {
+      // Paid and waived rows stay as they are.
+      if (existing.payment_status === "paid" || existing.payment_status === "waived") continue;
       const amount = num(existing.amount_cents) > 0 ? num(existing.amount_cents) : sourceAmount;
-      const patch: Row = { amount_cents: amount, payment_status: "paid", updated_at: now };
-      if (existing.id === paymentId && typeof args.reference === "string") {
-        const line = `Payment reference: ${args.reference.trim()}`;
-        const prior = str(existing.notes);
-        patch.notes = prior ? `${prior}\n${line}` : line;
-      }
-      await data.update("training_participant_payments", existing.id, patch);
-      marked.push(existing.id);
+      if (amount <= 0) continue;
+      await data.update("training_participant_payments", existing.id, {
+        ...proof,
+        amount_cents: amount,
+        proof_submitted_at: now,
+        updated_at: now,
+      });
+      recorded.push(existing.id);
       totalCents += amount;
-    } else {
+    } else if (sourceAmount > 0) {
       const id = data.newId();
       await data.insert("training_participant_payments", id, {
         id,
@@ -1140,28 +1169,30 @@ async function markPaymentPaid(ctx: ToolContext, args: Args): Promise<Row> {
         user_id: userId,
         amount_cents: sourceAmount,
         currency: "INR",
-        payment_status: "paid",
+        ...proof,
+        proof_submitted_at: now,
         created_at: now,
         updated_at: now,
       });
-      marked.push(id);
+      recorded.push(id);
       created.push(id);
       totalCents += sourceAmount;
     }
   }
+  if (recorded.length === 0) {
+    throw new ToolError("conflict", "There is no charge awaiting payment for this organization on this training.");
+  }
 
-  // Invoices are not created here: GST tax invoices need a sequential number
-  // per financial year and a supplier/buyer snapshot, which the dashboard
-  // issues when staff verify the payment (Finance page).
   return {
     payment_id: paymentId,
     already_paid: false,
     training_request_id: requestId,
-    payments_marked_paid: marked,
+    payments_recorded: recorded,
     payments_created: created,
-    total_amount_cents: totalCents,
-    invoice: null,
-    invoice_note: "Issue the GST invoice for this payment from the Finance page in the dashboard.",
+    total_amount_cents_before_tax: totalCents,
+    status: "submitted",
+    next_step:
+      "QI staff verify this payment in the dashboard (Payment Proofs); verifying marks it paid and issues the GST invoice.",
   };
 }
 

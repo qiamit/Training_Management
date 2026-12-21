@@ -311,6 +311,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             address: form.address ?? "",
             pin_code: form.pinCode ?? "",
             state: form.state ?? "",
+          }).catch(async (saveErr) => {
+            // Without the parked details the account could never be finished
+            // (sign-up says "email in use", sign-in finds nothing), so remove
+            // the half-created login and let the person simply try again.
+            await cred.user.delete().catch(() => {});
+            throw saveErr;
           });
           await sendEmailVerification(cred.user);
         } finally {

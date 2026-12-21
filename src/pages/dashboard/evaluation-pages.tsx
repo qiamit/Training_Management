@@ -646,6 +646,7 @@ export function QiEvaluationPage() {
     );
 
     const toInsert: Array<{
+      id: string;
       training_request_id: string;
       session_id: string | null;
       programme_id: string | null;
@@ -662,6 +663,9 @@ export function QiEvaluationPage() {
         if (existingKey.has(key) || pendingKeys.has(key)) continue;
         pendingKeys.add(key);
         toInsert.push({
+          // Deterministic id: two syncs running at once (a second tab, or the
+          // page loading twice) write the same document instead of a duplicate.
+          id: `${req.id}_${uid}`,
           training_request_id: req.id,
           session_id: req.session_id,
           programme_id: req.programme_id,
@@ -676,7 +680,7 @@ export function QiEvaluationPage() {
       const { error: insertErr } = await firebaseClient
         .from("trainee_evaluations")
         .upsert(toInsert, {
-          onConflict: "training_request_id,user_id",
+          onConflict: "id",
           ignoreDuplicates: true,
         });
       if (insertErr) {
@@ -714,9 +718,24 @@ export function QiEvaluationPage() {
     }
 
     const reqById = new Map(requests.map((r) => [r.id, r]));
-    const evalsWithKeys = await withAnswerKeys(
-      (allEvals ?? []) as TraineeEvaluation[],
-    );
+    // Older syncs could create two rows for one trainee; show one per trainee,
+    // preferring the row that has progressed furthest.
+    const progress: Record<string, number> = {
+      pending_send: 0,
+      link_sent: 1,
+      in_progress: 2,
+      submitted: 3,
+      evaluated: 4,
+    };
+    const onePerTrainee = new Map<string, TraineeEvaluation>();
+    for (const e of (allEvals ?? []) as TraineeEvaluation[]) {
+      const key = `${e.training_request_id}:${e.user_id}`;
+      const kept = onePerTrainee.get(key);
+      if (!kept || (progress[e.status] ?? 0) > (progress[kept.status] ?? 0)) {
+        onePerTrainee.set(key, e);
+      }
+    }
+    const evalsWithKeys = await withAnswerKeys([...onePerTrainee.values()]);
     const list: EvalRow[] = evalsWithKeys.map(
       (e) => {
         const req = reqById.get(e.training_request_id);
@@ -1224,7 +1243,16 @@ export function QiEvaluationPage() {
       : null;
     const logoBlock = brand.logoUrl
       ? `<img class="logo" src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.companyName)} logo" />`
-      : `<div class="logo-fallback">${escapeHtml(brand.companyName.slice(0, 2).toUpperCase())}</div>`;
+      : `<div class="logo-fallback">${escapeHtml(
+          // Initials of the first two words: "Quality International" -> "QI".
+          brand.companyName
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((w) => w.charAt(0))
+            .join("")
+            .toUpperCase() || "QI",
+        )}</div>`;
     const tagline = brand.tagline
       ? `<div class="tagline-band"><p class="tagline">${escapeHtml(brand.tagline)}</p></div>
          <div class="tagline-rule"></div>`
@@ -2010,8 +2038,20 @@ export function QiEvaluationPage() {
           setError(payErr.message);
           return;
         }
-        const due = ((payments ?? []) as TrainingParticipantPayment[]).filter(
-          (p) => (p.amount_cents ?? 0) > 0 && p.payment_status !== "paid",
+        const rows = (payments ?? []) as TrainingParticipantPayment[];
+        // Charges must have been raised (or waived): no row at all means the
+        // trainee was never billed, so the certificate stays on hold.
+        if (rows.length === 0) {
+          setError(
+            `No training charges have been raised for ${row.trainee_name} yet. Save the charges (or waive them) under Approved Trainings → Participants, then send the certificate.`,
+          );
+          return;
+        }
+        const due = rows.filter(
+          (p) =>
+            (p.amount_cents ?? 0) > 0 &&
+            p.payment_status !== "paid" &&
+            p.payment_status !== "waived",
         );
         if (due.length > 0) {
           setError(

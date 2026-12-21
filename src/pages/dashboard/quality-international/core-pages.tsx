@@ -25,7 +25,7 @@ import {
   DEFAULT_INVOICE_PREFIX,
   financialYearOf,
   formatInvoiceNumber,
-  GST_INVOICE_NUMBER_MAX_LENGTH,
+  INVOICE_PREFIX_MAX_LENGTH,
 } from "@/lib/invoices/numbering";
 import {
   billingConfigFrom,
@@ -62,6 +62,8 @@ function inr(cents: number) {
 }
 
 export function QiOverviewPage() {
+  // Trainers (and super admins in Trainer Mode) don't see revenue figures.
+  const { isTrainerView } = useAuth();
   const [stats, setStats] = useState({
     orgs: 0,
     individuals: 0,
@@ -118,7 +120,9 @@ export function QiOverviewPage() {
         .from("training_requests")
         .select("id", { count: "exact", head: true })
         .eq("status", "pending"),
-      firebaseClient.from("invoices").select("amount_cents").eq("status", "paid"),
+      isTrainerView
+        ? Promise.resolve({ data: [] as Invoice[] })
+        : firebaseClient.from("invoices").select("amount_cents").eq("status", "paid"),
       firebaseClient
         .from("training_sessions")
         .select("*")
@@ -174,7 +178,7 @@ export function QiOverviewPage() {
         "training_sessions",
         "enrollments",
         "training_requests",
-        "invoices",
+        ...(isTrainerView ? [] : ["invoices"]),
       ],
       scheduleRefresh,
       (status) => {
@@ -195,7 +199,7 @@ export function QiOverviewPage() {
       window.clearInterval(pollId);
       unsubscribe();
     };
-  }, []);
+  }, [isTrainerView]);
 
   return (
     <div>
@@ -273,10 +277,12 @@ export function QiOverviewPage() {
           label="Open Requests"
           value={loading ? "…" : stats.requests}
         />
-        <StatCard
-          label="Paid Revenue"
-          value={loading ? "…" : inr(stats.revenuePaid)}
-        />
+        {isTrainerView ? null : (
+          <StatCard
+            label="Paid Revenue"
+            value={loading ? "…" : inr(stats.revenuePaid)}
+          />
+        )}
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
@@ -7740,7 +7746,7 @@ export function QiCompanySettingsPage() {
                 <input
                   className={`${field} uppercase`}
                   value={settings.invoice_prefix ?? DEFAULT_INVOICE_PREFIX}
-                  maxLength={12}
+                  maxLength={INVOICE_PREFIX_MAX_LENGTH}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
@@ -7753,14 +7759,6 @@ export function QiCompanySettingsPage() {
                 <span className="mt-1 block font-normal text-slate-500">
                   Next format: <span className="font-mono">{sample}</span>
                 </span>
-                {cfg.gstApplicable &&
-                sample.length > GST_INVOICE_NUMBER_MAX_LENGTH ? (
-                  <span className="mt-1 block font-normal text-amber-700">
-                    This number is {sample.length} characters; GST rules allow
-                    at most {GST_INVOICE_NUMBER_MAX_LENGTH}. Use a shorter prefix
-                    (e.g. {(settings.invoice_prefix || DEFAULT_INVOICE_PREFIX).slice(0, 5)}).
-                  </span>
-                ) : null}
               </label>
               <button
                 type="button"

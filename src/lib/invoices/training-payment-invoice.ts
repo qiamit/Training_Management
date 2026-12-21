@@ -202,6 +202,20 @@ export async function ensureTrainingPaymentInvoice(
   );
   const existing = samePayer[0];
   if (existing) {
+    // The live invoice must cover every charge being marked paid now. A charge
+    // added after it was issued (e.g. one more employee) would otherwise be
+    // marked paid with no invoice line, so refuse and let staff reissue.
+    const covered = new Set(existing.payment_ids ?? []);
+    const uncovered =
+      covered.size > 0
+        ? input.payments.filter((p) => !covered.has(p.id))
+        : [];
+    if (uncovered.length > 0 || mismatchWarning(existing)) {
+      throw new Error(
+        `Invoice ${existing.invoice_number} was already issued for this payer and does not cover all of these charges. ` +
+          "Void it in Finance Management (choose to send the payments back for verification), then verify again to issue one invoice for all of them.",
+      );
+    }
     let invoice = existing;
     if (existing.status !== "paid") {
       const { data, error } = await firebaseClient
