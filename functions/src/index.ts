@@ -11,7 +11,6 @@ import { handleGenerateQuestionPaper } from "./handlers/generateQuestionPaper";
 import { handleListUpcomingTrainings } from "./handlers/listUpcomingTrainings";
 import { handleRateTrainingEffectiveness } from "./handlers/rateTrainingEffectiveness";
 import { handleSendTrainingInvitation } from "./handlers/sendTrainingInvitation";
-import { handleStudyMaterial } from "./handlers/studyMaterial";
 
 const ALLOWED_CORS_ORIGINS = [
   "https://qictpl.com",
@@ -55,8 +54,6 @@ export const sendTrainingInvitation = onRequest(
   defaultOpts,
   handleSendTrainingInvitation,
 );
-// Signed-in learners: the shared files of their own trainings.
-export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);
 
 export const draftTrainingInvitationEmail = onRequest(
   aiOpts,
@@ -98,3 +95,8 @@ export const api = onRequest(defaultOpts, handleApi);
 import { handleAssistant } from "./handlers/assistant";
 
 export const assistant = onRequest(aiOpts, handleAssistant);
+
+// Signed-in learners: the shared files of their own trainings.
+import { handleStudyMaterial } from "./handlers/studyMaterial";
+
+export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);

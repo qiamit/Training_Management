@@ -123,14 +123,14 @@ const QiEvaluationPage = lazy(() =>
     default: m.QiEvaluationPage,
   })),
 );
-const StudyMaterialPage = lazy(() =>
-  import("@/pages/dashboard/study-material-page").then((m) => ({
-    default: m.StudyMaterialPage,
-  })),
-);
 const TraineeEvaluationsPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
     default: m.TraineeEvaluationsPage,
+  })),
+);
+const StudyMaterialPage = lazy(() =>
+  import("@/pages/dashboard/study-material-page").then((m) => ({
+    default: m.StudyMaterialPage,
   })),
 );
 
