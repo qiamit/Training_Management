@@ -8,11 +8,44 @@ import {
 } from "@/lib/auth/roles";
 
 export function ProtectedRoute({ portal }: { portal: LoginRole }) {
-  const { loading, session, profile, assertPortalAccess } = useAuth();
+  const {
+    loading,
+    session,
+    profile,
+    profileFailed,
+    retryProfile,
+    signOut,
+    assertPortalAccess,
+  } = useAuth();
   const location = useLocation();
 
   if (loading) {
     return <StatusScreen message="Loading session…" />;
+  }
+
+  // Still signed in: the login page would only ask for the password again.
+  if (session && !profile && profileFailed) {
+    return (
+      <StatusScreen
+        title="Your Account Could Not Be Loaded"
+        message="Check your internet connection and try again. You are still signed in."
+      >
+        <button
+          type="button"
+          onClick={retryProfile}
+          className="rounded-full bg-accent px-5 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
+        >
+          Try Again
+        </button>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="rounded-full px-4 py-2 text-sm font-semibold text-accent"
+        >
+          Sign Out
+        </button>
+      </StatusScreen>
+    );
   }
 
   if (!session || !profile) {

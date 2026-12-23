@@ -46,6 +46,9 @@ type AuthContextValue = {
   setQiMode: (mode: QiWorkspaceMode) => void;
   isTrainerView: boolean;
   loading: boolean;
+  /** Signed in, but the account's details could not be read. */
+  profileFailed: boolean;
+  retryProfile: () => void;
   refreshProfile: () => Promise<Profile | null>;
   signIn: (
     email: string,
@@ -89,17 +92,46 @@ async function sendVerificationLink(
   await sendEmailVerification(user);
 }
 
+/** Waits before reading the profile again after a failure. */
+const PROFILE_RETRY_MS = [800, 2500];
+
+/** Null when the account has no profile. Throws when that cannot be known. */
 async function fetchProfile(userId: string): Promise<Profile | null> {
-  const { data, error } = await firebaseClient
-    .from("profiles")
-    .select("*")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) {
-    console.error(error);
+  for (let attempt = 0; ; attempt += 1) {
+    const { data, error } = await firebaseClient
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .maybeSingle();
+    if (!error) return (data as Profile | null) ?? null;
+    if (attempt >= PROFILE_RETRY_MS.length) {
+      throw new Error(
+        "Your account could not be loaded. Check your internet connection and try again.",
+      );
+    }
+    await new Promise((done) => setTimeout(done, PROFILE_RETRY_MS[attempt]));
+  }
+}
+
+/** The person's profile; the first super admins get theirs here. */
+async function loadProfile(user: User): Promise<Profile | null> {
+  const found = await fetchProfile(user.uid);
+  if (
+    found ||
+    !user.email ||
+    !bootstrapSuperAdminEmails.includes(user.email.trim().toLowerCase())
+  ) {
+    return found;
+  }
+  try {
+    return await provisionUserProfile(user.uid, user.email, {
+      portal: "quality-international",
+      full_name: user.displayName || "Super Admin",
+    });
+  } catch (err) {
+    console.error(err);
     return null;
   }
-  return (data as Profile | null) ?? null;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -108,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [preferredQiMode, setPreferredQiMode] =
     useState<QiWorkspaceMode>("admin");
   const [loading, setLoading] = useState(true);
+  const [profileFailed, setProfileFailed] = useState(false);
   const provisioningUidRef = useRef<string | null>(null);
 
   const session = useMemo<AuthSession | null>(
@@ -146,30 +179,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [profile?.id, profile?.role],
   );
 
-  const refreshProfile = useCallback(async () => {
+  const reloadProfile = useCallback(async () => {
     const current = firebaseAuth.currentUser;
-    if (!current) {
-      setProfile(null);
-      return null;
-    }
-    let next = await fetchProfile(current.uid);
-    if (
-      !next &&
-      current.email &&
-      bootstrapSuperAdminEmails.includes(current.email.trim().toLowerCase())
-    ) {
-      try {
-        next = await provisionUserProfile(current.uid, current.email, {
-          portal: "quality-international",
-          full_name: current.displayName || "Super Admin",
-        });
-      } catch (err) {
-        console.error(err);
-      }
-    }
+    const next = current ? await loadProfile(current) : null;
     setProfile(next);
+    setProfileFailed(false);
     return next;
   }, []);
+
+  /** Keeps the profile on screen when the new one cannot be read. */
+  const refreshProfile = useCallback(
+    () =>
+      reloadProfile().catch((err: unknown) => {
+        console.error(err);
+        return null;
+      }),
+    [reloadProfile],
+  );
+
+  const retryProfile = useCallback(() => {
+    setLoading(true);
+    reloadProfile()
+      .catch(() => setProfileFailed(true))
+      .finally(() => setLoading(false));
+  }, [reloadProfile]);
+
+  useEffect(() => {
+    if (!profileFailed) return;
+    window.addEventListener("online", retryProfile);
+    return () => window.removeEventListener("online", retryProfile);
+  }, [profileFailed, retryProfile]);
 
   useEffect(() => {
     let mounted = true;
@@ -177,43 +216,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(firebaseAuth, (nextUser) => {
       if (!mounted) return;
       setUser(nextUser);
-      if (nextUser) {
-        if (provisioningUidRef.current === nextUser.uid) {
-          // signUp() is actively provisioning this user's profile; avoid clobbering with null
-          return;
-        }
-        void fetchProfile(nextUser.uid).then(async (p) => {
-          if (provisioningUidRef.current === nextUser.uid) return;
-          let resolved = p;
-          if (
-            !resolved &&
-            nextUser.email &&
-            bootstrapSuperAdminEmails.includes(
-              nextUser.email.trim().toLowerCase(),
-            )
-          ) {
-            try {
-              resolved = await provisionUserProfile(
-                nextUser.uid,
-                nextUser.email,
-                {
-                  portal: "quality-international",
-                  full_name: nextUser.displayName || "Super Admin",
-                },
-              );
-            } catch (err) {
-              console.error(err);
-            }
-          }
-          if (mounted) {
-            setProfile(resolved);
-            setLoading(false);
-          }
-        });
-      } else {
+      setProfileFailed(false);
+      if (!nextUser) {
         setProfile(null);
         setLoading(false);
+        return;
       }
+      // While true, signUp() or signIn() is creating this user's profile.
+      const isProvisioning = () => provisioningUidRef.current === nextUser.uid;
+      const isStale = () =>
+        !mounted ||
+        isProvisioning() ||
+        firebaseAuth.currentUser?.uid !== nextUser.uid;
+      if (isProvisioning()) return;
+      loadProfile(nextUser).then(
+        (loaded) => {
+          if (isStale()) return;
+          setProfile(loaded);
+          setLoading(false);
+        },
+        () => {
+          if (isStale()) return;
+          setProfileFailed(true);
+          setLoading(false);
+        },
+      );
     });
 
     return () => {
@@ -230,7 +257,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email.trim(),
           password,
         );
-        let loadedProfile = await refreshProfile();
+        let loadedProfile = await reloadProfile();
 
         // First sign-in after signup: the profile is created only once the
         // email is verified.
@@ -270,7 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [refreshProfile],
+    [reloadProfile],
   );
 
   const resetPassword = useCallback(async (email: string) => {
@@ -407,6 +434,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setQiMode,
       isTrainerView,
       loading,
+      profileFailed,
+      retryProfile,
       refreshProfile,
       signIn,
       signUp,
@@ -422,6 +451,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setQiMode,
       isTrainerView,
       loading,
+      profileFailed,
+      retryProfile,
       refreshProfile,
       signIn,
       signUp,
