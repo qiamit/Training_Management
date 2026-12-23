@@ -471,3 +471,8 @@ textarea:focus {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The floating Ask QI button would cover a full-screen dialog's Save button. */
+body:has([aria-modal="true"]) .assistant-launcher {
+  display: none;
+}

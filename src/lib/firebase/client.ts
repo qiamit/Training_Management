@@ -759,7 +759,19 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           } else {
             const docData = applyInsertDefaults(this.table, raw);
             const docId = String(docData[pk]);
-            await setDoc(doc(firestore, this.table, docId), docData);
+            const target = doc(firestore, this.table, docId);
+            try {
+              await setDoc(target, docData);
+            } catch (err) {
+              // Someone else added the same row since it was looked up: the
+              // rules refuse to overwrite it, and it is a duplicate to ignore.
+              const added = this.upsertOptions?.ignoreDuplicates
+                ? await getDoc(target).catch(() => null)
+                : null;
+              if (!added?.exists()) throw err;
+              upserted.push({ [pk]: added.id, ...added.data() });
+              continue;
+            }
             upserted.push(docData);
           }
         }

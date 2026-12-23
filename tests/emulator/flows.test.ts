@@ -11,6 +11,7 @@ import {
   loadCertificateVerification,
   saveCertificateVerification,
 } from "@/lib/certificates/verification";
+import { firebaseClient } from "@/lib/firebase/client";
 import { firebaseAuth, firestore, usingEmulators } from "@/lib/firebase/config";
 import type { Invoice, TrainingParticipantPayment } from "@/lib/firebase/types";
 import { voidInvoice } from "@/lib/invoices/training-payment-invoice";
@@ -165,6 +166,27 @@ describe("payment to invoice", () => {
     const second = await verifyPayerGroup(await loadPayerGroup("training", "solo"), staff);
     expect(second.invoice?.created).toBe(true);
     expect(second.invoice?.invoice.sequence_number).toBe(2);
+  });
+});
+
+describe("evaluation list", () => {
+  it("opening it twice at once adds each trainee once, without an error", async () => {
+    await env.clearFirestore();
+    await signInAs("employee", "platform-org");
+    const add = () =>
+      firebaseClient.from("trainee_evaluations").upsert(
+        [1, 2, 3].map((n) => ({
+          id: `training_u${n}`,
+          training_request_id: "training",
+          user_id: `u${n}`,
+          status: "pending_send",
+        })),
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+    const results = await Promise.all([add(), add(), add()]);
+    expect(results.map((r) => r.error)).toEqual([null, null, null]);
+    const { data } = await firebaseClient.from("trainee_evaluations").select("id");
+    expect(data).toHaveLength(3);
   });
 });
 

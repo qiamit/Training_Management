@@ -117,7 +117,7 @@ export function AssistantPanel() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-5 right-5 z-[60] inline-flex items-center gap-2 rounded-full bg-accent px-4 py-3 text-sm font-semibold text-white shadow-card hover:bg-accent-hover print:hidden"
+        className="assistant-launcher fixed bottom-5 right-5 z-[60] inline-flex items-center gap-2 rounded-full bg-accent px-4 py-3 text-sm font-semibold text-white shadow-card hover:bg-accent-hover print:hidden"
       >
         <Icon name="sparkles" />
         Ask QI
