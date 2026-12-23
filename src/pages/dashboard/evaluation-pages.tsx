@@ -36,6 +36,13 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
+import {
+  createAutosaver,
+  dropDraft,
+  keepDraft,
+  newerDraft,
+  type SaveState,
+} from "@/lib/evaluations/autosave";
 import { firebaseClient, firestore, inChunks } from "@/lib/firebase/client";
 import { usePagedRows, type PagedSource } from "@/lib/firebase/paging";
 import type {
@@ -45,6 +52,7 @@ import type {
   Profile,
   ProgrammeTrainingAsset,
   TraineeEvaluation,
+  TraineeEvaluationAnswer,
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
   TrainingParticipantPayment,
@@ -3496,8 +3504,12 @@ export function TraineeEvaluationsPage() {
   >({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  /** By evaluation, once an answer has changed. */
+  const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
+  const savers = useRef(
+    new Map<string, ReturnType<typeof createAutosaver<TraineeEvaluationAnswer[]>>>(),
+  );
 
   async function load() {
     if (!profile) return;
@@ -3580,8 +3592,11 @@ export function TraineeEvaluationsPage() {
       ).filter((n) => !usedNoticeIds.has(n.id));
       for (const n of matched) usedNoticeIds.add(n.id);
       const primary = matched[0] ?? null;
+      const open = e.status === "link_sent" || e.status === "in_progress";
+      const draft = open && !readOnly ? newerDraft(e.id, e.updated_at) : null;
       return {
         ...e,
+        answers: draft ?? e.answers,
         programme_title,
         notification: primary
           ? {
@@ -3604,6 +3619,63 @@ export function TraineeEvaluationsPage() {
   useEffect(() => {
     void load();
   }, [profile?.id]);
+
+  // Phones may close a page in the background without warning.
+  useEffect(() => {
+    const open = savers.current;
+    const saveNow = () => open.forEach((s) => s.flush());
+    document.addEventListener("visibilitychange", saveNow);
+    return () => {
+      document.removeEventListener("visibilitychange", saveNow);
+      saveNow();
+      // What did not get through is kept in the browser for the next visit.
+      open.forEach((s) => s.stop());
+      open.clear();
+    };
+  }, []);
+
+  function patchRow(id: string, patch: Partial<TraineeEvalRow>) {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }
+
+  /** One saver per answer sheet, so an older save never lands on a newer one. */
+  function saverOf(evaluationId: string) {
+    const existing = savers.current.get(evaluationId);
+    if (existing) return existing;
+    const saver = createAutosaver<TraineeEvaluationAnswer[]>({
+      save: (list) =>
+        updateDoc(doc(firestore, "trainee_evaluations", evaluationId), {
+          answers: list,
+          status: "in_progress",
+          updated_at: new Date().toISOString(),
+        }),
+      onState: (state) => {
+        if (state === "saved") dropDraft(evaluationId);
+        setSaveStates((prev) => ({ ...prev, [evaluationId]: state }));
+      },
+    });
+    savers.current.set(evaluationId, saver);
+    return saver;
+  }
+
+  function changeAnswers(
+    row: TraineeEvalRow,
+    next: Record<string, { selectedOption?: number; textAnswer?: string }>,
+  ) {
+    setAnswers(next);
+    const list = (row.questions ?? []).map((q) => ({
+      questionId: q.id,
+      ...next[q.id],
+    }));
+    patchRow(row.id, { answers: list, status: "in_progress" });
+    keepDraft(row.id, list);
+    saverOf(row.id).change(list);
+  }
+
+  function closeAttempt() {
+    if (active) savers.current.get(active.id)?.flush();
+    setActive(null);
+  }
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -3632,19 +3704,8 @@ export function TraineeEvaluationsPage() {
 
   function openAttempt(row: TraineeEvalRow) {
     if (readOnly) return;
-    if (row.status === "submitted" || row.status === "evaluated") {
-      setActive(row);
-      const map: Record<string, { selectedOption?: number; textAnswer?: string }> =
-        {};
-      for (const a of row.answers ?? []) {
-        map[a.questionId] = {
-          selectedOption: a.selectedOption,
-          textAnswer: a.textAnswer,
-        };
-      }
-      setAnswers(map);
-      return;
-    }
+    setError(null);
+    setMessage(null);
     setActive(row);
     const map: Record<string, { selectedOption?: number; textAnswer?: string }> =
       {};
@@ -3655,59 +3716,21 @@ export function TraineeEvaluationsPage() {
       };
     }
     setAnswers(map);
-    if (row.status === "link_sent") {
+    if (row.status === "submitted" || row.status === "evaluated") return;
+
+    if (newerDraft(row.id, row.updated_at)) {
+      // Answers from an earlier visit that never reached the server.
+      changeAnswers(row, map);
+    } else if (row.status === "link_sent") {
+      patchRow(row.id, { status: "in_progress" });
       void firebaseClient
         .from("trainee_evaluations")
-        .update({
-          status: "in_progress",
-          updated_at: new Date().toISOString(),
-        })
+        .update({ status: "in_progress" })
         .eq("id", row.id)
-        .then(() => void load());
+        .then(({ error: openErr }) => {
+          if (openErr) console.error(openErr.message);
+        });
     }
-  }
-
-  async function saveAnswerSheet() {
-    if (readOnly || !active || !profile) return;
-    setError(null);
-    setMessage(null);
-    const payload = (active.questions ?? []).map((q) => ({
-      questionId: q.id,
-      selectedOption: answers[q.id]?.selectedOption,
-      textAnswer: answers[q.id]?.textAnswer,
-    }));
-    setSaving(true);
-    const { error: updErr } = await firebaseClient
-      .from("trainee_evaluations")
-      .update({
-        answers: payload,
-        status:
-          active.status === "submitted" || active.status === "evaluated"
-            ? active.status
-            : "in_progress",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", active.id)
-      .eq("user_id", profile.id);
-    setSaving(false);
-    if (updErr) {
-      setError(updErr.message);
-      return;
-    }
-    setMessage("Answer sheet saved.");
-    setActive((prev) =>
-      prev
-        ? {
-            ...prev,
-            answers: payload,
-            status:
-              prev.status === "submitted" || prev.status === "evaluated"
-                ? prev.status
-                : "in_progress",
-          }
-        : prev,
-    );
-    await load();
   }
 
   async function submitEvaluation(row: TraineeEvalRow) {
@@ -3720,7 +3743,7 @@ export function TraineeEvaluationsPage() {
     const answerMap = new Map(answerList.map((a) => [a.questionId, a]));
     const questions = row.questions ?? [];
     if (questions.length === 0) {
-      setError("Open the question paper and save answers before submitting.");
+      setError("Open the question paper and answer the questions before submitting.");
       return;
     }
     for (const q of questions) {
@@ -3728,33 +3751,51 @@ export function TraineeEvaluationsPage() {
       if (q.type === "mcq") {
         if (a?.selectedOption == null) {
           setError(
-            "Please open the question paper, complete all answers, and Save Answer Sheet before submitting.",
+            "Please open the question paper and answer every question before submitting.",
           );
           return;
         }
       } else if (!a?.textAnswer?.trim()) {
         setError(
-          "Please open the question paper, complete all answers, and Save Answer Sheet before submitting.",
+          "Please open the question paper and answer every question before submitting.",
         );
         return;
       }
     }
 
     setSubmittingId(row.id);
-    const { error: updErr } = await firebaseClient
-      .from("trainee_evaluations")
-      .update({
+    // The answers go along, so nothing depends on a save that is still waiting.
+    savers.current.get(row.id)?.stop();
+    savers.current.delete(row.id);
+    setSaveStates(({ [row.id]: _, ...others }) => others);
+    const slow = setTimeout(
+      () =>
+        setMessage(
+          "Still connecting. Keep this page open: your answers are submitted as soon as the internet is back.",
+        ),
+      6000,
+    );
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(firestore, "trainee_evaluations", row.id), {
+        answers: answerList,
         status: "submitted",
-        submitted_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", row.id)
-      .eq("user_id", profile.id);
-    setSubmittingId(null);
-    if (updErr) {
-      setError(updErr.message);
+        submitted_at: now,
+        updated_at: now,
+      });
+    } catch (err) {
+      setMessage(null);
+      setError(
+        `Your answers could not be submitted: ${
+          err instanceof Error ? err.message : "please try again."
+        }`,
+      );
       return;
+    } finally {
+      clearTimeout(slow);
+      setSubmittingId(null);
     }
+    dropDraft(row.id);
     setMessage("Answer sheet submitted successfully.");
     await load();
   }
@@ -3765,6 +3806,10 @@ export function TraineeEvaluationsPage() {
       active?.status === "evaluated" ||
       readOnly,
     [active?.status, readOnly],
+  );
+
+  const unsaved = Object.values(saveStates).find(
+    (state) => state === "offline" || state === "refused",
   );
 
   return (
@@ -3778,6 +3823,11 @@ export function TraineeEvaluationsPage() {
       />
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+      {!active && unsaved ? (
+        <div className="mb-3">
+          <AnswerSaveStatus state={unsaved} />
+        </div>
+      ) : null}
 
       {rows.length === 0 ? (
         <EmptyState message="No evaluation invitations yet." />
@@ -3930,9 +3980,18 @@ export function TraineeEvaluationsPage() {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  {active.programme_title}
-                </h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    {active.programme_title}
+                  </h2>
+                  {!locked ? (
+                    <InfoHint label="About the answer sheet">
+                      Your answers are saved as you go, also when the internet
+                      drops for a while. When every question is answered, close
+                      this page and press Submit.
+                    </InfoHint>
+                  ) : null}
+                </div>
                 <p className="text-sm text-slate-500">
                   Online answer sheet · {active.questions?.length ?? 0} questions
                 </p>
@@ -3940,7 +3999,7 @@ export function TraineeEvaluationsPage() {
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => setActive(null)}
+                onClick={closeAttempt}
                title="Close" aria-label="Close">
                   <Icon name="close" />
                 </button>
@@ -3972,10 +4031,10 @@ export function TraineeEvaluationsPage() {
                               disabled={locked}
                               checked={answers[q.id]?.selectedOption === oi}
                               onChange={() =>
-                                setAnswers((prev) => ({
-                                  ...prev,
+                                changeAnswers(active, {
+                                  ...answers,
                                   [q.id]: { selectedOption: oi },
-                                }))
+                                })
                               }
                               className="mt-1"
                             />
@@ -3990,10 +4049,10 @@ export function TraineeEvaluationsPage() {
                         className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                         value={answers[q.id]?.textAnswer ?? ""}
                         onChange={(e) =>
-                          setAnswers((prev) => ({
-                            ...prev,
+                          changeAnswers(active, {
+                            ...answers,
                             [q.id]: { textAnswer: e.target.value },
-                          }))
+                          })
                         }
                       />
                     )}
@@ -4003,22 +4062,14 @@ export function TraineeEvaluationsPage() {
             </div>
 
             {!locked ? (
-              <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 px-4 py-4 sm:px-6">
+              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 px-4 py-4 sm:px-6">
+                <AnswerSaveStatus state={saveStates[active.id]} />
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => setActive(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                  onClick={closeAttempt}
+                  className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void saveAnswerSheet()}
-                  className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                >
-                  {saving ? "Saving…" : "Save Answer Sheet"}
+                  Save and Close
                 </button>
               </div>
             ) : null}
@@ -4026,5 +4077,29 @@ export function TraineeEvaluationsPage() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function AnswerSaveStatus({ state }: { state: SaveState | undefined }) {
+  if (!state) return null;
+  if (state === "refused") {
+    return (
+      <p role="alert" className="text-sm text-red-600">
+        Your last answers could not be saved. The test may already be submitted.
+        Reload the page to check.
+      </p>
+    );
+  }
+  return (
+    <p
+      role="status"
+      className={`text-sm ${state === "offline" ? "text-amber-700" : "text-slate-500"}`}
+    >
+      {state === "saved"
+        ? "All answers saved."
+        : state === "saving"
+          ? "Saving…"
+          : "No connection. Your answers are kept on this device and saved when the internet is back."}
+    </p>
   );
 }
