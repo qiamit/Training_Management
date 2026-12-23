@@ -3387,7 +3387,6 @@ export function TraineeEvaluationsPage() {
         .select("id, title, body, link, metadata")
         .eq("user_id", profile.id)
         .eq("kind", "evaluation_invite")
-        .is("read_at", null)
         .order("created_at", { ascending: false })
         .limit(40),
     ]);
@@ -3494,22 +3493,15 @@ export function TraineeEvaluationsPage() {
     }
   }
 
-  async function dismissNotice(notice: EvalNotice) {
-    const ids = notice.duplicateIds.length
-      ? notice.duplicateIds
-      : [notice.id];
-    await firebaseClient
+  /** The instructions stay available here after they have been read. */
+  function closeNotice(notice: EvalNotice) {
+    setViewNotice(null);
+    if (readOnly) return;
+    void firebaseClient
       .from("app_notifications")
       .update({ read_at: new Date().toISOString() })
-      .in("id", ids);
-    setRows((prev) =>
-      prev.map((r) =>
-        r.notification?.duplicateIds.some((id) => ids.includes(id))
-          ? { ...r, notification: null }
-          : r,
-      ),
-    );
-    setViewNotice(null);
+      .in("id", notice.duplicateIds)
+      .is("read_at", null);
   }
 
   function openAttempt(row: TraineeEvalRow) {
@@ -3794,9 +3786,9 @@ export function TraineeEvaluationsPage() {
               <button
                 type="button"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                onClick={() => void dismissNotice(viewNotice)}
+                onClick={() => closeNotice(viewNotice)}
               >
-                Dismiss
+                Done
               </button>
             </div>
           </div>

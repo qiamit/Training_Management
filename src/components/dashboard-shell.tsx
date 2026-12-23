@@ -4,6 +4,7 @@ import { Icon, type IconName } from "@/components/icon";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { InfoHint } from "@/components/info-hint";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { useAppTheme } from "@/features/theme/use-app-theme";
 import { useAuth } from "@/features/auth/AuthProvider";
 
@@ -431,6 +432,7 @@ export function DashboardShell({
               <span className="lg:hidden">{shellBrand.name}</span>
             </p>
             {workspaceControls}
+            <NotificationBell />
           </header>
 
           <main className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8">

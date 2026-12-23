@@ -347,6 +347,47 @@ describe("website enquiries", () => {
   });
 });
 
+describe("notifications", () => {
+  const notice = (id: string, userId: string) => ({
+    id,
+    user_id: userId,
+    title: "Payment request",
+    body: "Please pay",
+    kind: "payment_link",
+    metadata: {},
+    read_at: null,
+    created_at: NOW,
+  });
+  const mine = (uid: string, of = uid) =>
+    getDocs(query(collection(as(uid), "app_notifications"), where("user_id", "==", of)));
+
+  beforeEach(() => seed(env, { "app_notifications/one": notice("one", "learner") }));
+
+  it("are read by their owner and the office, not by trainers or others", async () => {
+    await assertSucceeds(mine("learner"));
+    await assertSucceeds(mine("trainer"));
+    await assertSucceeds(mine("staff", "learner"));
+    await assertFails(mine("trainer", "learner"));
+    await assertFails(mine("learner2", "learner"));
+  });
+
+  it("can be marked as read by their owner but not rewritten", async () => {
+    const one = (uid: string) => doc(as(uid), "app_notifications/one");
+    await assertSucceeds(updateDoc(one("learner"), { read_at: NOW, updated_at: NOW }));
+    await assertFails(updateDoc(one("learner"), { title: "Changed" }));
+    await assertFails(updateDoc(one("trainer"), { read_at: NOW }));
+  });
+
+  it("can still be sent by a trainer, not by a learner to someone else", async () => {
+    await assertSucceeds(
+      setDoc(doc(as("trainer"), "app_notifications/two"), notice("two", "learner")),
+    );
+    await assertFails(
+      setDoc(doc(as("learner2"), "app_notifications/three"), notice("three", "learner")),
+    );
+  });
+});
+
 describe("study material", () => {
   const asset = (category: string, shared: boolean) => ({
     id: "asset",

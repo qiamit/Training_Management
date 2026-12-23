@@ -138,6 +138,15 @@ after the question paper). The days are at the top of
 - The deploy creates one Cloud Scheduler job (Blaze plan, which Cloud Functions
   already need; Google includes three jobs free per billing account).
 
+## Notification bell
+
+Every signed-in page has a bell with the person's own notifications, stored one
+document per person in `app_notifications`. The Cloud Functions in
+`functions/src/handlers/notificationEvents.ts` add them when a website enquiry,
+training request, payment or test changes; who is told and in which words is in
+`functions/src/lib/notificationPlans.ts`. Anything whose `kind` starts with
+`payment` is hidden from trainers and in Trainer Mode.
+
 ## Project structure
 
 ```

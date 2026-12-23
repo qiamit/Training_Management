@@ -129,3 +129,11 @@ export const sendReminders = onSchedule(
     await runReminders(new Date(), readDeliveryConfig().email);
   },
 );
+
+// Database changes that people hear about in their notification bell.
+export {
+  notifyEvaluation,
+  notifyNewEnquiry,
+  notifyPayment,
+  notifyTrainingRequest,
+} from "./handlers/notificationEvents";
