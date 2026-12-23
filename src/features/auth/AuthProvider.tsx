@@ -50,10 +50,12 @@ type AuthContextValue = {
   signIn: (
     email: string,
     password: string,
+    continuePath?: string,
   ) => Promise<{ error?: string; profile?: Profile | null }>;
   signUp: (
     portal: LoginRole,
     form: Record<string, string>,
+    continuePath?: string,
   ) => Promise<{ error?: string; message?: string }>;
   resetPassword: (email: string) => Promise<{ error?: string; message?: string }>;
   signOut: () => Promise<void>;
@@ -61,6 +63,31 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * Sends the verification link. `continuePath` is where its "Continue" button
+ * leads, so the person comes back to the right sign-in page even when they
+ * open the email on another device.
+ */
+async function sendVerificationLink(
+  user: User,
+  continuePath?: string,
+): Promise<void> {
+  if (continuePath) {
+    try {
+      await sendEmailVerification(user, {
+        url: `${window.location.origin}${continuePath}`,
+      });
+      return;
+    } catch (err) {
+      // This web address is not on Firebase's authorized list: the plain link
+      // still verifies the email, it just has no way back.
+      const code = (err as { code?: string }).code ?? "";
+      if (!code.includes("continue-uri")) throw err;
+    }
+  }
+  await sendEmailVerification(user);
+}
 
 async function fetchProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await firebaseClient
@@ -196,7 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, continuePath?: string) => {
       try {
         const cred = await signInWithEmailAndPassword(
           firebaseAuth,
@@ -212,7 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (pending) {
             await cred.user.reload();
             if (!cred.user.emailVerified) {
-              await sendEmailVerification(cred.user).catch(() => {});
+              await sendVerificationLink(cred.user, continuePath).catch(() => {});
               await firebaseSignOut(firebaseAuth);
               return {
                 error:
@@ -267,7 +294,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(
-    async (portal: LoginRole, form: Record<string, string>) => {
+    async (
+      portal: LoginRole,
+      form: Record<string, string>,
+      continuePath?: string,
+    ) => {
       const email = form.email?.trim();
       const password = form.password;
       if (!email || !password) {
@@ -318,7 +349,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             await cred.user.delete().catch(() => {});
             throw saveErr;
           });
-          await sendEmailVerification(cred.user);
+          await sendVerificationLink(cred.user, continuePath);
         } finally {
           provisioningUidRef.current = null;
           await firebaseSignOut(firebaseAuth);
