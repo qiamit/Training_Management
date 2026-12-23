@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { InfoHint } from "@/components/info-hint";
+import { courseRef, withTraining } from "@/features/join-training/chosen-training";
 import { firebaseClient } from "@/lib/firebase/client";
 import { PageShell, Pager, PanelHeading, TabPanel } from "./PageTabs";
 import { useFitLayout, usePageTab, usePagination } from "./page-tabs-hooks";
@@ -337,13 +338,19 @@ export function TrainingsPage() {
                 </dl>
                 <div className="mt-4 flex gap-2">
                   <Link
-                    to="/login/organization?mode=signup"
+                    to={withTraining(
+                      "/login/organization?mode=signup",
+                      courseRef(course.title),
+                    )}
                     className="flex-1 rounded-full bg-accent px-3 py-2 text-center text-xs font-bold text-white hover:bg-accent-hover"
                   >
                     Book for Team
                   </Link>
                   <Link
-                    to="/login/individual?mode=signup"
+                    to={withTraining(
+                      "/login/individual?mode=signup",
+                      courseRef(course.title),
+                    )}
                     className="flex-1 rounded-full border border-line bg-accent/10 px-3 py-2 text-center text-xs font-bold text-ink hover:bg-accent/10"
                   >
                     Join Solo
@@ -378,12 +385,15 @@ export function TrainingsPage() {
           >
             {(() => {
               const scheduled = isScheduledTraining(actionTraining.status);
-              const orgPath = scheduled
-                ? "/login/organization?mode=signup"
-                : "/login/organization";
-              const individualPath = scheduled
-                ? "/login/individual?mode=signup"
-                : "/login/individual";
+              const mode = scheduled ? "?mode=signup" : "";
+              const orgPath = withTraining(
+                `/login/organization${mode}`,
+                actionTraining.training_code,
+              );
+              const individualPath = withTraining(
+                `/login/individual${mode}`,
+                actionTraining.training_code,
+              );
               return (
                 <>
                   <h2

@@ -1,5 +1,6 @@
 import { industryLabel, titleCase } from "@/lib/auth/roles";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   EmptyState,
   PageHeader,
@@ -27,6 +28,17 @@ import type {
   TrainingRequest,
   TrainingSession,
 } from "@/lib/firebase/types";
+import {
+  CUSTOM_PROGRAMME,
+  EMPTY_REQUEST_FORM,
+  isAlreadyAssigned,
+  isAlreadyRequested,
+  requestFields,
+  requestFormFor,
+  requestFormFrom,
+  requestTitle,
+  useArrivingTraining,
+} from "@/features/join-training/chosen-training";
 import { Icon } from "@/components/icon";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 
@@ -1943,10 +1955,11 @@ export function OrgTrainingPlanPage() {
   const [showEmployeePicker, setShowEmployeePicker] = useState(false);
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [reqForm, setReqForm] = useState({
-    programme_id: "",
-    preferred_date: "",
-  });
+  const [reqForm, setReqForm] = useState(EMPTY_REQUEST_FORM);
+  const [planLoaded, setPlanLoaded] = useState(false);
+  const navigate = useNavigate();
+  const { lookup: arriving, clear: clearArriving } =
+    useArrivingTraining(!readOnly);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
@@ -1992,6 +2005,7 @@ export function OrgTrainingPlanPage() {
     setSelectedRequestIds((prev) =>
       prev.filter((id) => (reqs.data ?? []).some((r) => r.id === id)),
     );
+    setPlanLoaded(true);
   }
 
   useEffect(() => {
@@ -2000,9 +2014,37 @@ export function OrgTrainingPlanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.org_id]);
 
-  function programmeTitle(programmeId: string | null) {
-    if (!programmeId) return "—";
-    return programmes.find((p) => p.id === programmeId)?.title ?? "—";
+  // Coming from "Join Training" on the website: open the form filled in.
+  useEffect(() => {
+    if (!planLoaded || !arriving) return;
+    if (arriving.status !== "found") {
+      setError(
+        arriving.status === "gone"
+          ? "The training you chose is no longer open. Please request another one."
+          : "The training you chose could not be loaded. Please select it with Request Training.",
+      );
+      clearArriving();
+      return;
+    }
+    const chosen = arriving.training;
+    if (isAlreadyAssigned(chosen, requests)) {
+      navigate("/dashboard/organization/assigned-trainings", { replace: true });
+      return;
+    }
+    if (isAlreadyRequested(chosen, requests)) {
+      setMessage(`You have already requested ${chosen.title}.`);
+      clearArriving();
+      return;
+    }
+    setReqForm(requestFormFor(chosen, programmes));
+    setShowEmployeePicker(true);
+    setShowRequestModal(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planLoaded, arriving]);
+
+  function programmeTitle(request: TrainingRequest) {
+    if (!request.programme_id) return requestTitle(request) || "—";
+    return programmes.find((p) => p.id === request.programme_id)?.title ?? "—";
   }
 
   function toggleRequestSelect(id: string) {
@@ -2054,7 +2096,8 @@ export function OrgTrainingPlanPage() {
   }
 
   function resetRequestForm() {
-    setReqForm({ programme_id: "", preferred_date: "" });
+    setReqForm(EMPTY_REQUEST_FORM);
+    clearArriving();
     setSelectedEmployeeIds([]);
     setShowEmployeePicker(false);
     setEditingRequestId(null);
@@ -2066,10 +2109,7 @@ export function OrgTrainingPlanPage() {
     setError(null);
     setMessage(null);
     setEditingRequestId(request.id);
-    setReqForm({
-      programme_id: request.programme_id ?? "",
-      preferred_date: request.preferred_date ?? "",
-    });
+    setReqForm(requestFormFrom(request));
     setSelectedEmployeeIds(request.employee_ids ?? []);
     setShowEmployeePicker(true);
     setShowRequestModal(true);
@@ -2078,7 +2118,7 @@ export function OrgTrainingPlanPage() {
   async function deleteRequest(request: TrainingRequest) {
     if (readOnly) return;
     const ok = window.confirm(
-      `Delete training request for "${programmeTitle(request.programme_id)}"?`,
+      `Delete training request for "${programmeTitle(request)}"?`,
     );
     if (!ok) return;
     setMessage(null);
@@ -2128,11 +2168,16 @@ export function OrgTrainingPlanPage() {
       return;
     }
 
-    const programme = programmes.find((p) => p.id === reqForm.programme_id);
     const selectedNames = employees
       .filter((e) => selectedEmployeeIds.includes(e.id))
       .map((e) => e.full_name || e.email || e.employee_code)
       .join(", ");
+
+    const fields = requestFields(
+      reqForm,
+      programmes,
+      `Employees requested: ${selectedNames}`,
+    );
 
     setSubmitting(true);
     try {
@@ -2140,10 +2185,7 @@ export function OrgTrainingPlanPage() {
         const { error: err } = await firebaseClient
           .from("training_requests")
           .update({
-            programme_id: reqForm.programme_id,
-            title: `Request: ${programme?.title ?? "Training"}`,
-            message: `Employees requested: ${selectedNames}`,
-            preferred_date: reqForm.preferred_date,
+            ...fields,
             employee_ids: selectedEmployeeIds,
           })
           .eq("id", editingRequestId);
@@ -2155,10 +2197,7 @@ export function OrgTrainingPlanPage() {
       } else {
         const { error: err } = await firebaseClient.from("training_requests").insert({
           org_id: profile.org_id,
-          programme_id: reqForm.programme_id,
-          title: `Request: ${programme?.title ?? "Training"}`,
-          message: `Employees requested: ${selectedNames}`,
-          preferred_date: reqForm.preferred_date,
+          ...fields,
           requested_by: profile.id,
           employee_ids: selectedEmployeeIds,
           status: "pending",
@@ -2255,10 +2294,16 @@ export function OrgTrainingPlanPage() {
                       setReqForm((f) => ({
                         ...f,
                         programme_id: e.target.value,
+                        website_note: "",
                       }))
                     }
                   >
                     <option value="">Select programme</option>
+                    {reqForm.custom_title ? (
+                      <option value={CUSTOM_PROGRAMME}>
+                        {reqForm.custom_title}
+                      </option>
+                    ) : null}
                     {programmes.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.title}
@@ -2470,12 +2515,12 @@ export function OrgTrainingPlanPage() {
                         type="checkbox"
                         checked={selectedRequestIds.includes(r.id)}
                         onChange={() => toggleRequestSelect(r.id)}
-                        aria-label={`Select ${programmeTitle(r.programme_id)}`}
+                        aria-label={`Select ${programmeTitle(r)}`}
                         className="h-4 w-4"
                       />
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-left font-medium text-slate-900">
-                      {programmeTitle(r.programme_id)}
+                      {programmeTitle(r)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-slate-700">
                       {r.preferred_date
@@ -2548,7 +2593,7 @@ export function OrgTrainingPlanPage() {
                   Requested Employees
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  {programmeTitle(viewingRequest.programme_id)}
+                  {programmeTitle(viewingRequest)}
                 </p>
               </div>
               <button
