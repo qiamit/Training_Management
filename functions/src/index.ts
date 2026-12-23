@@ -11,6 +11,7 @@ import { handleGenerateQuestionPaper } from "./handlers/generateQuestionPaper";
 import { handleListUpcomingTrainings } from "./handlers/listUpcomingTrainings";
 import { handleRateTrainingEffectiveness } from "./handlers/rateTrainingEffectiveness";
 import { handleSendTrainingInvitation } from "./handlers/sendTrainingInvitation";
+import { handleSubmitEnquiry } from "./handlers/submitEnquiry";
 
 const ALLOWED_CORS_ORIGINS = [
   "https://qictpl.com",
@@ -49,6 +50,11 @@ export const deleteTrainer = onRequest(defaultOpts, handleDeleteTrainer);
 export const listUpcomingTrainings = onRequest(
   defaultOpts,
   handleListUpcomingTrainings,
+);
+// Public (no sign-in): saves an enquiry from the website's Contact page.
+export const submitEnquiry = onRequest(
+  { ...defaultOpts, timeoutSeconds: 30, memory: "256MiB", maxInstances: 2 },
+  handleSubmitEnquiry,
 );
 export const sendTrainingInvitation = onRequest(
   defaultOpts,

@@ -117,6 +117,12 @@ const QiEmployeesPage = lazy(() =>
   })),
 );
 
+const QiEnquiriesPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/enquiries-page").then(
+    (m) => ({ default: m.QiEnquiriesPage }),
+  ),
+);
+
 // Evaluation pages
 const QiEvaluationPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
@@ -263,6 +269,7 @@ export default function App() {
             path="training-requests"
             element={<QiTrainingRequestsPage />}
           />
+          <Route path="enquiries" element={<QiEnquiriesPage />} />
           <Route path="finance" element={<QiFinancePage />} />
           <Route path="trainers" element={<QiTrainersPage />} />
           <Route path="qi-employees" element={<QiEmployeesPage />} />

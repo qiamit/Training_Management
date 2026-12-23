@@ -21,6 +21,7 @@ export function QiDashboardLayout() {
     "name" | "logo_url"
   > | null>(null);
   const [proofsWaiting, setProofsWaiting] = useState(0);
+  const [newEnquiries, setNewEnquiries] = useState(0);
 
   // Payment proofs submitted by payers and not yet verified: shown as a
   // count on Finance Management so staff notice new proofs.
@@ -38,6 +39,28 @@ export function QiDashboardLayout() {
       cancelled = true;
     };
   }, [profile, location.pathname]);
+
+  // Website enquiries nobody has handled yet, shown as a count on the menu.
+  // Trainers cannot read enquiries.
+  const seesEnquiries = canUseQiModeSwitch(profile?.role);
+  useEffect(() => {
+    if (!seesEnquiries) return;
+    let cancelled = false;
+    const loadCount = () =>
+      void firebaseClient
+        .from("enquiries")
+        .select("id")
+        .eq("status", "new")
+        .then(({ data, error }) => {
+          if (!cancelled && !error) setNewEnquiries((data ?? []).length);
+        });
+    loadCount();
+    window.addEventListener("qi-enquiries-updated", loadCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("qi-enquiries-updated", loadCount);
+    };
+  }, [seesEnquiries, location.pathname]);
 
   useEffect(() => {
     const loadCompany = () => {
@@ -81,6 +104,11 @@ export function QiDashboardLayout() {
     }
   }
 
+  const badges: Record<string, number> = {
+    "/dashboard/quality-international/finance": proofsWaiting,
+    "/dashboard/quality-international/enquiries": newEnquiries,
+  };
+
   const modeSwitch = showModeSwitch ? (
     <div
       className="segmented"
@@ -122,9 +150,7 @@ export function QiDashboardLayout() {
       workspaceTitle={companyName}
       workspaceControls={modeSwitch}
       navItems={navForProfile(profile.role, qiMode).map((item) =>
-        item.href === "/dashboard/quality-international/finance" && proofsWaiting > 0
-          ? { ...item, badge: proofsWaiting }
-          : item,
+        badges[item.href] ? { ...item, badge: badges[item.href] } : item,
       )}
     >
       <Outlet />
