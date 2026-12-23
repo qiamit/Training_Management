@@ -4182,6 +4182,9 @@ export function QiStaffProfilesPage({
 }: {
   kind: "trainer" | "employee";
 }) {
+  // Staff accounts are added, approved, switched off and deleted by a super
+  // admin only (also enforced in firestore.rules and the Cloud Functions).
+  const isSuperAdmin = useAuth().profile?.role === "super_admin";
   const isTrainer = kind === "trainer";
   const pageTitle = isTrainer ? "Trainers Profile" : "QI Employees";
   const roleLabel = isTrainer ? "Trainer" : "QI Employee";
@@ -4614,13 +4617,15 @@ export function QiStaffProfilesPage({
       <PageHeader
         title={pageTitle}
         actions={
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            Add {roleLabel}
-          </button>
+          isSuperAdmin ? (
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            >
+              Add {roleLabel}
+            </button>
+          ) : null
         }
       />
       {error && !showAddModal ? (
@@ -4880,7 +4885,7 @@ export function QiStaffProfilesPage({
 
       {rows.length === 0 ? (
         <EmptyState
-          message={`No ${isTrainer ? "trainers" : "QI employees"} yet. Click Add ${roleLabel} to create one.`}
+          message={`No ${isTrainer ? "trainers" : "QI employees"} yet.${isSuperAdmin ? ` Click Add ${roleLabel} to create one.` : ""}`}
         />
       ) : (
         <Panel className="!p-0 overflow-hidden">
@@ -5015,6 +5020,7 @@ export function QiStaffProfilesPage({
                                     : "border-slate-300 bg-slate-50 text-slate-700"
                               }`}
                               value={effectiveStatus}
+                              disabled={!isSuperAdmin}
                               aria-label={`Status for ${p.full_name || p.email}`}
                               onChange={(e) => {
                                 if (e.target.value === "pending") return;
@@ -5044,15 +5050,17 @@ export function QiStaffProfilesPage({
                           >
                             <Icon name="pencil" />
                           </button>
-                          <button
-                            type="button"
-                            title="Delete"
-                            aria-label={`Delete ${p.full_name || p.email}`}
-                            onClick={() => void deleteStaff(p)}
-                            className="icon-button hover:bg-rose-50"
-                          >
-                            <Icon name="trash" />
-                          </button>
+                          {isSuperAdmin ? (
+                            <button
+                              type="button"
+                              title="Delete"
+                              aria-label={`Delete ${p.full_name || p.email}`}
+                              onClick={() => void deleteStaff(p)}
+                              className="icon-button hover:bg-rose-50"
+                            >
+                              <Icon name="trash" />
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

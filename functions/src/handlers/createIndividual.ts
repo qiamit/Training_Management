@@ -6,7 +6,7 @@ import {
   adminDb,
   ensureSystemOrg,
   handlePreflightOrMethod,
-  isApprovedQiStaff,
+  isApprovedQiOffice,
   nowIso,
   sendJson,
   verifyBearerUser,
@@ -50,7 +50,7 @@ export async function handleCreateIndividual(
       return;
     }
 
-    if (!isApprovedQiStaff(authResult.caller.profile)) {
+    if (!isApprovedQiOffice(authResult.caller.profile)) {
       sendJson(
         req,
         res,

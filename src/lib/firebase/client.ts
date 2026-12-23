@@ -433,12 +433,18 @@ async function fetchMatchingDocs(
       new Set(pkIn.values.filter((v): v is string => typeof v === "string" && v.length > 0)),
     );
     if (ids.length === 0) return [];
+    // One record the user may not see must not hide the others: leave it out.
     const snaps = await Promise.all(
-      ids.map((id) => getDoc(doc(firestore, table, id))),
+      ids.map((id) =>
+        getDoc(doc(firestore, table, id)).catch((err: unknown) => {
+          if ((err as { code?: string }).code === "permission-denied") return null;
+          throw err;
+        }),
+      ),
     );
     const results: Array<{ docId: string; data: Record<string, unknown> }> = [];
     for (const snap of snaps) {
-      if (!snap.exists()) continue;
+      if (!snap?.exists()) continue;
       const data = { [pk]: snap.id, ...snap.data() } as Record<string, unknown>;
       if (filters.every((f) => matchesFilter(data, f))) {
         results.push({ docId: snap.id, data });

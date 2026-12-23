@@ -1628,13 +1628,27 @@ export function QiAssignProgrammesPage() {
     if (sessionIds.length > 0) {
       const { data: sessionRows } = await firebaseClient
         .from("training_sessions")
-        .select("id, meeting_link, meeting_platform")
+        .select("id, training_request_id, meeting_link, meeting_platform")
         .in("id", sessionIds);
+      const requestIdBySession = new Map(
+        requests.map((r) => [r.session_id, r.id]),
+      );
       for (const s of sessionRows ?? []) {
         sessionMeetingById.set(s.id, {
           meeting_link: s.meeting_link,
           meeting_platform: s.meeting_platform,
         });
+        // Sessions made before this field existed: without it their learners
+        // cannot open the session.
+        if (!s.training_request_id) {
+          void firebaseClient
+            .from("training_sessions")
+            .update({ training_request_id: requestIdBySession.get(s.id) })
+            .eq("id", s.id)
+            .then(({ error: linkErr }) => {
+              if (linkErr) console.error(linkErr.message);
+            });
+        }
       }
     }
 
@@ -2257,6 +2271,7 @@ export function QiAssignProgrammesPage() {
     try {
       let sessionId = inviteRow.session_id;
       const sessionPayload = {
+        training_request_id: inviteRow.id,
         programme_id: inviteRow.programme_id,
         title: inviteRow.programme_title,
         starts_at: startsAtIso,
@@ -2390,17 +2405,22 @@ export function QiAssignProgrammesPage() {
     if (ids.length === 0) return;
     setLoadingParticipants(true);
     // Shown next to the charges so staff know GST is added on top.
-    void loadBillingSettings()
-      .then((b) => setBillingConfig(b.config))
-      .catch(() => setBillingConfig(null));
+    if (!isTrainerView) {
+      void loadBillingSettings()
+        .then((b) => setBillingConfig(b.config))
+        .catch(() => setBillingConfig(null));
+    }
     try {
       const [{ data: people }, { data: payments }] = await Promise.all([
         firebaseClient.from("profiles").select("*").in("id", ids),
-        firebaseClient
-          .from("training_participant_payments")
-          .select("*")
-          .eq("training_request_id", row.id)
-          .in("user_id", ids),
+        // Trainers see who takes part, not what they pay.
+        isTrainerView
+          ? Promise.resolve({ data: [] as TrainingParticipantPayment[] })
+          : firebaseClient
+              .from("training_participant_payments")
+              .select("*")
+              .eq("training_request_id", row.id)
+              .in("user_id", ids),
       ]);
 
       const profiles = (people ?? []) as Profile[];
@@ -3537,7 +3557,9 @@ export function QiAssignProgrammesPage() {
               </p>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[960px] border-collapse text-sm">
+                <table
+                  className={`w-full border-collapse text-sm ${isTrainerView ? "" : "min-w-[960px]"}`}
+                >
                   <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
@@ -3573,27 +3595,31 @@ export function QiAssignProgrammesPage() {
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Mobile
                       </th>
-                      <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        <span className="inline-flex items-center gap-1.5">
-                          Training Charges (₹, before GST)
-                          <InfoHint label="How charges and GST work">
-                            {billingConfig?.gstApplicable
-                              ? `Charges are entered before tax. GST @ ${bpsToPercentLabel(billingConfig.gstRateBps)} is added on top (CGST + SGST for a payer in ${billingConfig.supplier.state || "your state"}, IGST otherwise); the payer sees the total payable on their Training Payment page and the tax invoice is issued when the payment is marked paid.`
-                              : billingConfig
-                                ? "GST is switched off in Company Setting → Invoice & GST: the payer pays exactly these charges and receives a plain invoice."
-                                : "Charges are entered before tax; GST (if applicable) is added on the payer's page and invoice."}{" "}
-                            An organization pays for all its employees on this
-                            training together; an individual learner pays only
-                            for themselves.
-                          </InfoHint>
-                        </span>
-                      </th>
-                      <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        Send Payment Link
-                      </th>
-                      <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        Payment Status
-                      </th>
+                      {isTrainerView ? null : (
+                        <>
+                          <th className="border border-slate-200 px-3 py-2.5 text-center">
+                            <span className="inline-flex items-center gap-1.5">
+                              Training Charges (₹, before GST)
+                              <InfoHint label="How charges and GST work">
+                                {billingConfig?.gstApplicable
+                                  ? `Charges are entered before tax. GST @ ${bpsToPercentLabel(billingConfig.gstRateBps)} is added on top (CGST + SGST for a payer in ${billingConfig.supplier.state || "your state"}, IGST otherwise); the payer sees the total payable on their Training Payment page and the tax invoice is issued when the payment is marked paid.`
+                                  : billingConfig
+                                    ? "GST is switched off in Company Setting → Invoice & GST: the payer pays exactly these charges and receives a plain invoice."
+                                    : "Charges are entered before tax; GST (if applicable) is added on the payer's page and invoice."}{" "}
+                                An organization pays for all its employees on this
+                                training together; an individual learner pays only
+                                for themselves.
+                              </InfoHint>
+                            </span>
+                          </th>
+                          <th className="border border-slate-200 px-3 py-2.5 text-center">
+                            Send Payment Link
+                          </th>
+                          <th className="border border-slate-200 px-3 py-2.5 text-center">
+                            Payment Status
+                          </th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -3643,142 +3669,146 @@ export function QiAssignProgrammesPage() {
                           <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                             {p.mobile || "—"}
                           </td>
-                          <td className="border border-slate-200 px-3 py-2.5 text-center">
-                            <div className="inline-flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                step="0.01"
-                                disabled={busy}
-                                value={chargeDrafts[p.id] ?? "0"}
-                                onChange={(e) =>
-                                  applyChargesToSameOrg(p.id, e.target.value)
-                                }
-                                onBlur={() => void saveTrainingCharges(p.id)}
-                                className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm"
-                                aria-label={`Training charges for ${p.full_name || p.email}`}
-                              />
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void saveTrainingCharges(p.id)}
-                                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                              >
-                                Save
-                              </button>
-                            </div>
-                          </td>
-                          <td className="border border-slate-200 px-3 py-2.5 text-center">
-                            <button
-                              type="button"
-                              disabled={busy || paymentLinkBusy}
-                              onClick={() => void openPaymentLinkWindow(p.id)}
-                              className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-                            >
-                              {busy
-                                ? "…"
-                                : pay?.payment_link_sent_at
-                                  ? "Resend Link"
-                                  : "Send Link"}
-                            </button>
-                            {pay?.payment_link_sent_at ? (
-                              <div className="mt-1 text-[10px] text-slate-500">
-                                Sent{" "}
-                                {formatDateTime(pay.payment_link_sent_at)}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="border border-slate-200 px-3 py-2.5 text-center">
-                            <select
-                              disabled={busy}
-                              value={status}
-                              onChange={(e) =>
-                                void updatePaymentStatus(
-                                  p.id,
-                                  e.target.value as TrainingParticipantPaymentStatus,
-                                )
-                              }
-                              aria-label={`Payment status for ${p.full_name || p.email}`}
-                              className={`rounded-lg border px-2 py-1.5 text-xs font-semibold capitalize ${
-                                status === "paid"
-                                  ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                                  : status === "link_sent" || status === "submitted"
-                                    ? "border-sky-300 bg-sky-50 text-sky-800"
-                                    : status === "waived"
-                                      ? "border-slate-300 bg-slate-50 text-slate-700"
-                                      : "border-amber-300 bg-amber-50 text-amber-800"
-                              }`}
-                            >
-                              <option value="pending">Pending</option>
-                              <option value="link_sent">Link Sent</option>
-                              {status === "submitted" ? (
-                                <option value="submitted" disabled>
-                                  Proof Submitted
-                                </option>
-                              ) : null}
-                              <option value="paid">Paid</option>
-                              <option value="waived">Waived</option>
-                            </select>
-                            {pay?.payment_reference &&
-                            (status === "submitted" || status === "paid") ? (
-                              <div className="mt-1.5 space-y-0.5 text-left text-[11px] text-slate-600">
-                                <div>
-                                  UTR:{" "}
-                                  <span className="break-all font-mono">
-                                    {pay.payment_reference}
-                                  </span>
-                                </div>
-                                <div>
-                                  {paymentMethodLabel(pay.payment_method)}
-                                  {pay.paid_on
-                                    ? ` · ${formatDate(pay.paid_on)}`
-                                    : ""}
-                                </div>
-                                {pay.proof_storage_path ? (
+                          {isTrainerView ? null : (
+                            <>
+                              <td className="border border-slate-200 px-3 py-2.5 text-center">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.01"
+                                    disabled={busy}
+                                    value={chargeDrafts[p.id] ?? "0"}
+                                    onChange={(e) =>
+                                      applyChargesToSameOrg(p.id, e.target.value)
+                                    }
+                                    onBlur={() => void saveTrainingCharges(p.id)}
+                                    className="w-28 rounded-lg border border-slate-300 px-2 py-1.5 text-center text-sm"
+                                    aria-label={`Training charges for ${p.full_name || p.email}`}
+                                  />
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      void viewPaymentProof(pay.proof_storage_path!)
-                                    }
-                                    className="font-semibold text-indigo-700 underline"
+                                    disabled={busy}
+                                    onClick={() => void saveTrainingCharges(p.id)}
+                                    className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                   >
-                                    View Proof File
+                                    Save
                                   </button>
-                                ) : (
-                                  <div className="text-slate-400">No file attached</div>
-                                )}
-                              </div>
-                            ) : null}
-                            {status === "submitted" ? (
-                              <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                                </div>
+                              </td>
+                              <td className="border border-slate-200 px-3 py-2.5 text-center">
                                 <button
                                   type="button"
-                                  disabled={busy}
-                                  onClick={() => void updatePaymentStatus(p.id, "paid")}
-                                  className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  disabled={busy || paymentLinkBusy}
+                                  onClick={() => void openPaymentLinkWindow(p.id)}
+                                  className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                                 >
-                                  {busy ? "…" : "Verify & Mark Paid"}
+                                  {busy
+                                    ? "…"
+                                    : pay?.payment_link_sent_at
+                                      ? "Resend Link"
+                                      : "Send Link"}
                                 </button>
-                                <button
-                                  type="button"
+                                {pay?.payment_link_sent_at ? (
+                                  <div className="mt-1 text-[10px] text-slate-500">
+                                    Sent{" "}
+                                    {formatDateTime(pay.payment_link_sent_at)}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="border border-slate-200 px-3 py-2.5 text-center">
+                                <select
                                   disabled={busy}
-                                  onClick={() => {
-                                    setRejectProofUserId(p.id);
-                                    setRejectProofReason("");
-                                  }}
-                                  className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                  value={status}
+                                  onChange={(e) =>
+                                    void updatePaymentStatus(
+                                      p.id,
+                                      e.target.value as TrainingParticipantPaymentStatus,
+                                    )
+                                  }
+                                  aria-label={`Payment status for ${p.full_name || p.email}`}
+                                  className={`rounded-lg border px-2 py-1.5 text-xs font-semibold capitalize ${
+                                    status === "paid"
+                                      ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                      : status === "link_sent" || status === "submitted"
+                                        ? "border-sky-300 bg-sky-50 text-sky-800"
+                                        : status === "waived"
+                                          ? "border-slate-300 bg-slate-50 text-slate-700"
+                                          : "border-amber-300 bg-amber-50 text-amber-800"
+                                  }`}
                                 >
-                                  Reject
-                                </button>
-                              </div>
-                            ) : null}
-                            {pay?.rejection_reason &&
-                            (status === "link_sent" || status === "pending") ? (
-                              <div className="mt-1 text-left text-[11px] text-rose-600">
-                                Proof rejected: {pay.rejection_reason}
-                              </div>
-                            ) : null}
-                          </td>
+                                  <option value="pending">Pending</option>
+                                  <option value="link_sent">Link Sent</option>
+                                  {status === "submitted" ? (
+                                    <option value="submitted" disabled>
+                                      Proof Submitted
+                                    </option>
+                                  ) : null}
+                                  <option value="paid">Paid</option>
+                                  <option value="waived">Waived</option>
+                                </select>
+                                {pay?.payment_reference &&
+                                (status === "submitted" || status === "paid") ? (
+                                  <div className="mt-1.5 space-y-0.5 text-left text-[11px] text-slate-600">
+                                    <div>
+                                      UTR:{" "}
+                                      <span className="break-all font-mono">
+                                        {pay.payment_reference}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      {paymentMethodLabel(pay.payment_method)}
+                                      {pay.paid_on
+                                        ? ` · ${formatDate(pay.paid_on)}`
+                                        : ""}
+                                    </div>
+                                    {pay.proof_storage_path ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void viewPaymentProof(pay.proof_storage_path!)
+                                        }
+                                        className="font-semibold text-indigo-700 underline"
+                                      >
+                                        View Proof File
+                                      </button>
+                                    ) : (
+                                      <div className="text-slate-400">No file attached</div>
+                                    )}
+                                  </div>
+                                ) : null}
+                                {status === "submitted" ? (
+                                  <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void updatePaymentStatus(p.id, "paid")}
+                                      className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                    >
+                                      {busy ? "…" : "Verify & Mark Paid"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setRejectProofUserId(p.id);
+                                        setRejectProofReason("");
+                                      }}
+                                      className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                ) : null}
+                                {pay?.rejection_reason &&
+                                (status === "link_sent" || status === "pending") ? (
+                                  <div className="mt-1 text-left text-[11px] text-rose-600">
+                                    Proof rejected: {pay.rejection_reason}
+                                  </div>
+                                ) : null}
+                              </td>
+                            </>
+                          )}
                         </tr>
                       );
                     })}
@@ -5791,6 +5821,8 @@ export function QiCompanySettingsPage() {
     updated_at: new Date().toISOString(),
   });
 
+  const { profile } = useAuth();
+  const isSuperAdmin = profile?.role === "super_admin";
   const [org, setOrg] = useState<Organization | null>(null);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
@@ -5894,8 +5926,14 @@ export function QiCompanySettingsPage() {
     { id: "ai", label: "AI Setting" },
     { id: "ai-skills", label: "AI Skill Setting" },
     { id: "letterhead", label: "Letter Head Setting" },
-    { id: "bank", label: "Bank Details" },
-    { id: "invoice", label: "Invoice & GST" },
+    // Where customers pay and what invoices say: super admin only, here and
+    // in firestore.rules.
+    ...(isSuperAdmin
+      ? ([
+          { id: "bank", label: "Bank Details" },
+          { id: "invoice", label: "Invoice & GST" },
+        ] as const)
+      : []),
     { id: "reminders", label: "Reminders" },
     { id: "theme", label: "Theme Setting" },
   ];

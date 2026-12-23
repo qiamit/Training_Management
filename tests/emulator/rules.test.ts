@@ -148,6 +148,48 @@ describe("accounts", () => {
     await assertFails(getDocs(collection(as("newstaff"), "profiles")));
   });
 
+  // Every optional field filled in: the largest profile must still fit in
+  // Firestore's limit of 1000 rule expressions per request.
+  const details = {
+    mobile: "9800000000", designation: "Analyst", department: "Lab", employee_code: "E-1",
+    city: "Delhi", state: "Delhi", country: "India", pin_code: "110001", address: "1 Road",
+    qualification: "BSc", experience: "5 years", skills: "Audits", updated_at: NOW,
+  };
+
+  it("the office manages learners and organizations, not staff accounts", async () => {
+    await assertSucceeds(updateDoc(doc(as("staff"), "profiles/learner"), details));
+    await assertSucceeds(updateDoc(doc(as("staff"), "profiles/worker"), { is_active: false }));
+    await assertSucceeds(updateDoc(doc(as("staff"), "profiles/worker"), { role: "org_admin" }));
+    await assertSucceeds(updateDoc(doc(as("staff"), "profiles/trainer"), { skills: "ISO 17025" }));
+    await assertSucceeds(
+      setDoc(doc(as("staff"), "profiles/new"), profile("new", "individual", "independent-org")),
+    );
+    await assertFails(updateDoc(doc(as("staff"), "profiles/learner"), { role: "trainer" }));
+    await assertFails(updateDoc(doc(as("staff"), "profiles/trainer"), { role: "employee" }));
+    await assertFails(
+      updateDoc(doc(as("staff"), "profiles/newstaff"), { approval_status: "approved" }),
+    );
+    await assertFails(updateDoc(doc(as("staff"), "profiles/staff"), { role: "super_admin" }));
+    await assertFails(
+      setDoc(doc(as("staff"), "profiles/new2"), profile("new2", "trainer", "platform-org")),
+    );
+    await assertSucceeds(
+      updateDoc(doc(as("super"), "profiles/newstaff"), { approval_status: "approved" }),
+    );
+  });
+
+  it("a trainer changes only their own details", async () => {
+    await assertSucceeds(updateDoc(doc(as("trainer"), "profiles/trainer"), details));
+    await assertFails(updateDoc(doc(as("trainer"), "profiles/trainer"), { role: "employee" }));
+    await assertFails(updateDoc(doc(as("trainer"), "profiles/learner"), { role: "trainer" }));
+    await assertFails(updateDoc(doc(as("trainer"), "profiles/learner"), { city: "Pune" }));
+    await assertFails(
+      setDoc(doc(as("trainer"), "profiles/new"), profile("new", "individual", "independent-org")),
+    );
+    await assertFails(updateDoc(doc(as("trainer"), "organizations/acme"), { name: "Changed" }));
+    await assertSucceeds(updateDoc(doc(as("staff"), "organizations/acme"), { name: "Changed" }));
+  });
+
   it("visitors read nothing private", async () => {
     for (const path of ["profiles", "training_requests", "invoices", "certificates", "enquiries"]) {
       await assertFails(getDocs(collection(visitor(), path)));
@@ -194,6 +236,66 @@ describe("payments", () => {
       }),
     );
   });
+
+  it("a trainer sees those of their own trainings but changes none", async () => {
+    const ofTraining = (uid: string) =>
+      getDocs(
+        query(
+          collection(as(uid), "training_participant_payments"),
+          where("training_request_id", "==", "training"),
+        ),
+      );
+    await assertSucceeds(ofTraining("trainer"));
+    await assertSucceeds(ofTraining("staff"));
+    await assertFails(ofTraining("trainer2"));
+    await assertFails(getDocs(collection(as("trainer"), "training_participant_payments")));
+    await assertSucceeds(getDocs(collection(as("staff"), "training_participant_payments")));
+    await assertFails(updateDoc(row("trainer", "solo"), { payment_status: "paid" }));
+    await assertFails(updateDoc(row("trainer", "solo"), { payment_status: "waived" }));
+    await assertFails(deleteDoc(row("trainer", "solo")));
+    await assertFails(
+      setDoc(row("trainer", "extra"), payment("extra", "learner2", "independent-org")),
+    );
+  });
+});
+
+describe("company settings", () => {
+  const settings = {
+    org_id: "platform-org",
+    ai_enabled: false,
+    letterhead_company_name: "Test company",
+    bank_name: "Test Bank",
+    bank_account_name: "Test company",
+    bank_account_number: "000111222",
+    bank_ifsc: "TEST0000001",
+    bank_upi_id: "test@upi",
+    invoice_gst_applicable: true,
+    invoice_gst_rate_percent: 18,
+    theme_mode: "light",
+    created_at: NOW,
+  };
+  beforeEach(() => seed(env, { "company_settings/platform-org": settings }));
+  const row = (uid: string) => doc(as(uid), "company_settings/platform-org");
+
+  it("only a super admin changes where customers pay and what invoices say", async () => {
+    for (const change of [
+      { bank_account_number: "999" },
+      { bank_upi_id: "someone@upi" },
+      { bank_branch: "Other" },
+      { invoice_gst_rate_percent: 0 },
+    ]) {
+      await assertFails(updateDoc(row("staff"), change));
+      await assertFails(updateDoc(row("trainer"), change));
+      await assertSucceeds(updateDoc(row("super"), change));
+    }
+  });
+
+  it("the office changes the rest, a trainer nothing", async () => {
+    await assertSucceeds(
+      setDoc(row("staff"), { ...settings, theme_mode: "dark", updated_at: NOW }, { merge: true }),
+    );
+    await assertFails(updateDoc(row("trainer"), { theme_mode: "light" }));
+  });
 });
 
 describe("invoices", () => {
@@ -215,6 +317,13 @@ describe("invoices", () => {
     await assertFails(issue("staff", 3));
     await assertFails(setDoc(doc(as("staff"), "invoices/copy"), invoice("copy", 1)));
     await assertSucceeds(issue("staff", 2));
+  });
+
+  it("trainers neither read nor issue them", async () => {
+    await issue("staff", 1);
+    await assertFails(getDoc(doc(as("trainer"), "invoices/inv1")));
+    await assertFails(issue("trainer", 2));
+    await assertFails(updateDoc(doc(as("trainer"), "invoices/inv1"), { status: "sent" }));
   });
 
   it("the tax must add up, and only staff issue them", async () => {
@@ -241,6 +350,54 @@ describe("invoices", () => {
     await assertSucceeds(getDoc(doc(as("learner"), "invoices/inv1")));
     await assertFails(getDoc(doc(as("learner2"), "invoices/inv1")));
     await assertFails(getDoc(doc(as("boss"), "invoices/inv1")));
+  });
+});
+
+describe("meeting links", () => {
+  const session = (id: string, extra = {}) => ({
+    id,
+    training_request_id: "training",
+    programme_id: "course",
+    title: "Course",
+    status: "scheduled",
+    org_id: "acme",
+    trainer_id: "trainer",
+    meeting_link: "https://meet.example.test/abc",
+    meeting_password: "secret",
+    created_at: NOW,
+    ...extra,
+  });
+  beforeEach(() =>
+    seed(env, {
+      "training_sessions/class": session("class"),
+      "training_sessions/old": session("old", { training_request_id: null }),
+      "enrollments/self": {
+        id: "self", session_id: "class", user_id: "learner2", status: "enrolled", created_at: NOW,
+      },
+    }),
+  );
+  const row = (uid: string, id = "class") => doc(as(uid), `training_sessions/${id}`);
+
+  it("open for the people on the training and QI staff", async () => {
+    for (const uid of ["learner", "worker", "boss", "trainer", "staff"]) {
+      await assertSucceeds(getDoc(row(uid)));
+    }
+    await assertSucceeds(
+      getDocs(query(collection(as("boss"), "training_sessions"), where("org_id", "==", "acme"))),
+    );
+  });
+
+  it("stay closed for everyone else, enrolled by themselves or not", async () => {
+    for (const uid of ["learner2", "rival", "newstaff", "nobody"]) {
+      await assertFails(getDoc(row(uid)));
+      await assertFails(getDocs(collection(as(uid), "training_sessions")));
+    }
+    await assertFails(getDoc(row("learner", "old")));
+  });
+
+  it("the office can link an older one to its training", async () => {
+    await assertSucceeds(updateDoc(row("staff", "old"), { training_request_id: "training" }));
+    await assertSucceeds(getDoc(row("learner", "old")));
   });
 });
 

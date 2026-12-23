@@ -87,7 +87,7 @@ rules_version = '2';
 // Collection: training_sessions
 // Document ID: sessionId (UUID)
 // Fields:
-//   - id (immutable), programme_id, title, starts_at, ends_at, location, status,
+//   - id (immutable), training_request_id, programme_id, title, starts_at, ends_at, location, status,
 //     org_id, trainer_id, capacity, mode, notes, meeting_platform, meeting_link,
 //     meeting_password, meeting_started_at, meeting_ended_at, recording_url,
 //     meeting_ai_summary, created_at (immutable), updated_at
@@ -663,9 +663,25 @@ service cloud.firestore {
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
 
+    // Accounts the office may manage. Trainer and QI employee accounts are
+    // managed by a super admin only.
+    function isLearnerSideRole(role) {
+      return role in ['individual', 'org_admin', 'org_employee'];
+    }
+
+    // Where customers send money and what is printed on tax invoices.
+    function areMoneySettingsUnchanged() {
+      return areImmutableFieldsUnchanged([
+        'bank_name', 'bank_account_name', 'bank_account_number', 'bank_ifsc',
+        'bank_branch', 'bank_upi_id',
+        'invoice_gst_applicable', 'invoice_gst_rate_percent', 'invoice_sac_code',
+        'invoice_prefix', 'invoice_pan', 'invoice_state_code'
+      ]);
+    }
+
     function isValidTrainingSession(data, sessionId) {
       return hasOnlyAllowedFields(data, [
-          'id', 'programme_id', 'title', 'starts_at', 'ends_at', 'location',
+          'id', 'training_request_id', 'programme_id', 'title', 'starts_at', 'ends_at', 'location',
           'status', 'org_id', 'trainer_id', 'capacity', 'mode', 'notes',
           'meeting_platform', 'meeting_link', 'meeting_password',
           'meeting_started_at', 'meeting_ended_at', 'recording_url',
@@ -673,6 +689,7 @@ service cloud.firestore {
         ])
         && hasRequiredFields(data, ['id', 'programme_id', 'title', 'status', 'created_at'])
         && data.id == sessionId
+        && isOptionalString(data, 'training_request_id', 128)
         && isNonEmptyString(data.programme_id, 128)
         && isNonEmptyString(data.title, 255)
         && data.status in ['scheduled', 'in_progress', 'completed', 'cancelled']
@@ -848,8 +865,8 @@ service cloud.firestore {
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
 
-    // Trainers mark only the trainings assigned to them; other QI staff any.
-    function canMarkAttendance(requestId) {
+    // The office, or the trainer this training is assigned to.
+    function isOfficeOrItsTrainer(requestId) {
       return isQiStaff() && (
         myProfile().role != 'trainer'
         || get(/databases/$(database)/documents/training_requests/$(requestId)).data.get('trainer_id', null) == request.auth.uid
@@ -1189,7 +1206,7 @@ service cloud.firestore {
         ));
       allow create: if isValidOrganization(request.resource.data, orgId) && (
         isSuperAdmin()
-        || (isQiStaff() && request.resource.data.type == 'tenant')
+        || (isQiOffice() && request.resource.data.type == 'tenant')
         || (
           isEmailVerified()
           && !hasProfile()
@@ -1205,7 +1222,7 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['id', 'created_at'])
         && (
           isSuperAdmin()
-          || (isQiStaff() && resource.data.type == 'tenant' && request.resource.data.type == 'tenant')
+          || (isQiOffice() && resource.data.type == 'tenant' && request.resource.data.type == 'tenant')
           || (
             isOrgAdmin()
             && myOrgId() == orgId
@@ -1249,8 +1266,8 @@ service cloud.firestore {
       allow create: if isValidProfile(request.resource.data, uid) && (
         // Super admin may create any profile
         isSuperAdmin()
-        // Non-super-admin QI staff may create non-super-admin profiles
-        || (isQiStaff() && request.resource.data.role != 'super_admin')
+        // The office may create learner and organization profiles, not staff ones
+        || (isQiOffice() && isLearnerSideRole(request.resource.data.role))
         // Org admin may only create active, approved org_employee profiles in their own org
         || (
           isOrgAdmin()
@@ -1291,12 +1308,17 @@ service cloud.firestore {
         && (
           // Only super_admin can promote to super_admin or modify super_admin accounts
           isSuperAdmin()
-          // Non-super-admin QI staff cannot promote anyone to super_admin, modify super_admins, or change own role
+          // The office manages learner and organization accounts. On a trainer or
+          // QI employee it may correct details, but the role, the approval and
+          // whether the account works stay with a super admin. Trainers change
+          // nobody's profile but their own (see self-update below).
           || (
-            isQiStaff()
+            isQiOffice()
             && resource.data.role != 'super_admin'
-            && request.resource.data.role != 'super_admin'
-            && (!isOwner(uid) || request.resource.data.role == resource.data.role)
+            && (
+              (isLearnerSideRole(resource.data.role) && isLearnerSideRole(request.resource.data.role))
+              || areImmutableFieldsUnchanged(['role', 'approval_status', 'is_active'])
+            )
           )
           // Org admin can only update org_employee profiles strictly inside their own org without escalating role
           || (
@@ -1319,12 +1341,12 @@ service cloud.firestore {
     // Organization invites (tenant-scoped; invitees can only read/accept their own unaccepted, unexpired invite)
     match /org_invites/{inviteId} {
       allow read: if isSignedIn() && (
-        isQiStaff()
+        isQiOffice()
         || (isOrgAdmin() && resource.data.org_id == myOrgId())
         || (myEmailLower().size() > 0 && ('email' in resource.data) && resource.data.email == myEmailLower())
       );
       allow create: if isValidOrgInvite(request.resource.data, inviteId) && (
-        isQiStaff()
+        isQiOffice()
         || (
           isOrgAdmin()
           && request.resource.data.org_id == myOrgId()
@@ -1334,7 +1356,7 @@ service cloud.firestore {
       allow update: if isValidOrgInvite(request.resource.data, inviteId)
         && areImmutableFieldsUnchanged(['id', 'org_id', 'email', 'token', 'created_at'])
         && (
-          isQiStaff()
+          isQiOffice()
           || (isOrgAdmin() && resource.data.org_id == myOrgId())
           || (
             isSignedIn()
@@ -1348,7 +1370,7 @@ service cloud.firestore {
             && isValidDateOrTimestamp(request.resource.data.accepted_at)
           )
         );
-      allow delete: if isQiStaff()
+      allow delete: if isQiOffice()
         || (isOrgAdmin() && resource.data.org_id == myOrgId());
     }
 
@@ -1482,8 +1504,18 @@ service cloud.firestore {
     }
 
     // Training sessions: signed-in users only (they carry meeting links).
+    // They hold the meeting link and password: QI staff, the organization's
+    // admin, and the learners on the training. Learners are looked up on the
+    // training request, because an enrollment can be created by the learner.
     match /training_sessions/{sessionId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && (
+        isQiStaff()
+        || (isOrgAdmin() && resource.data.get('org_id', null) == myOrgId())
+        || (
+          resource.data.get('training_request_id', null) is string
+          && isOnTraining(resource.data.training_request_id, request.auth.uid)
+        )
+      );
       allow create: if isQiStaff() && isValidTrainingSession(request.resource.data, sessionId);
       allow update: if isQiStaff()
         && isValidTrainingSession(request.resource.data, sessionId)
@@ -1641,14 +1673,14 @@ service cloud.firestore {
     match /training_attendance/{attendanceId} {
       allow read: if isQiStaff();
       allow create: if isValidTrainingAttendance(request.resource.data, attendanceId)
-        && canMarkAttendance(request.resource.data.training_request_id)
+        && isOfficeOrItsTrainer(request.resource.data.training_request_id)
         && isOnTraining(request.resource.data.training_request_id, request.resource.data.user_id);
       allow update: if isValidTrainingAttendance(request.resource.data, attendanceId)
         && areImmutableFieldsUnchanged([
           'id', 'training_request_id', 'user_id', 'attendance_date', 'created_at'
         ])
-        && canMarkAttendance(resource.data.training_request_id);
-      allow delete: if canMarkAttendance(resource.data.training_request_id);
+        && isOfficeOrItsTrainer(resource.data.training_request_id);
+      allow delete: if isOfficeOrItsTrainer(resource.data.training_request_id);
     }
 
     // Certificates generated but not yet released: QI staff only. A
@@ -1701,22 +1733,22 @@ service cloud.firestore {
       allow delete: if isQiStaff();
     }
 
-    // Invoices (tenant-isolated reads; strictly QI staff writes only).
+    // Invoices (tenant-isolated reads; QI office writes only, not trainers).
     // A payer reads only their own: an individual by user_id, an org admin by
     // org_id — list queries must filter on that field first.
     match /invoices/{invoiceId} {
       allow read: if isSignedIn() && (
-        isQiStaff()
+        isQiOffice()
         || (('user_id' in resource.data) && isOwner(resource.data.user_id))
         || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
       );
-      allow create: if isQiStaff()
+      allow create: if isQiOffice()
         && isValidInvoice(request.resource.data, invoiceId)
         && invoiceMatchesCounter(request.resource.data);
       // An issued invoice is a record: its number, parties, lines and amounts
       // never change. Only status, payment reference, notes and void details do,
       // and a void invoice stays void.
-      allow update: if isQiStaff()
+      allow update: if isQiOffice()
         && isValidInvoice(request.resource.data, invoiceId)
         && areImmutableFieldsUnchanged(['id', 'created_at', 'invoice_number'])
         && resource.data.status != 'void'
@@ -1729,47 +1761,48 @@ service cloud.firestore {
           ])
         );
       // Numbered invoices are never deleted (void them); legacy ones may be.
-      allow delete: if isQiStaff()
+      allow delete: if isQiOffice()
         && (!('sequence_number' in resource.data) || resource.data.sequence_number == null);
     }
 
-    // Invoice number counters: one per financial year, QI staff only, and the
+    // Invoice number counters: one per financial year, the QI office only, and the
     // number only ever moves forward by exactly one.
     match /counters/{counterId} {
-      allow read: if isQiStaff();
-      allow create: if isQiStaff()
+      allow read: if isQiOffice();
+      allow create: if isQiOffice()
         && isValidInvoiceCounter(request.resource.data, counterId)
         && request.resource.data.last_number == 1;
-      allow update: if isQiStaff()
+      allow update: if isQiOffice()
         && isValidInvoiceCounter(request.resource.data, counterId)
         && areImmutableFieldsUnchanged(['id', 'financial_year'])
         && request.resource.data.last_number == resource.data.last_number + 1;
       allow delete: if false;
     }
 
-    // Training participant payments (tenant-isolated). Only QI staff can mark
-    // 'paid' or 'waived', verify, reject or change the amount; the payer can
+    // Training participant payments (tenant-isolated). Only the QI office can mark
+    // 'paid' or 'waived', verify, reject or change the amount; a trainer only
+    // sees those of their own trainings (certificates wait for them); the payer can
     // only submit proof (see isPayerProofSubmission). Individual learners
     // (org_id 'independent-org') pay for themselves; an organization's
     // employees cannot, their org admin pays.
     match /training_participant_payments/{paymentId} {
       allow read: if isSignedIn() && (
-        isQiStaff()
+        isOfficeOrItsTrainer(resource.data.training_request_id)
         || isOwner(resource.data.user_id)
         || isMyOrgPayment(resource.data)
       );
-      allow create: if isQiStaff() && isValidParticipantPayment(request.resource.data, paymentId);
+      allow create: if isQiOffice() && isValidParticipantPayment(request.resource.data, paymentId);
       allow update: if isValidParticipantPayment(request.resource.data, paymentId)
         && areImmutableFieldsUnchanged(['id', 'training_request_id', 'user_id', 'created_at'])
         && (
-          isQiStaff()
+          isQiOffice()
           || (
             // Org employees never pay their own rows: their org admin does.
             ((isOwner(resource.data.user_id) && hasProfile() && myProfile().role == 'individual') || isMyOrgPayment(resource.data))
             && isPayerProofSubmission()
           )
         );
-      allow delete: if isQiStaff();
+      allow delete: if isQiOffice();
     }
 
     // App notifications (no arbitrary cross-user spoofing; recipients can only update read_at)
@@ -1815,8 +1848,9 @@ service cloud.firestore {
     // Company settings (readable by authenticated users for bank details & letterhead; ai_api_key forbidden here)
     match /company_settings/{settingId} {
       allow read: if isSignedIn();
-      allow create: if isQiStaff() && isValidCompanySettings(request.resource.data, settingId);
-      allow update: if isQiStaff()
+      allow create: if isSuperAdmin() && isValidCompanySettings(request.resource.data, settingId);
+      // Bank, UPI and invoice details: super admin only.
+      allow update: if (isSuperAdmin() || (isQiOffice() && areMoneySettingsUnchanged()))
         && isValidCompanySettings(request.resource.data, settingId)
         && areImmutableFieldsUnchanged(['org_id', 'created_at']);
       allow delete: if isSuperAdmin();
