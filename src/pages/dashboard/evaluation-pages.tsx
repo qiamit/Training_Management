@@ -27,8 +27,17 @@ import {
   qrCodeSvg,
   saveCertificateVerification,
 } from "@/lib/certificates/verification";
-import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
-import { firebaseClient, firestore } from "@/lib/firebase/client";
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { firebaseClient, firestore, inChunks } from "@/lib/firebase/client";
+import { usePagedRows, type PagedSource } from "@/lib/firebase/paging";
 import type {
   Certificate,
   CompanySettings,
@@ -43,6 +52,7 @@ import type {
 } from "@/lib/firebase/types";
 import { Icon } from "@/components/icon";
 import { InfoHint } from "@/components/info-hint";
+import { TablePager } from "@/components/table-pager";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type CertificateLetterhead = {
@@ -127,42 +137,50 @@ async function saveAnswerKeys(
   });
 }
 
-/** Staff only: put the correct options back onto questions for marking. */
-async function withAnswerKeys<T extends TraineeEvaluation>(
-  evaluations: T[],
-): Promise<T[]> {
+/** Staff only: put the correct options back onto one training's questions. */
+async function withAnswerKeys(
+  trainingRequestId: string,
+  evaluations: TraineeEvaluation[],
+): Promise<TraineeEvaluation[]> {
+  if (!evaluations.some((e) => e.questions?.length)) return evaluations;
+  const snap = await getDocs(
+    query(
+      collection(firestore, ANSWER_KEYS_COLLECTION),
+      where("training_request_id", "==", trainingRequestId),
+    ),
+  );
+  const storedKeys = new Map(
+    snap.docs.map((d) => [
+      d.id,
+      (d.data().answer_keys ?? {}) as Record<string, number>,
+    ]),
+  );
   return Promise.all(
     evaluations.map(async (evaluation) => {
       if (!evaluation.questions?.length) return evaluation;
-      try {
-        const snap = await getDoc(
-          doc(firestore, ANSWER_KEYS_COLLECTION, evaluation.id),
-        );
-        const keys = (snap.data()?.answer_keys ?? {}) as Record<string, number>;
-        // Evaluations made before keys were split out still carry the correct
-        // options where the trainee can read them: move them to the key doc.
-        const embedded = splitAnswerKeys(evaluation.questions);
-        if (Object.keys(embedded.keys).length) {
-          const merged = { ...embedded.keys, ...keys };
-          await saveAnswerKeys(evaluation.id, evaluation.training_request_id, merged);
+      // Evaluations made before keys were split out still carry the correct
+      // options where the trainee can read them: move them to the key doc.
+      const embedded = splitAnswerKeys(evaluation.questions);
+      const keys = { ...embedded.keys, ...storedKeys.get(evaluation.id) };
+      if (Object.keys(embedded.keys).length) {
+        try {
+          await saveAnswerKeys(evaluation.id, trainingRequestId, keys);
           await updateDoc(doc(firestore, "trainee_evaluations", evaluation.id), {
             questions: embedded.publicQuestions,
             updated_at: new Date().toISOString(),
           });
-          Object.assign(keys, merged);
+        } catch {
+          // Tried again the next time this training is opened.
         }
-        if (!Object.keys(keys).length) return evaluation;
-        return {
-          ...evaluation,
-          questions: evaluation.questions.map((q) =>
-            typeof keys[q.id] === "number"
-              ? { ...q, correctOptionIndex: keys[q.id] }
-              : q,
-          ),
-        };
-      } catch {
-        return evaluation;
       }
+      return {
+        ...evaluation,
+        questions: evaluation.questions.map((q) =>
+          typeof keys[q.id] === "number"
+            ? { ...q, correctOptionIndex: keys[q.id] }
+            : q,
+        ),
+      };
     }),
   );
 }
@@ -184,10 +202,12 @@ function statusLabel(status: TraineeEvaluation["status"]) {
   }
 }
 
-function groupEvalStatus(trainees: EvalRow[]): {
+type GroupStatus = {
   label: string;
   tone: "slate" | "amber" | "sky" | "emerald";
-} {
+};
+
+function groupEvalStatus(trainees: EvalRow[]): GroupStatus {
   if (!trainees.length) return { label: "Pending", tone: "slate" };
   const allEvaluated = trainees.every((t) => t.status === "evaluated");
   if (allEvaluated) return { label: "Completed", tone: "emerald" };
@@ -198,6 +218,44 @@ function groupEvalStatus(trainees: EvalRow[]): {
   const anySent = trainees.some((t) => t.status !== "pending_send");
   if (anySent) return { label: "In Progress", tone: "sky" };
   return { label: "Pending", tone: "slate" };
+}
+
+/**
+ * The same status from counts, so the list needs no answer sheets. Null when it
+ * could not be read.
+ */
+async function countGroupEvalStatus(
+  group: ProgrammeEvalGroup,
+): Promise<GroupStatus | null> {
+  const count = async (status: TraineeEvaluation["status"]) => {
+    const { count: found, error } = await firebaseClient
+      .from("trainee_evaluations")
+      .select("id", { count: "exact", head: true })
+      .eq("training_request_id", group.training_request_id)
+      .eq("status", status);
+    if (error) throw new Error(error.message);
+    return found ?? 0;
+  };
+  try {
+    const [evaluated, submitted] = await Promise.all([
+      count("evaluated"),
+      count("submitted"),
+    ]);
+    if (group.trainee_count > 0 && evaluated >= group.trainee_count) {
+      return { label: "Completed", tone: "emerald" };
+    }
+    if (evaluated + submitted > 0) {
+      return { label: "Pending Evaluation", tone: "amber" };
+    }
+    const [sent, started] = await Promise.all([
+      count("link_sent"),
+      count("in_progress"),
+    ]);
+    if (sent + started > 0) return { label: "In Progress", tone: "sky" };
+    return { label: "Pending", tone: "slate" };
+  } catch {
+    return null;
+  }
 }
 
 function effectivenessLabel(
@@ -359,29 +417,182 @@ function laurelBranchSvg(leaf: string, stem: string): string {
   return `<path d="M${p0.x} ${p0.y} Q${p1.x} ${p1.y} ${p2.x} ${p2.y}" fill="none" stroke="${stem}" stroke-width="2.4" stroke-linecap="round" />${leaves.join("")}`;
 }
 
+/** A completed training in the list; its trainees are read when it is opened. */
 type ProgrammeEvalGroup = {
+  request: TrainingRequest;
   training_request_id: string;
   training_code: string;
   training_date: string | null;
   programme_title: string;
   programme_id: string | null;
-  trainees: EvalRow[];
+  trainee_count: number;
 };
+
+/**
+ * One training's trainees with their evaluations. Adds the evaluation of a
+ * trainee who has none yet. Throws when something cannot be read.
+ */
+async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
+  const req = group.request;
+  // The same trainee may appear more than once in employee_ids.
+  const userIds = [...new Set((req.employee_ids ?? []).filter(Boolean))];
+
+  async function readEvaluations(): Promise<TraineeEvaluation[]> {
+    const { data, error } = await firebaseClient
+      .from("trainee_evaluations")
+      .select("*")
+      .eq("training_request_id", req.id)
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data ?? []) as TraineeEvaluation[];
+  }
+
+  let evaluations = await readEvaluations();
+  const withEvaluation = new Set(evaluations.map((e) => e.user_id));
+  const missing = userIds.filter((id) => !withEvaluation.has(id));
+  if (missing.length) {
+    const { error } = await firebaseClient.from("trainee_evaluations").upsert(
+      missing.map((userId) => ({
+        // Deterministic id: two people opening the training at once write the
+        // same document instead of a duplicate.
+        id: `${req.id}_${userId}`,
+        training_request_id: req.id,
+        session_id: req.session_id,
+        programme_id: req.programme_id,
+        user_id: userId,
+        status: "pending_send",
+      })),
+      { onConflict: "id", ignoreDuplicates: true },
+    );
+    if (error) throw new Error(error.message);
+    evaluations = await readEvaluations();
+  }
+
+  // Older syncs could create two rows for one trainee; show one per trainee,
+  // preferring the row that has progressed furthest.
+  const progress: Record<string, number> = {
+    pending_send: 0,
+    link_sent: 1,
+    in_progress: 2,
+    submitted: 3,
+    evaluated: 4,
+  };
+  const onePerTrainee = new Map<string, TraineeEvaluation>();
+  for (const e of evaluations) {
+    const kept = onePerTrainee.get(e.user_id);
+    if (!kept || (progress[e.status] ?? 0) > (progress[kept.status] ?? 0)) {
+      onePerTrainee.set(e.user_id, e);
+    }
+  }
+
+  const [rows, { data: people, error: peopleErr }] = await Promise.all([
+    withAnswerKeys(req.id, [...onePerTrainee.values()]),
+    firebaseClient
+      .from("profiles")
+      .select("id, full_name, email, mobile, org_id, role")
+      .in("id", [...onePerTrainee.keys()]),
+  ]);
+  if (peopleErr) throw new Error(peopleErr.message);
+  const personById = new Map(((people ?? []) as Profile[]).map((p) => [p.id, p]));
+
+  // Resolve employer names for org learners; ignore platform / independent orgs.
+  const orgIds = [
+    ...new Set(
+      [
+        ...((people ?? []) as Profile[])
+          .filter((p) => isOrgLearnerRole(p.role))
+          .map((p) => p.org_id),
+        req.org_id,
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const { data: orgs } = await firebaseClient
+    .from("organizations")
+    .select("id, name, type")
+    .in("id", orgIds);
+  const orgNameById = new Map(
+    ((orgs ?? []) as Array<{ id: string; name: string; type: string }>)
+      .filter((o) => o.type === "tenant")
+      .map((o) => [o.id, o.name.trim()]),
+  );
+
+  return rows.map((e) => {
+    const person = personById.get(e.user_id);
+    return {
+      ...e,
+      programme_title: group.programme_title,
+      training_code: group.training_code,
+      training_date: group.training_date,
+      trainee_name: person?.full_name?.trim() || person?.email || "Trainee",
+      trainee_email: person?.email ?? null,
+      trainee_mobile: person?.mobile ?? null,
+      trainee_org_name: isOrgLearnerRole(person?.role)
+        ? (person?.org_id && orgNameById.get(person.org_id)) ||
+          (req.org_id && orgNameById.get(req.org_id)) ||
+          null
+        : null,
+    };
+  });
+}
+
+/** Stands in for the trainees while they are read, or when there are none. */
+function TraineesPlaceholder({
+  colSpan,
+  loading,
+  error,
+}: {
+  colSpan: number;
+  loading: boolean;
+  error: string | null;
+}) {
+  return (
+    <tr>
+      <td
+        colSpan={colSpan}
+        className={`border border-slate-200 px-3 py-6 text-center text-sm ${
+          error ? "text-red-600" : "text-slate-500"
+        }`}
+        role={error ? "alert" : "status"}
+      >
+        {error
+          ? `The trainees could not be loaded: ${error}`
+          : loading
+            ? "Loading trainees…"
+            : "No trainees in this training."}
+      </td>
+    </tr>
+  );
+}
 
 export function QiEvaluationPage() {
   const { profile, isTrainerView } = useAuth();
+  const [search, setSearch] = useState("");
+  const [codePrefix, setCodePrefix] = useState("");
+  const [programmeTitles, setProgrammeTitles] = useState<
+    Record<string, string>
+  >({});
+  /** Missing: still counting. Null: could not be counted. */
+  const [statusById, setStatusById] = useState<
+    Record<string, GroupStatus | null>
+  >({});
+  // The opened training, its trainees, and the window that shows them.
+  const [openGroup, setOpenGroup] = useState<ProgrammeEvalGroup | null>(null);
+  const [openView, setOpenView] = useState<
+    "trainees" | "effectiveness" | "certificates" | null
+  >(null);
   const [rows, setRows] = useState<EvalRow[]>([]);
+  const [rowsLoading, setRowsLoading] = useState(false);
+  const [rowsError, setRowsError] = useState<string | null>(null);
+  const openTicket = useRef(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [evaluateRow, setEvaluateRow] = useState<EvalRow | null>(null);
   const [viewRow, setViewRow] = useState<EvalRow | null>(null);
-  const [traineesGroup, setTraineesGroup] = useState<ProgrammeEvalGroup | null>(
-    null,
-  );
-  const [effectivenessGroup, setEffectivenessGroup] =
-    useState<ProgrammeEvalGroup | null>(null);
+  const traineesGroup = openView === "trainees" ? openGroup : null;
+  const effectivenessGroup = openView === "effectiveness" ? openGroup : null;
+  const certificatesGroup = openView === "certificates" ? openGroup : null;
   const [effectivenessBusyId, setEffectivenessBusyId] = useState<string | null>(
     null,
   );
@@ -392,11 +603,11 @@ export function QiEvaluationPage() {
       { rating: "effective" | "partial" | "not_effective"; notes: string }
     >
   >({});
-  const [certificatesGroup, setCertificatesGroup] =
-    useState<ProgrammeEvalGroup | null>(null);
   const [certificatesByUser, setCertificatesByUser] = useState<
     Record<string, StaffCertificate>
   >({});
+  // Until then "Generate" could make a second certificate for someone.
+  const [certificatesLoaded, setCertificatesLoaded] = useState(false);
   const [certBusyId, setCertBusyId] = useState<string | null>(null);
   const [viewCert, setViewCert] = useState<{
     title: string;
@@ -446,254 +657,135 @@ export function QiEvaluationPage() {
     (p) => flattenQuestionsFromAsset(p.content_json).length > 0,
   );
 
-  const groups = useMemo(() => {
-    const map = new Map<string, ProgrammeEvalGroup>();
-    for (const row of rows) {
-      const key = row.training_request_id;
-      const existing = map.get(key);
-      if (existing) {
-        existing.trainees.push(row);
-      } else {
-        map.set(key, {
-          training_request_id: key,
-          training_code: row.training_code,
-          training_date: row.training_date,
-          programme_title: row.programme_title,
-          programme_id: row.programme_id,
-          trainees: [row],
-        });
+  // Trainer login: only completed trainings assigned to this trainer.
+  const source: PagedSource | null = profile?.id
+    ? {
+        table: "training_requests",
+        where: {
+          status: "completed",
+          ...(isTrainerView ? { trainer_id: profile.id } : {}),
+        },
+        ...(codePrefix
+          ? { orderBy: "training_code", ascending: true, prefix: codePrefix }
+          : { orderBy: "updated_at" }),
       }
-    }
-    return Array.from(map.values());
-  }, [rows]);
-
-  async function syncAndLoad() {
-    setError(null);
-    let requestsQuery = firebaseClient
-      .from("training_requests")
-      .select("*")
-      .eq("status", "completed")
-      .order("updated_at", { ascending: false });
-
-    // Trainer login: only completed trainings assigned to this trainer
-    if (isTrainerView && profile?.id) {
-      requestsQuery = requestsQuery.eq("trainer_id", profile.id);
-    }
-
-    const { data: completed, error: reqErr } = await requestsQuery;
-    if (reqErr) {
-      setError(reqErr.message);
-      setRows([]);
-      return;
-    }
-    let requests = (completed ?? []) as TrainingRequest[];
-    if (isTrainerView && profile?.id) {
-      requests = requests.filter((r) => r.trainer_id === profile.id);
-    }
-    if (!requests.length) {
-      setRows([]);
-      return;
-    }
-
-    const userIds = [
-      ...new Set(requests.flatMap((r) => r.employee_ids ?? []).filter(Boolean)),
-    ];
-    const programmeIds = [
-      ...new Set(
-        requests.map((r) => r.programme_id).filter((id): id is string => Boolean(id)),
-      ),
-    ];
-
-    const [{ data: people }, { data: programmes }, { data: existing }] =
-      await Promise.all([
-        userIds.length
-          ? firebaseClient
-              .from("profiles")
-              .select("id, full_name, email, mobile, org_id, role")
-              .in("id", userIds)
-          : Promise.resolve({ data: [] as Profile[] }),
-        programmeIds.length
-          ? firebaseClient
-              .from("training_programmes")
-              .select("id, title")
-              .in("id", programmeIds)
-          : Promise.resolve({
-              data: [] as Array<{ id: string; title: string }>,
-            }),
-        firebaseClient
-          .from("trainee_evaluations")
-          .select("*")
-          .in(
-            "training_request_id",
-            requests.map((r) => r.id),
-          ),
-      ]);
-
-    const personById = new Map(
-      ((people ?? []) as Profile[]).map((p) => [p.id, p]),
-    );
-
-    // Resolve employer names for org learners; ignore platform / independent orgs.
-    const orgIds = [
-      ...new Set(
-        [
-          ...((people ?? []) as Profile[])
-            .filter((p) => isOrgLearnerRole(p.role) && p.org_id)
-            .map((p) => p.org_id as string),
-          ...requests
-            .map((r) => r.org_id)
-            .filter((id): id is string => Boolean(id)),
-        ],
-      ),
-    ];
-    const { data: orgs } = orgIds.length
-      ? await firebaseClient
-          .from("organizations")
-          .select("id, name, type")
-          .in("id", orgIds)
-      : { data: [] as Array<{ id: string; name: string; type: string }> };
-    const orgNameById = new Map(
-      ((orgs ?? []) as Array<{ id: string; name: string; type: string }>)
-        .filter((o) => o.type === "tenant")
-        .map((o) => [o.id, o.name.trim()]),
-    );
-    const progById = new Map(
-      ((programmes ?? []) as Array<{ id: string; title: string }>).map((p) => [
-        p.id,
-        p.title,
-      ]),
-    );
-    const existingKey = new Set(
-      ((existing ?? []) as TraineeEvaluation[]).map(
-        (e) => `${e.training_request_id}:${e.user_id}`,
-      ),
-    );
-
-    const toInsert: Array<{
-      id: string;
-      training_request_id: string;
-      session_id: string | null;
-      programme_id: string | null;
-      user_id: string;
-      status: "pending_send";
-    }> = [];
-    const pendingKeys = new Set<string>();
-
-    for (const req of requests) {
-      // Same trainee may appear more than once in employee_ids — keep one eval row per request
-      const uniqueEmployeeIds = [...new Set(req.employee_ids ?? [])];
-      for (const uid of uniqueEmployeeIds) {
-        const key = `${req.id}:${uid}`;
-        if (existingKey.has(key) || pendingKeys.has(key)) continue;
-        pendingKeys.add(key);
-        toInsert.push({
-          // Deterministic id: two syncs running at once (a second tab, or the
-          // page loading twice) write the same document instead of a duplicate.
-          id: `${req.id}_${uid}`,
-          training_request_id: req.id,
-          session_id: req.session_id,
-          programme_id: req.programme_id,
-          user_id: uid,
-          status: "pending_send",
-        });
-      }
-    }
-
-    if (toInsert.length) {
-      // ignoreDuplicates: safe when same programme/request syncs concurrently or rows already exist
-      const { error: insertErr } = await firebaseClient
-        .from("trainee_evaluations")
-        .upsert(toInsert, {
-          onConflict: "id",
-          ignoreDuplicates: true,
-        });
-      if (insertErr) {
-        // Non-fatal if duplicate race — still load whatever rows exist
-        const isDuplicate = /duplicate|already exists|unique/i.test(
-          insertErr.message,
-        );
-        if (!isDuplicate) {
-          setError(insertErr.message);
-          return;
-        }
-      }
-    }
-
-    let allEvals = existing;
-    if (toInsert.length > 0) {
-      const { data: reloadedEvals, error: evalErr } = await firebaseClient
-        .from("trainee_evaluations")
-        .select("*")
-        .in(
-          "training_request_id",
-          requests.map((r) => r.id),
-        )
-        .order("created_at", { ascending: false });
-      if (evalErr) {
-        setError(evalErr.message);
-        setRows([]);
-        return;
-      }
-      allEvals = reloadedEvals;
-    } else if (Array.isArray(allEvals)) {
-      allEvals = [...allEvals].sort((a, b) =>
-        String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
-      );
-    }
-
-    const reqById = new Map(requests.map((r) => [r.id, r]));
-    // Older syncs could create two rows for one trainee; show one per trainee,
-    // preferring the row that has progressed furthest.
-    const progress: Record<string, number> = {
-      pending_send: 0,
-      link_sent: 1,
-      in_progress: 2,
-      submitted: 3,
-      evaluated: 4,
-    };
-    const onePerTrainee = new Map<string, TraineeEvaluation>();
-    for (const e of (allEvals ?? []) as TraineeEvaluation[]) {
-      const key = `${e.training_request_id}:${e.user_id}`;
-      const kept = onePerTrainee.get(key);
-      if (!kept || (progress[e.status] ?? 0) > (progress[kept.status] ?? 0)) {
-        onePerTrainee.set(key, e);
-      }
-    }
-    const evalsWithKeys = await withAnswerKeys([...onePerTrainee.values()]);
-    const list: EvalRow[] = evalsWithKeys.map(
-      (e) => {
-        const req = reqById.get(e.training_request_id);
-        const person = personById.get(e.user_id);
-        const isOrgLearner = isOrgLearnerRole(person?.role);
-        const traineeOrgName = isOrgLearner
-          ? (person?.org_id && orgNameById.get(person.org_id)) ||
-            (req?.org_id && orgNameById.get(req.org_id)) ||
-            null
-          : null;
-        return {
-          ...e,
-          programme_title:
-            (e.programme_id && progById.get(e.programme_id)) ||
-            req?.title.replace(/^Request:\s*/i, "") ||
-            "Programme",
-          training_code: resolveTrainingCode(req),
-          training_date: req?.training_date ?? null,
-          trainee_name: person?.full_name?.trim() || person?.email || "Trainee",
-          trainee_email: person?.email ?? null,
-          trainee_mobile: person?.mobile ?? null,
-          trainee_org_name: traineeOrgName,
-        };
-      },
-    );
-    setRows(list);
-    setSelectedIds((prev) =>
-      prev.filter((id) => list.some((r) => r.training_request_id === id)),
-    );
-  }
+    : null;
+  const trainings = usePagedRows<TrainingRequest>(source);
 
   useEffect(() => {
-    void syncAndLoad();
-  }, [isTrainerView, profile?.id]);
+    const timer = setTimeout(
+      () => setCodePrefix(search.trim().toUpperCase()),
+      300,
+    );
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const groups = useMemo(
+    () =>
+      trainings.rows.map(
+        (req): ProgrammeEvalGroup => ({
+          request: req,
+          training_request_id: req.id,
+          training_code: resolveTrainingCode(req),
+          training_date: req.training_date ?? null,
+          programme_title:
+            (req.programme_id && programmeTitles[req.programme_id]) ||
+            req.title.replace(/^Request:\s*/i, "") ||
+            "Programme",
+          programme_id: req.programme_id,
+          trainee_count: new Set((req.employee_ids ?? []).filter(Boolean)).size,
+        }),
+      ),
+    [trainings.rows, programmeTitles],
+  );
+
+  useEffect(() => {
+    if (!trainings.rows.length) return;
+    let cancelled = false;
+    setSelectedIds((prev) =>
+      prev.filter((id) => trainings.rows.some((r) => r.id === id)),
+    );
+    void (async () => {
+      const programmeIds = [
+        ...new Set(
+          trainings.rows
+            .map((r) => r.programme_id)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const { data } = await firebaseClient
+        .from("training_programmes")
+        .select("id, title")
+        .in("id", programmeIds);
+      if (cancelled) return;
+      setProgrammeTitles((prev) => ({
+        ...prev,
+        ...Object.fromEntries(
+          ((data ?? []) as Array<{ id: string; title: string }>).map((p) => [
+            p.id,
+            p.title,
+          ]),
+        ),
+      }));
+    })();
+    for (const group of groups) {
+      void countGroupEvalStatus(group).then((status) => {
+        if (cancelled) return;
+        setStatusById((prev) => ({
+          ...prev,
+          [group.training_request_id]: status,
+        }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // `groups` changes again when the programme titles arrive.
+  }, [trainings.rows]);
+
+  /** Reads the trainees of one training; returns null when that failed. */
+  async function loadGroup(
+    group: ProgrammeEvalGroup,
+  ): Promise<EvalRow[] | null> {
+    const ticket = ++openTicket.current;
+    setRowsLoading(true);
+    setRowsError(null);
+    try {
+      const loaded = await loadTrainees(group);
+      setStatusById((prev) => ({
+        ...prev,
+        [group.training_request_id]: groupEvalStatus(loaded),
+      }));
+      // Another training was opened meanwhile.
+      if (ticket !== openTicket.current) return null;
+      setRows(loaded);
+      return loaded;
+    } catch (err) {
+      if (ticket === openTicket.current) {
+        setRowsError(err instanceof Error ? err.message : "Please try again.");
+      }
+      return null;
+    } finally {
+      if (ticket === openTicket.current) setRowsLoading(false);
+    }
+  }
+
+  async function openTraining(
+    group: ProgrammeEvalGroup,
+    view: "trainees" | "effectiveness",
+  ) {
+    setError(null);
+    setMessage(null);
+    setRows([]);
+    setOpenGroup(group);
+    setOpenView(view);
+    await loadGroup(group);
+  }
+
+  /** After a change: the opened training only. */
+  async function reloadTrainees() {
+    if (openGroup) await loadGroup(openGroup);
+  }
 
   useEffect(() => {
     void (async () => {
@@ -935,7 +1027,7 @@ export function QiEvaluationPage() {
       setSendPapers([]);
       setSendPaperId("");
       setSendInstructions("");
-      await syncAndLoad();
+      await reloadTrainees();
     } finally {
       setBusyId(null);
     }
@@ -964,18 +1056,14 @@ export function QiEvaluationPage() {
       return;
     }
     setMessage(`Training effectiveness saved for ${row.trainee_name}.`);
-    await syncAndLoad();
+    await reloadTrainees();
   }
 
   async function runAiEffectiveness() {
     if (!effectivenessGroup) return;
     setError(null);
     setMessage(null);
-    const liveTrainees =
-      groups.find(
-        (g) =>
-          g.training_request_id === effectivenessGroup.training_request_id,
-      )?.trainees ?? effectivenessGroup.trainees;
+    const liveTrainees = rows;
 
     setEffectivenessAiBusy(true);
     try {
@@ -1051,54 +1139,67 @@ export function QiEvaluationPage() {
       setMessage(
         `AI rated training effectiveness for ${data.ratings.length} trainee(s).`,
       );
-      await syncAndLoad();
+      await reloadTrainees();
     } finally {
       setEffectivenessAiBusy(false);
     }
   }
 
   async function openCertificatesModal(group: ProgrammeEvalGroup) {
-    setCertificatesGroup(group);
     setCertificatesByUser({});
+    setCertificatesLoaded(false);
     setError(null);
-    const liveTrainees =
-      groups.find(
-        (g) => g.training_request_id === group.training_request_id,
-      )?.trainees ?? group.trainees;
-    const userIds = liveTrainees.map((t) => t.user_id);
-    if (!userIds.length) return;
-
-    const loadFrom = (table: string) => {
-      let query = firebaseClient
-        .from(table)
-        .select("*")
-        .in("user_id", userIds)
-        .order("issued_at", { ascending: false });
-      if (group.programme_id) {
-        query = query.eq("programme_id", group.programme_id);
-      } else {
-        query = query.ilike("title", `%${group.programme_title}%`);
-      }
-      return query;
-    };
-    const [released, held] = await Promise.all([
-      loadFrom("certificates"),
-      loadFrom(CERTIFICATE_HOLDS_COLLECTION),
-    ]);
-    const loadErr = released.error ?? held.error;
-    if (loadErr) {
-      setError(loadErr.message);
+    setMessage(null);
+    setRows([]);
+    setOpenGroup(group);
+    setOpenView("certificates");
+    const trainees = await loadGroup(group);
+    if (!trainees) return;
+    if (!trainees.length) {
+      setCertificatesLoaded(true);
       return;
     }
-    const map: Record<string, StaffCertificate> = {};
-    // A released certificate wins over a held one for the same trainee.
-    for (const c of (released.data ?? []) as Certificate[]) {
-      if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
+    const ticket = openTicket.current;
+    const programmeId = trainees[0].programme_id ?? group.programme_id;
+
+    const loadFrom = async (table: string): Promise<Certificate[]> => {
+      const pages = await Promise.all(
+        inChunks(trainees.map((t) => t.user_id)).map((userIds) => {
+          const certificates = firebaseClient
+            .from(table)
+            .select("*")
+            .in("user_id", userIds)
+            .order("issued_at", { ascending: false });
+          return programmeId
+            ? certificates.eq("programme_id", programmeId)
+            : certificates.ilike("title", `%${group.programme_title}%`);
+        }),
+      );
+      return pages.flatMap(({ data, error: loadErr }) => {
+        if (loadErr) throw new Error(loadErr.message);
+        return (data ?? []) as Certificate[];
+      });
+    };
+    try {
+      const [released, held] = await Promise.all([
+        loadFrom("certificates"),
+        loadFrom(CERTIFICATE_HOLDS_COLLECTION),
+      ]);
+      if (ticket !== openTicket.current) return;
+      const map: Record<string, StaffCertificate> = {};
+      // A released certificate wins over a held one for the same trainee.
+      for (const c of released) {
+        if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
+      }
+      for (const c of held) {
+        if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
+      }
+      setCertificatesByUser(map);
+      setCertificatesLoaded(true);
+    } catch (err) {
+      if (ticket !== openTicket.current) return;
+      setRowsError(err instanceof Error ? err.message : "Please try again.");
     }
-    for (const c of (held.data ?? []) as Certificate[]) {
-      if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
-    }
-    setCertificatesByUser(map);
   }
 
   function buildCertificateHtml(args: {
@@ -2296,20 +2397,40 @@ export function QiEvaluationPage() {
     }
     setMessage(`Evaluation saved for ${evaluateRow.trainee_name}.`);
     setEvaluateRow(null);
-    await syncAndLoad();
+    await reloadTrainees();
   }
 
   return (
     <div>
-      <PageHeader title="Evaluation of Trainee" />
+      <PageHeader
+        title="Evaluation of Trainee"
+        actions={
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search Training ID…"
+            aria-label="Search by Training ID"
+            className="w-full min-w-[220px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 sm:w-72"
+          />
+        }
+      />
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
 
-      {groups.length === 0 ? (
+      {trainings.error ? (
+        <EmptyState
+          message={`The trainings could not be loaded: ${trainings.error}`}
+        />
+      ) : groups.length === 0 ? (
         <EmptyState
           message={
-            isTrainerView
-              ? "No completed trainings assigned to you yet. Once a training assigned to you is marked Completed, it will appear here."
+            trainings.loading
+              ? "Loading trainings…"
+              : codePrefix
+                ? `No completed training has an ID starting with ${codePrefix}.`
+                : isTrainerView
+                  ? "No completed trainings assigned to you yet. Once a training assigned to you is marked Completed, it will appear here."
               : "No completed trainings yet. Mark a training Completed in Assign Programmes to start evaluation."
           }
         />
@@ -2353,18 +2474,13 @@ export function QiEvaluationPage() {
               </thead>
               <tbody>
                 {groups.map((group) => {
-                  const liveGroup =
-                    groups.find(
-                      (g) =>
-                        g.training_request_id === group.training_request_id,
-                    ) ?? group;
-                  const status = groupEvalStatus(liveGroup.trainees);
+                  const status = statusById[group.training_request_id];
                   const statusClass =
-                    status.tone === "emerald"
+                    status?.tone === "emerald"
                       ? "bg-emerald-50 text-emerald-700"
-                      : status.tone === "amber"
+                      : status?.tone === "amber"
                         ? "bg-amber-50 text-amber-700"
-                        : status.tone === "sky"
+                        : status?.tone === "sky"
                           ? "bg-sky-50 text-sky-700"
                           : "bg-slate-100 text-slate-600";
                   return (
@@ -2398,14 +2514,14 @@ export function QiEvaluationPage() {
                       <td className="border border-slate-200 px-3 py-2.5 !text-left font-medium text-slate-900">
                         {group.programme_title}
                         <div className="mt-0.5 text-xs font-normal text-slate-500">
-                          {liveGroup.trainees.length} trainee
-                          {liveGroup.trainees.length === 1 ? "" : "s"}
+                          {group.trainee_count} trainee
+                          {group.trainee_count === 1 ? "" : "s"}
                         </div>
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <button
                           type="button"
-                          onClick={() => setTraineesGroup(liveGroup)}
+                          onClick={() => void openTraining(group, "trainees")}
                           className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                         >
                           View
@@ -2414,7 +2530,9 @@ export function QiEvaluationPage() {
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <button
                           type="button"
-                          onClick={() => setEffectivenessGroup(liveGroup)}
+                          onClick={() =>
+                            void openTraining(group, "effectiveness")
+                          }
                           className="rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-100"
                         >
                           View
@@ -2424,13 +2542,13 @@ export function QiEvaluationPage() {
                         <span
                           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${statusClass}`}
                         >
-                          {status.label}
+                          {status === undefined ? "…" : (status?.label ?? "—")}
                         </span>
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <button
                           type="button"
-                          onClick={() => void openCertificatesModal(liveGroup)}
+                          onClick={() => void openCertificatesModal(group)}
                           className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                           title="Generate and send certificates"
                         >
@@ -2443,6 +2561,7 @@ export function QiEvaluationPage() {
               </tbody>
             </table>
           </div>
+          <TablePager label="Trainings" list={trainings} />
         </Panel>
       )}
 
@@ -2474,7 +2593,7 @@ export function QiEvaluationPage() {
                 type="button"
                 className="modal-close"
                 onClick={() => {
-                  setCertificatesGroup(null);
+                  setOpenView(null);
                   setCertificatesByUser({});
                 }}
                title="Close" aria-label="Close">
@@ -2506,13 +2625,14 @@ export function QiEvaluationPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(
-                    groups.find(
-                      (g) =>
-                        g.training_request_id ===
-                        certificatesGroup.training_request_id,
-                    )?.trainees ?? certificatesGroup.trainees
-                  ).map((row) => {
+                  {certificatesLoaded && rows.length ? null : (
+                    <TraineesPlaceholder
+                      colSpan={6}
+                      loading={!certificatesLoaded}
+                      error={rowsError}
+                    />
+                  )}
+                  {(certificatesLoaded ? rows : []).map((row) => {
                     const cert = certificatesByUser[row.user_id];
                     const busy = certBusyId === row.id;
                     const failed =
@@ -2693,7 +2813,11 @@ export function QiEvaluationPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={effectivenessAiBusy || Boolean(effectivenessBusyId)}
+                  disabled={
+                    !rows.length ||
+                    effectivenessAiBusy ||
+                    Boolean(effectivenessBusyId)
+                  }
                   onClick={() => void runAiEffectiveness()}
                   className="rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
                 >
@@ -2705,7 +2829,7 @@ export function QiEvaluationPage() {
                   type="button"
                   className="modal-close"
                   onClick={() => {
-                    setEffectivenessGroup(null);
+                    setOpenView(null);
                     setEffectivenessSuggestions({});
                   }}
                  title="Close" aria-label="Close">
@@ -2732,13 +2856,14 @@ export function QiEvaluationPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(
-                    groups.find(
-                      (g) =>
-                        g.training_request_id ===
-                        effectivenessGroup.training_request_id,
-                    )?.trainees ?? effectivenessGroup.trainees
-                  ).map((row) => (
+                  {rows.length ? null : (
+                    <TraineesPlaceholder
+                      colSpan={4}
+                      loading={rowsLoading}
+                      error={rowsError}
+                    />
+                  )}
+                  {rows.map((row) => (
                     <EffectivenessRow
                       key={row.id}
                       row={row}
@@ -2785,7 +2910,7 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => setTraineesGroup(null)}
+                onClick={() => setOpenView(null)}
                title="Close" aria-label="Close">
                   <Icon name="close" />
                 </button>
@@ -2812,13 +2937,14 @@ export function QiEvaluationPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(
-                    groups.find(
-                      (g) =>
-                        g.training_request_id ===
-                        traineesGroup.training_request_id,
-                    )?.trainees ?? traineesGroup.trainees
-                  ).map((row) => {
+                  {rows.length ? null : (
+                    <TraineesPlaceholder
+                      colSpan={5}
+                      loading={rowsLoading}
+                      error={rowsError}
+                    />
+                  )}
+                  {rows.map((row) => {
                     const busy = busyId === row.id;
                     const received =
                       row.status === "submitted" || row.status === "evaluated";

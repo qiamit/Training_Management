@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -14,6 +15,7 @@ import {
   where,
   writeBatch,
   type DocumentReference,
+  type DocumentSnapshot,
   type QueryConstraint,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -402,6 +404,51 @@ async function commitInChunks(
   }
 }
 
+/** Firestore accepts at most this many values in one `in` filter. */
+const MAX_IN_VALUES = 30;
+
+export function inChunks<T>(items: readonly T[], size = MAX_IN_VALUES): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Documents by id. A long list is read 30 at a time: hundreds of single reads
+ * at once hold up the whole page.
+ */
+async function getDocsById(
+  table: string,
+  ids: string[],
+): Promise<Array<DocumentSnapshot | null>> {
+  if (ids.length > MAX_IN_VALUES) {
+    try {
+      const pages = await Promise.all(
+        inChunks(ids).map((chunk) =>
+          getDocs(
+            query(collection(firestore, table), where(documentId(), "in", chunk)),
+          ),
+        ),
+      );
+      return pages.flatMap((page) => page.docs);
+    } catch (err) {
+      // One hidden record refuses the whole query: ask for each one below.
+      if ((err as { code?: string }).code !== "permission-denied") throw err;
+    }
+  }
+  // One record the user may not see must not hide the others: leave it out.
+  return Promise.all(
+    ids.map((id) =>
+      getDoc(doc(firestore, table, id)).catch((err: unknown) => {
+        if ((err as { code?: string }).code === "permission-denied") return null;
+        throw err;
+      }),
+    ),
+  );
+}
+
 async function fetchMatchingDocs(
   table: string,
   filters: FilterOp[],
@@ -433,15 +480,7 @@ async function fetchMatchingDocs(
       new Set(pkIn.values.filter((v): v is string => typeof v === "string" && v.length > 0)),
     );
     if (ids.length === 0) return [];
-    // One record the user may not see must not hide the others: leave it out.
-    const snaps = await Promise.all(
-      ids.map((id) =>
-        getDoc(doc(firestore, table, id)).catch((err: unknown) => {
-          if ((err as { code?: string }).code === "permission-denied") return null;
-          throw err;
-        }),
-      ),
-    );
+    const snaps = await getDocsById(table, ids);
     const results: Array<{ docId: string; data: Record<string, unknown> }> = [];
     for (const snap of snaps) {
       if (!snap?.exists()) continue;
@@ -471,7 +510,7 @@ async function fetchMatchingDocs(
     if (
       f.type === "in" &&
       f.values.length > 0 &&
-      f.values.length <= 30
+      f.values.length <= MAX_IN_VALUES
     ) {
       constraints.push(where(f.column, "in", f.values));
       pushedFilterIdx = i;
@@ -492,16 +531,31 @@ async function fetchMatchingDocs(
   }
 
   const colRef = collection(firestore, table);
-  const q = constraints.length > 0 ? query(colRef, ...constraints) : colRef;
-  const snapshot = await getDocs(q);
+  // A long `in` list with nothing better to narrow by is asked 30 at a time,
+  // instead of downloading the whole collection.
+  const longIn =
+    pushedFilterIdx === -1
+      ? filters.find(
+          (f) =>
+            f.type === "in" &&
+            f.values.every((v) => v !== null && v !== undefined),
+        )
+      : undefined;
+  const queries =
+    longIn?.type === "in"
+      ? inChunks([...new Set(longIn.values)]).map((chunk) =>
+          query(colRef, where(longIn.column, "in", chunk)),
+        )
+      : [constraints.length > 0 ? query(colRef, ...constraints) : colRef];
+  const snapshots = await Promise.all(queries.map((q) => getDocs(q)));
 
   const results: Array<{ docId: string; data: Record<string, unknown> }> = [];
-  snapshot.forEach((docSnap) => {
+  for (const docSnap of snapshots.flatMap((s) => s.docs)) {
     const data = { [pk]: docSnap.id, ...docSnap.data() } as Record<string, unknown>;
     if (filters.every((f) => matchesFilter(data, f))) {
       results.push({ docId: docSnap.id, data });
     }
-  });
+  }
   return results;
 }
 
@@ -696,13 +750,29 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           if (
             single.type === "in" &&
             single.values.length > 0 &&
-            single.values.length <= 30
+            single.values.length <= MAX_IN_VALUES
           ) {
             const agg = await getCountFromServer(
               query(colRef, where(single.column, "in", single.values)),
             );
             return { data: null as T, error: null, count: agg.data().count };
           }
+        }
+        // Several equality filters need no index of their own either.
+        if (
+          this.selectOptions?.head &&
+          this.filters.length > 1 &&
+          this.filters.every((f) => f.type === "eq" && f.value !== undefined)
+        ) {
+          const agg = await getCountFromServer(
+            query(
+              collection(firestore, this.table),
+              ...this.filters.flatMap((f) =>
+                f.type === "eq" ? [where(f.column, "==", f.value)] : [],
+              ),
+            ),
+          );
+          return { data: null as T, error: null, count: agg.data().count };
         }
         const safeLimit = this.orders.length === 0 ? this.limitCount : null;
         const docs = await fetchMatchingDocs(this.table, this.filters, safeLimit);
@@ -747,6 +817,33 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           .filter(Boolean);
 
         const upserted: Array<Record<string, unknown>> = [];
+
+        // Adding only what is missing: each row is its own transaction, so
+        // several can run side by side.
+        if (
+          this.upsertOptions?.ignoreDuplicates &&
+          conflictCols.length === 1 &&
+          conflictCols[0] === pk &&
+          rawRows.every((raw) => raw[pk])
+        ) {
+          for (const chunk of inChunks(rawRows, 20)) {
+            upserted.push(
+              ...(await Promise.all(
+                chunk.map((raw) => {
+                  const docData = applyInsertDefaults(this.table, raw);
+                  return addIfMissing(
+                    doc(firestore, this.table, String(docData[pk])),
+                    docData,
+                  );
+                }),
+              )),
+            );
+          }
+          if (!this.returnData && this.singleMode === "none") {
+            return { data: null as T, error: null };
+          }
+          return this.finalizeRows(upserted);
+        }
 
         for (const raw of rawRows) {
           let existing: { docId: string; data: Record<string, unknown> } | null =

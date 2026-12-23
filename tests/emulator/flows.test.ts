@@ -13,6 +13,7 @@ import {
 } from "@/lib/certificates/verification";
 import { firebaseClient } from "@/lib/firebase/client";
 import { firebaseAuth, firestore, usingEmulators } from "@/lib/firebase/config";
+import { fetchPage, type PagedSource } from "@/lib/firebase/paging";
 import type { Invoice, TrainingParticipantPayment } from "@/lib/firebase/types";
 import { voidInvoice } from "@/lib/invoices/training-payment-invoice";
 import { NOW, organization, payment, profile, seed, startRules } from "./setup";
@@ -222,5 +223,127 @@ describe("certificate check", () => {
     await deleteDoc(doc(firestore, "certificates", id));
     await signOut(firebaseAuth);
     expect(await loadCertificateVerification(id)).toBeNull();
+  });
+});
+
+describe("long lists", () => {
+  const code = (i: number) => `TRN-${String(i).padStart(3, "0")}`;
+  const ids = Array.from({ length: 65 }, (_, i) => `t${i}`);
+
+  beforeEach(async () => {
+    await env.clearFirestore();
+    await seed(
+      env,
+      Object.fromEntries(
+        ids.map((id, i) => [
+          `training_requests/${id}`,
+          {
+            id,
+            title: `Training ${i}`,
+            training_code: code(i),
+            status: i % 13 === 0 ? "pending" : "completed",
+            requested_by: i === 40 ? "somebody" : "me",
+            employee_ids: [],
+            created_at: NOW,
+            updated_at: `2026-12-${String(1 + (i % 28)).padStart(2, "0")}T06:00:00.000Z`,
+          },
+        ]),
+      ),
+    );
+  });
+
+  async function walk(source: PagedSource, size: number) {
+    const rows: Array<{ id: string; training_code: string; updated_at: string }> = [];
+    let page = await fetchPage<(typeof rows)[number]>(source, size);
+    for (;;) {
+      expect(page.rows.length).toBeLessThanOrEqual(size);
+      rows.push(...page.rows);
+      if (!page.next) return rows;
+      page = await fetchPage(source, size, page.next);
+    }
+  }
+
+  it("pages show every matching row once, in order", async () => {
+    await signInAs("employee", "platform-org");
+    const table = "training_requests";
+    const where = { status: "completed" };
+    const recent = await walk({ table, where, orderBy: "updated_at" }, 20);
+    expect(new Set(recent.map((r) => r.id)).size).toBe(60);
+    expect(recent).toHaveLength(60);
+    const dates = recent.map((r) => r.updated_at);
+    expect(dates).toEqual([...dates].sort().reverse());
+
+    const found = await walk(
+      { table, where, orderBy: "training_code", ascending: true, prefix: "TRN-01" },
+      4,
+    );
+    // TRN-013 is not completed.
+    expect(found.map((r) => r.training_code)).toEqual(
+      [10, 11, 12, 14, 15, 16, 17, 18, 19].map(code),
+    );
+  });
+
+  it("more ids than one query takes are all found", async () => {
+    await signInAs("employee", "platform-org");
+    const byId = await firebaseClient.from("training_requests").select("id").in("id", ids);
+    expect(byId.data).toHaveLength(65);
+    const byCode = await firebaseClient
+      .from("training_requests")
+      .select("id")
+      .in("training_code", ids.map((_, i) => code(i)))
+      .eq("status", "pending");
+    expect(byCode.data).toHaveLength(5);
+    const { count } = await firebaseClient
+      .from("training_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "completed")
+      .eq("requested_by", "somebody");
+    expect(count).toBe(1);
+  });
+
+  it("records the reader may not see are left out, not the whole list", async () => {
+    const uid = await signInAs("individual", "independent-org");
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      for (const id of ids.slice(0, 3)) {
+        await setDoc(
+          doc(ctx.firestore(), "training_requests", id),
+          { requested_by: uid },
+          { merge: true },
+        );
+      }
+    });
+    const { data, error } = await firebaseClient
+      .from("training_requests")
+      .select("id")
+      .in("id", ids);
+    expect(error).toBeNull();
+    expect((data ?? []).map((r) => r.id).sort()).toEqual(["t0", "t1", "t2"]);
+  });
+
+  it("adding what is missing leaves existing rows alone", async () => {
+    await signInAs("trainer", "platform-org");
+    const row = (user: string) => ({
+      id: `t1_${user}`,
+      training_request_id: "t1",
+      user_id: user,
+      status: "pending_send",
+    });
+    await seed(env, {
+      "trainee_evaluations/t1_u0": { ...row("u0"), status: "evaluated", score: 9, created_at: NOW },
+    });
+    const users = Array.from({ length: 45 }, (_, i) => `u${i}`);
+    const { error } = await firebaseClient
+      .from("trainee_evaluations")
+      .upsert(users.map(row), { onConflict: "id", ignoreDuplicates: true });
+    expect(error).toBeNull();
+    const { data } = await firebaseClient
+      .from("trainee_evaluations")
+      .select("*")
+      .eq("training_request_id", "t1");
+    expect(data).toHaveLength(45);
+    expect((data ?? []).find((r) => r.user_id === "u0")).toMatchObject({
+      status: "evaluated",
+      score: 9,
+    });
   });
 });
