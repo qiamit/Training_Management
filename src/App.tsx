@@ -123,6 +123,11 @@ const QiEvaluationPage = lazy(() =>
     default: m.QiEvaluationPage,
   })),
 );
+const StudyMaterialPage = lazy(() =>
+  import("@/pages/dashboard/study-material-page").then((m) => ({
+    default: m.StudyMaterialPage,
+  })),
+);
 const TraineeEvaluationsPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
     default: m.TraineeEvaluationsPage,
@@ -318,6 +323,7 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
           <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
@@ -359,6 +365,7 @@ export default function App() {
             path="ongoing-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="certificates"
@@ -386,6 +393,7 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
           <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route

@@ -271,6 +271,38 @@ textarea:focus {
   .modal-close:disabled {
     opacity: 0.4;
   }
+  .toggle-switch {
+    position: relative;
+    display: inline-block;
+    height: 1.5rem;
+    width: 2.5rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background-color: color-mix(in srgb, var(--color-ink) 22%, transparent);
+    vertical-align: middle;
+    transition: background-color 150ms;
+  }
+  .toggle-switch::after {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    height: 1.25rem;
+    width: 1.25rem;
+    border-radius: 9999px;
+    background-color: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    content: "";
+    transition: transform 150ms;
+  }
+  .toggle-switch[aria-checked="true"] {
+    background-color: #34c759;
+  }
+  .toggle-switch[aria-checked="true"]::after {
+    transform: translateX(1rem);
+  }
+  .toggle-switch:disabled {
+    opacity: 0.5;
+  }
   .segmented {
     display: inline-flex;
     max-width: 100%;

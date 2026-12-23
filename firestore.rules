@@ -79,7 +79,10 @@ rules_version = '2';
 // Document ID: assetId (UUID)
 // Fields:
 //   - id (immutable), programme_id, category, source_type, file_name, file_url,
-//     storage_path, file_size, mime_type, uploaded_by, content_json, created_at (immutable), updated_at
+//     storage_path, file_size, mime_type, uploaded_by, content_json,
+//     shared_with_learners (absent = not shared; only matter_files and presentation),
+//     created_at (immutable), updated_at
+//   - Staff only. Learners get shared items through the studyMaterial function.
 //
 // Collection: training_sessions
 // Document ID: sessionId (UUID)
@@ -608,7 +611,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, [
           'id', 'programme_id', 'category', 'source_type', 'file_name',
           'file_url', 'storage_path', 'file_size', 'mime_type', 'uploaded_by',
-          'content_json', 'created_at', 'updated_at'
+          'content_json', 'shared_with_learners', 'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'programme_id', 'category', 'source_type', 'file_name', 'created_at'])
         && data.id == assetId
@@ -621,6 +624,10 @@ service cloud.firestore {
         && isOptionalNumber(data, 'file_size', 0, 500000000)
         && isOptionalString(data, 'mime_type', 255)
         && isOptionalString(data, 'uploaded_by', 128)
+        && isOptionalBool(data, 'shared_with_learners')
+        // Question papers and answer sheets can never be shared with learners.
+        && (data.get('shared_with_learners', false) != true
+          || data.category in ['matter_files', 'presentation'])
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }

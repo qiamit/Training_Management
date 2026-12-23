@@ -24,6 +24,7 @@ import type {
 } from "@/lib/firebase/types";
 import { InfoHint } from "@/components/info-hint";
 import { Icon, type IconName } from "@/components/icon";
+import { isShareableCategory } from "@/lib/study-material";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 
 const matterTabIcons: Record<ProgrammeTrainingAssetCategory, IconName> = {
@@ -236,6 +237,7 @@ export function QiProgrammesPage() {
   const [aiForm, setAiForm] = useState(emptyAiForm);
   const [aiSelectedSourceIds, setAiSelectedSourceIds] = useState<string[]>([]);
   const [showAiFilePicker, setShowAiFilePicker] = useState(false);
+  const [sharingAssetId, setSharingAssetId] = useState<string | null>(null);
 
   const matterTabs: Array<{
     id: ProgrammeTrainingAssetCategory;
@@ -260,6 +262,7 @@ export function QiProgrammesPage() {
     "answer_sheet",
   ];
   const showAiForTab = aiEnabledTabs.includes(matterTab);
+  const shareableTab = isShareableCategory(matterTab);
 
   function setMatterTab(tab: ProgrammeTrainingAssetCategory) {
     const next = new URLSearchParams(searchParams);
@@ -973,6 +976,26 @@ export function QiProgrammesPage() {
       setRenameValue("");
     }
     await loadMatterAssets(asset.programme_id);
+  }
+
+  async function toggleShareWithLearners(asset: ProgrammeTrainingAsset) {
+    const shared = asset.shared_with_learners !== true;
+    setError(null);
+    setSharingAssetId(asset.id);
+    const { error: shareError } = await firebaseClient
+      .from("programme_training_assets")
+      .update({ shared_with_learners: shared })
+      .eq("id", asset.id);
+    setSharingAssetId(null);
+    if (shareError) {
+      setError(shareError.message);
+      return;
+    }
+    setMatterAssets((prev) =>
+      prev.map((a) =>
+        a.id === asset.id ? { ...a, shared_with_learners: shared } : a,
+      ),
+    );
   }
 
   function openRenameMatterAsset(asset: ProgrammeTrainingAsset) {
@@ -2190,6 +2213,21 @@ export function QiProgrammesPage() {
                           <th className="border border-slate-200 px-3 py-2.5 text-left">
                             Source
                           </th>
+                          {shareableTab ? (
+                            <th className="border border-slate-200 px-3 py-2.5 text-center">
+                              <span className="inline-flex items-center gap-1.5">
+                                Share with Learners
+                                <InfoHint label="About sharing with learners">
+                                  When on, learners assigned to this training
+                                  can open the file under Study Material. Files
+                                  open exactly as uploaded; only the trainer
+                                  notes in AI presentations are removed.
+                                  Question papers and answer sheets are never
+                                  shown to learners.
+                                </InfoHint>
+                              </span>
+                            </th>
+                          ) : null}
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
                             Uploaded
                           </th>
@@ -2243,6 +2281,23 @@ export function QiProgrammesPage() {
                                 </div>
                               </div>
                             </td>
+                            {shareableTab ? (
+                              <td className="border border-slate-200 px-3 py-2.5 text-center">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  className="toggle-switch"
+                                  aria-checked={
+                                    asset.shared_with_learners === true
+                                  }
+                                  aria-label={`Share ${asset.file_name} with learners`}
+                                  disabled={sharingAssetId === asset.id}
+                                  onClick={() =>
+                                    void toggleShareWithLearners(asset)
+                                  }
+                                />
+                              </td>
+                            ) : null}
                             <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-600">
                               {formatDateTime(asset.created_at)}
                             </td>
