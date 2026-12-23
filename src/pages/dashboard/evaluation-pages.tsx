@@ -15,6 +15,12 @@ import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
+import {
+  certificateVerifyUrl,
+  loadCertificateVerification,
+  qrCodeSvg,
+  saveCertificateVerification,
+} from "@/lib/certificates/verification";
 import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { firebaseClient, firestore } from "@/lib/firebase/client";
 import type {
@@ -1179,6 +1185,8 @@ export function QiEvaluationPage() {
     issuedAt: string;
     trainingCode?: string | null;
     trainingDate?: string | null;
+    /** Left out when the public check page has no record to show. */
+    verifyUrl?: string | null;
   }) {
     const brand = letterhead;
     const primary = brand.primaryColor || "#0a3d4c";
@@ -1642,8 +1650,20 @@ export function QiEvaluationPage() {
     .signs {
       display: flex;
       justify-content: flex-end;
+      align-items: flex-end;
       margin-bottom: 18px;
     }
+    .verify {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-right: auto;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .verify svg { display: block; flex: none; }
+    .verify strong { display: block; color: var(--primary); font-size: 13px; }
     .sign {
       min-width: 220px;
       max-width: 360px;
@@ -1815,6 +1835,11 @@ export function QiEvaluationPage() {
 
         <div class="footer-block">
           <div class="signs">
+            ${
+              args.verifyUrl
+                ? `<div class="verify">${qrCodeSvg(args.verifyUrl)}<div><strong>Scan to Verify</strong>${escapeHtml(BRAND.websiteLabel)}</div></div>`
+                : ""
+            }
             <div class="sign">
               <div class="line"></div>
               ${
@@ -1848,6 +1873,10 @@ export function QiEvaluationPage() {
       .replaceAll('"', "&quot;");
   }
 
+  function notPassedMessage(row: EvalRow) {
+    return `${row.trainee_name} did not pass the assessment, so no certificate can be issued.`;
+  }
+
   async function generateCertificate(row: EvalRow) {
     if (!certificatesGroup) return;
     setError(null);
@@ -1858,9 +1887,15 @@ export function QiEvaluationPage() {
       );
       return;
     }
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
+      return;
+    }
     setCertBusyId(row.id);
     try {
       const issuedAt = new Date().toISOString();
+      const existing = certificatesByUser[row.user_id];
+      const certId = existing?.id ?? crypto.randomUUID();
       const title = `Certificate — ${certificatesGroup.programme_title}`;
       const html = buildCertificateHtml({
         traineeName: row.trainee_name,
@@ -1872,13 +1907,12 @@ export function QiEvaluationPage() {
         issuedAt,
         trainingCode: certificatesGroup.training_code,
         trainingDate: certificatesGroup.training_date,
+        verifyUrl: certificateVerifyUrl(certId),
       });
 
-      const existing = certificatesByUser[row.user_id];
       // New certificates start on hold; an already released one stays released.
       const held = existing ? existing.held : true;
       const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
-      const certId = existing?.id ?? crypto.randomUUID();
       const previousPath = existing?.storage_path ?? null;
       // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
       // the browser serving the previously cached file to the trainee.
@@ -1896,6 +1930,16 @@ export function QiEvaluationPage() {
         setError(uploadErr.message);
         return;
       }
+
+      // Saved before the certificate row, so a printed QR code never points at
+      // a missing record. It stays unreadable until the certificate is released.
+      await saveCertificateVerification(
+        verificationRecord(row, certificatesGroup, {
+          id: certId,
+          created_at: existing?.created_at ?? issuedAt,
+          issued_at: issuedAt,
+        }),
+      );
 
       if (existing) {
         const { data, error: updErr } = await firebaseClient
@@ -1949,9 +1993,31 @@ export function QiEvaluationPage() {
           ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
           : `Certificate regenerated for ${row.trainee_name}.`,
       );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not generate the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
+  }
+
+  function verificationRecord(
+    row: EvalRow,
+    group: ProgrammeEvalGroup,
+    cert: Pick<Certificate, "id" | "created_at" | "issued_at">,
+  ) {
+    return {
+      id: cert.id,
+      trainee_name: row.trainee_name,
+      organization_name: row.trainee_org_name,
+      programme_title: group.programme_title,
+      training_code: group.training_code,
+      training_date: group.training_date,
+      passed: row.passed,
+      first_issued_at: cert.created_at,
+      issued_at: cert.issued_at,
+    };
   }
 
   async function viewCertificate(row: EvalRow) {
@@ -1961,6 +2027,12 @@ export function QiEvaluationPage() {
       return;
     }
     setError(null);
+    // Certificates released before QR codes existed have no public record, so
+    // a QR code on their preview would wrongly report "no match". One on hold
+    // gets its record when it is released at the latest.
+    const canVerify =
+      cert.held ||
+      (await loadCertificateVerification(cert.id).catch(() => null)) != null;
     const html = buildCertificateHtml({
       traineeName: row.trainee_name,
       organizationName: row.trainee_org_name,
@@ -1971,6 +2043,7 @@ export function QiEvaluationPage() {
       issuedAt: cert.issued_at,
       trainingCode: certificatesGroup?.training_code,
       trainingDate: certificatesGroup?.training_date,
+      verifyUrl: canVerify ? certificateVerifyUrl(cert.id) : null,
     });
     let openUrl: string | null = null;
     if (cert.storage_path) {
@@ -2022,6 +2095,11 @@ export function QiEvaluationPage() {
     const cert = certificatesByUser[row.user_id];
     if (!cert) {
       setError("Generate the certificate first.");
+      return;
+    }
+    // The result may have changed to Fail after the certificate was generated.
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
       return;
     }
     setError(null);
@@ -2078,6 +2156,12 @@ export function QiEvaluationPage() {
           [row.user_id]: { ...cert, held: false },
         }));
       }
+      // Certificates generated before QR codes existed have no public record.
+      if (certificatesGroup && !(await loadCertificateVerification(cert.id))) {
+        await saveCertificateVerification(
+          verificationRecord(row, certificatesGroup, cert),
+        );
+      }
       const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
@@ -2106,6 +2190,10 @@ export function QiEvaluationPage() {
         return;
       }
       setMessage(`Certificate notification sent to ${row.trainee_name}.`);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not send the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
@@ -2501,6 +2589,8 @@ export function QiEvaluationPage() {
                   ).map((row) => {
                     const cert = certificatesByUser[row.user_id];
                     const busy = certBusyId === row.id;
+                    const failed =
+                      row.status === "evaluated" && row.passed === false;
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/80">
                         <td className="border border-slate-200 px-3 py-2.5 !text-left">
@@ -2524,7 +2614,7 @@ export function QiEvaluationPage() {
                           </div>
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
-                          {cert ? (
+                          {cert && !(failed && cert.held) ? (
                             <div>
                               {cert.held ? (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
@@ -2539,6 +2629,10 @@ export function QiEvaluationPage() {
                                 {formatDate(cert.issued_at)}
                               </div>
                             </div>
+                          ) : failed ? (
+                            <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                              Not Passed
+                            </span>
                           ) : (
                             <span className="text-xs text-slate-400">
                               Not generated
@@ -2548,7 +2642,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void generateCertificate(row)}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
@@ -2572,7 +2667,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy || !cert}
+                            disabled={busy || !cert || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void sendCertificate(row)}
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                           >
