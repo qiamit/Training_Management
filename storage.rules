@@ -67,7 +67,8 @@ service firebase.storage {
 
     // Training programme materials & AI-generated decks/papers (<= 25 MB, QI staff write only)
     // Read is staff-only: this path holds question papers and answer sheets,
-    // and "read" also grants listing the folder.
+    // and "read" also grants listing the folder. Learners open shared files
+    // through the studyMaterial Cloud Function, which checks their trainings.
     match /training-assets/{allPaths=**} {
       allow read: if isQiStaff();
       allow create, update: if isQiStaff()

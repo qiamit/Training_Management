@@ -234,6 +234,13 @@ const organizationNav: DashboardNavItem[] = [
   {
     section: "My Training",
     sectionDropdown: true,
+    label: "Study Material",
+    href: "/dashboard/organization/study-material",
+    icon: "book",
+  },
+  {
+    section: "My Training",
+    sectionDropdown: true,
     label: "Training Evaluation",
     href: "/dashboard/organization/evaluations",
     icon: "checklist",
@@ -276,6 +283,11 @@ const individualNav: DashboardNavItem[] = [
     icon: "play",
   },
   {
+    label: "Study Material",
+    href: "/dashboard/individual/study-material",
+    icon: "book",
+  },
+  {
     label: "Training Payment",
     href: "/dashboard/individual/training-payment",
     icon: "card",
@@ -313,6 +325,11 @@ const orgEmployeeNav: DashboardNavItem[] = [
     label: "Ongoing Trainings",
     href: "/dashboard/individual/assigned-trainings",
     icon: "play",
+  },
+  {
+    label: "Study Material",
+    href: "/dashboard/individual/study-material",
+    icon: "book",
   },
   {
     label: "Training Payment",

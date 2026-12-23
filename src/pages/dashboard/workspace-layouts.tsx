@@ -53,6 +53,7 @@ function individualWorkspaceNav(userId: string): DashboardNavItem[] {
       href: `${base}/assigned-trainings`,
       icon: "play",
     },
+    { label: "Study Material", href: `${base}/study-material`, icon: "book" },
     {
       label: "Completed Trainings",
       href: `${base}/completed-trainings`,

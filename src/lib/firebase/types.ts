@@ -160,6 +160,8 @@ export type ProgrammeTrainingAsset = {
   mime_type: string | null;
   uploaded_by: string | null;
   content_json?: unknown | null;
+  /** Absent on older files, which means not shared. */
+  shared_with_learners?: boolean | null;
   created_at: string;
 };
 
