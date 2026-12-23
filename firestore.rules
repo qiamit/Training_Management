@@ -327,17 +327,27 @@ service cloud.firestore {
         );
     }
 
-    // An unaccepted invite that an org admin created for the caller's own
-    // (verified) email, in the organization the caller is trying to join.
+    // An unaccepted, unexpired invite that an org admin created for the caller's
+    // own (verified) email, in the organization the caller is trying to join.
+    // Reads the invite once (see isMyNewTenantOrg).
     function isMyPendingInvite(inviteId, orgId) {
       return isEmailVerified()
         && inviteId is string
         && inviteId.size() > 0
         && orgId is string
         && exists(/databases/$(database)/documents/org_invites/$(inviteId))
-        && get(/databases/$(database)/documents/org_invites/$(inviteId)).data.email == myEmailLower()
-        && get(/databases/$(database)/documents/org_invites/$(inviteId)).data.org_id == orgId
-        && isAbsentOrNull(get(/databases/$(database)/documents/org_invites/$(inviteId)).data, 'accepted_at');
+        && isPendingInviteFor(
+             get(/databases/$(database)/documents/org_invites/$(inviteId)).data,
+             orgId,
+             myEmailLower()
+           );
+    }
+
+    function isPendingInviteFor(invite, orgId, email) {
+      return invite.email == email
+        && invite.org_id == orgId
+        && invite.get('accepted_at', null) == null
+        && isNotExpiredInvite(invite.get('expires_at', null));
     }
 
     // Reads the organization once: repeated get() calls pushed the profile
@@ -1263,22 +1273,11 @@ service cloud.firestore {
         )
       );
 
+      // The caller's own sign-up comes first: it is the longest check, and after
+      // the staff checks it went past Firestore's 1000-expression limit.
       allow create: if isValidProfile(request.resource.data, uid) && (
-        // Super admin may create any profile
-        isSuperAdmin()
-        // The office may create learner and organization profiles, not staff ones
-        || (isQiOffice() && isLearnerSideRole(request.resource.data.role))
-        // Org admin may only create active, approved org_employee profiles in their own org
-        || (
-          isOrgAdmin()
-          && request.resource.data.role == 'org_employee'
-          && ('org_id' in request.resource.data)
-          && request.resource.data.org_id == myOrgId()
-          && request.resource.data.approval_status == 'approved'
-          && request.resource.data.is_active == true
-        )
         // Self-provisioning: NEVER allow self-assigning super_admin or trainer
-        || (
+        (
           isOwner(uid)
           && isEmailVerified()
           && request.resource.data.is_active == true
@@ -1300,6 +1299,19 @@ service cloud.firestore {
             )
             || (request.resource.data.role == 'employee' && request.resource.data.approval_status == 'pending')
           )
+        )
+        // Super admin may create any profile
+        || isSuperAdmin()
+        // The office may create learner and organization profiles, not staff ones
+        || (isQiOffice() && isLearnerSideRole(request.resource.data.role))
+        // Org admin may only create active, approved org_employee profiles in their own org
+        || (
+          isOrgAdmin()
+          && request.resource.data.role == 'org_employee'
+          && ('org_id' in request.resource.data)
+          && request.resource.data.org_id == myOrgId()
+          && request.resource.data.approval_status == 'approved'
+          && request.resource.data.is_active == true
         )
       );
 

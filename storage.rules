@@ -49,10 +49,15 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*');
     }
 
-    // Profile photos: publicly readable, writable only by owner or QI staff (images <= 5 MB)
+    // Uploads need an approved account in the app: a sign-in alone, which
+    // anybody can create, must not be able to fill the storage.
+
+    // Profile photos: publicly readable, writable only by owner or QI staff
+    // (images <= 5 MB). One fixed name, so new photos replace the old one.
     match /org-assets/profile-photos/{userId}/{fileName} {
       allow read: if true;
-      allow create, update: if (isQiStaff() || (isSignedIn() && request.auth.uid == userId))
+      allow create, update: if (isQiStaff() || (isActiveApproved() && request.auth.uid == userId))
+        && fileName.matches('photo[.][a-z0-9]{1,5}')
         && isValidImageUpload();
       allow delete: if isQiStaff() || (isSignedIn() && request.auth.uid == userId);
     }
@@ -106,7 +111,7 @@ service firebase.storage {
       allow get: if isSignedIn() && request.auth.uid == userId;
       // Storage also treats replacing a file's contents as "create", so an
       // existing file has to be refused here.
-      allow create: if isSignedIn()
+      allow create: if isActiveApproved()
         && resource == null
         && request.auth.uid == userId
         && request.resource != null

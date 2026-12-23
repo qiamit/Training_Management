@@ -190,6 +190,32 @@ describe("accounts", () => {
     await assertSucceeds(updateDoc(doc(as("staff"), "organizations/acme"), { name: "Changed" }));
   });
 
+  it("joining an organization needs an invite that is still valid", async () => {
+    const invite = (id: string, days: number, extra = {}) => ({
+      id,
+      org_id: "acme",
+      email: "joiner@example.test",
+      token: `token-${id}`,
+      accepted_at: null,
+      expires_at: new Date(Date.now() + days * 86_400_000).toISOString(),
+      created_at: NOW,
+      ...extra,
+    });
+    await seed(env, {
+      "org_invites/valid": invite("valid", 3),
+      "org_invites/expired": invite("expired", -2),
+      "org_invites/used": invite("used", 3, { accepted_at: NOW }),
+      "org_invites/other": invite("other", 3, { email: "somebody@example.test" }),
+    });
+    const join = (inviteId: string) =>
+      setDoc(
+        doc(as("joiner"), "profiles/joiner"),
+        profile("joiner", "org_employee", "acme", { ...details, invite_id: inviteId }),
+      );
+    for (const id of ["expired", "used", "other", "missing"]) await assertFails(join(id));
+    await assertSucceeds(join("valid"));
+  });
+
   it("visitors read nothing private", async () => {
     for (const path of ["profiles", "training_requests", "invoices", "certificates", "enquiries"]) {
       await assertFails(getDocs(collection(visitor(), path)));
@@ -622,5 +648,19 @@ describe("files", () => {
     await assertFails(getBytes(ref(filesOf("learner2"), "payment-proofs/learner/proof.pdf")));
     await assertSucceeds(getBytes(ref(filesOf("staff"), "payment-proofs/learner/proof.pdf")));
     await assertSucceeds(uploadBytes(ref(filesOf("learner"), "payment-proofs/learner/second.pdf"), bytes, pdf));
+  });
+
+  it("a sign-in without an approved account uploads nothing", async () => {
+    const png = { contentType: "image/png" };
+    for (const uid of ["nobody", "newstaff"]) {
+      await assertFails(uploadBytes(ref(filesOf(uid), `payment-proofs/${uid}/a.pdf`), bytes, pdf));
+      await assertFails(
+        uploadBytes(ref(filesOf(uid), `org-assets/profile-photos/${uid}/photo.png`), bytes, png),
+      );
+    }
+    const photo = (name: string) => ref(filesOf("learner"), `org-assets/profile-photos/learner/${name}`);
+    await assertSucceeds(uploadBytes(photo("photo.png"), bytes, png));
+    await assertSucceeds(uploadBytes(photo("photo.png"), bytes, png));
+    await assertFails(uploadBytes(photo("another.png"), bytes, png));
   });
 });
