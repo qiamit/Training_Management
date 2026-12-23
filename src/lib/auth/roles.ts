@@ -72,61 +72,61 @@ const qualityInternationalNav: DashboardNavItem[] = [
   {
     label: "Overview",
     href: "/dashboard/quality-international",
-    icon: "QI",
+    icon: "overview",
   },
   {
     label: "Training Programmes",
     href: "/dashboard/quality-international/training-programmes",
-    icon: "TR",
+    icon: "book",
   },
   {
     label: "Training Requests",
     href: "/dashboard/quality-international/training-requests",
-    icon: "RQ",
+    icon: "inbox",
   },
   {
     label: "Assign Programmes",
     href: "/dashboard/quality-international/assign-programmes",
-    icon: "AS",
+    icon: "calendar",
   },
   {
     label: "Evaluation of Trainee",
     href: "/dashboard/quality-international/evaluation",
-    icon: "EV",
+    icon: "checklist",
   },
   {
     label: "Finance Management",
     href: "/dashboard/quality-international/finance",
-    icon: "FI",
+    icon: "rupee",
   },
   {
     label: "Trainers Profile",
     href: "/dashboard/quality-international/trainers",
-    icon: "TR",
+    icon: "trainer",
     userMenu: true,
   },
   {
     label: "QI Employees",
     href: "/dashboard/quality-international/qi-employees",
-    icon: "QE",
+    icon: "people",
     userMenu: true,
   },
   {
     label: "Organizations",
     href: "/dashboard/quality-international/organizations",
-    icon: "OR",
+    icon: "building",
     userMenu: true,
   },
   {
     label: "Individuals",
     href: "/dashboard/quality-international/individuals",
-    icon: "IN",
+    icon: "person",
     userMenu: true,
   },
   {
     label: "Company Setting",
     href: "/dashboard/quality-international/company-setting",
-    icon: "CS",
+    icon: "settings",
     userMenu: true,
   },
 ];
@@ -136,17 +136,17 @@ const qiTrainerNav: DashboardNavItem[] = [
   {
     label: "Overview",
     href: "/dashboard/quality-international",
-    icon: "QI",
+    icon: "overview",
   },
   {
     label: "Assign Programmes",
     href: "/dashboard/quality-international/assign-programmes",
-    icon: "AS",
+    icon: "calendar",
   },
   {
     label: "Evaluation of Trainee",
     href: "/dashboard/quality-international/evaluation",
-    icon: "EV",
+    icon: "checklist",
   },
 ];
 
@@ -177,44 +177,44 @@ const organizationNav: DashboardNavItem[] = [
     section: "Organization",
     label: "Dashboard",
     href: "/dashboard/organization",
-    icon: "DB",
+    icon: "overview",
   },
   {
     section: "Organization",
     label: "Training Plan",
     href: "/dashboard/organization/training-plan",
-    icon: "TP",
+    icon: "plan",
   },
   {
     section: "Organization",
     label: "Programme Request",
     href: "/dashboard/organization/programme-request",
-    icon: "PR",
+    icon: "request",
   },
   {
     section: "Organization",
     label: "Assigned Trainings",
     href: "/dashboard/organization/assigned-trainings",
-    icon: "AT",
+    icon: "play",
   },
   {
     section: "Organization",
     label: "Training Payment",
     href: "/dashboard/organization/training-payment",
-    icon: "PY",
+    icon: "card",
   },
   {
     section: "Organization",
     label: "Organization Employees",
     href: "/dashboard/organization/employees",
-    icon: "EM",
+    icon: "people",
     userMenu: true,
   },
   {
     section: "Organization",
     label: "Organization Details",
     href: "/dashboard/organization/details",
-    icon: "OR",
+    icon: "building",
     userMenu: true,
   },
   {
@@ -222,35 +222,35 @@ const organizationNav: DashboardNavItem[] = [
     sectionDropdown: true,
     label: "My Dashboard",
     href: "/dashboard/organization/my-dashboard",
-    icon: "MD",
+    icon: "overview",
   },
   {
     section: "My Training",
     sectionDropdown: true,
     label: "Ongoing Trainings",
     href: "/dashboard/organization/ongoing-trainings",
-    icon: "OT",
+    icon: "play",
   },
   {
     section: "My Training",
     sectionDropdown: true,
     label: "Training Evaluation",
     href: "/dashboard/organization/evaluations",
-    icon: "EV",
+    icon: "checklist",
   },
   {
     section: "My Training",
     sectionDropdown: true,
     label: "Certificates",
     href: "/dashboard/organization/certificates",
-    icon: "CF",
+    icon: "certificate",
   },
   {
     section: "My Training",
     sectionDropdown: true,
     label: "My Profile",
     href: "/dashboard/organization/profile",
-    icon: "PF",
+    icon: "person",
   },
 ];
 
@@ -258,47 +258,47 @@ const individualNav: DashboardNavItem[] = [
   {
     label: "Dashboard",
     href: "/dashboard/individual",
-    icon: "DB",
+    icon: "overview",
   },
   {
     label: "Training Plan",
     href: "/dashboard/individual/training-plan",
-    icon: "TP",
+    icon: "plan",
   },
   {
     label: "Programme Request",
     href: "/dashboard/individual/programme-request",
-    icon: "PR",
+    icon: "request",
   },
   {
     label: "Assigned Trainings",
     href: "/dashboard/individual/assigned-trainings",
-    icon: "AT",
+    icon: "play",
   },
   {
     label: "Training Payment",
     href: "/dashboard/individual/training-payment",
-    icon: "PY",
+    icon: "card",
   },
   {
     label: "My Evaluations",
     href: "/dashboard/individual/evaluations",
-    icon: "EV",
+    icon: "checklist",
   },
   {
     label: "Completed Trainings",
     href: "/dashboard/individual/completed-trainings",
-    icon: "CT",
+    icon: "completed",
   },
   {
     label: "Certificates",
     href: "/dashboard/individual/certificates",
-    icon: "CF",
+    icon: "certificate",
   },
   {
     label: "My Profile",
     href: "/dashboard/individual/profile",
-    icon: "PF",
+    icon: "person",
   },
 ];
 
@@ -307,32 +307,32 @@ const orgEmployeeNav: DashboardNavItem[] = [
   {
     label: "Dashboard",
     href: "/dashboard/individual",
-    icon: "DB",
+    icon: "overview",
   },
   {
     label: "Ongoing Trainings",
     href: "/dashboard/individual/assigned-trainings",
-    icon: "OT",
+    icon: "play",
   },
   {
     label: "Training Payment",
     href: "/dashboard/individual/training-payment",
-    icon: "PY",
+    icon: "card",
   },
   {
     label: "Training Evaluation",
     href: "/dashboard/individual/evaluations",
-    icon: "EV",
+    icon: "checklist",
   },
   {
     label: "Certificates",
     href: "/dashboard/individual/certificates",
-    icon: "CF",
+    icon: "certificate",
   },
   {
     label: "My Profile",
     href: "/dashboard/individual/profile",
-    icon: "PF",
+    icon: "person",
   },
 ];
 
@@ -704,7 +704,17 @@ const INDUSTRY_LABELS: Record<string, string> = {
 };
 
 /** Display name for a stored industry value ("testing_laboratory" → "Testing Laboratory"). */
-export function industryLabel(value: string | null | undefined): string {
-  if (!value) return "—";
+export function industryLabel(
+  value: string | null | undefined,
+  fallback = "—",
+): string {
+  if (!value) return fallback;
   return INDUSTRY_LABELS[value] ?? value;
+}
+
+/** Readable form of a stored status: "in_progress" -> "In Progress". */
+export function titleCase(value: string): string {
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }

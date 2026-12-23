@@ -15,10 +15,10 @@ export function BrandMark({ size = "md", variant = "dark" }: BrandMarkProps) {
   const isLight = variant === "light";
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-xl font-black tracking-tight shadow-sm ring-1 ${
+      className={`inline-flex items-center justify-center rounded-xl font-semibold tracking-tight shadow-sm ring-1 ${
         isLight
           ? "bg-white/10 text-white ring-white/20"
-          : "bg-slate-900 text-white ring-slate-900/10"
+          : "bg-accent text-white ring-black/5"
       } ${sizeClasses[size]}`}
       aria-hidden="true"
     >
@@ -40,14 +40,14 @@ export function BrandLockup({
       <BrandMark variant={variant} />
       <div className="min-w-0 leading-tight">
         <p
-          className={`truncate text-sm font-bold tracking-tight ${
+          className={`truncate text-sm font-semibold tracking-tight ${
             isLight ? "text-white" : "text-slate-900"
           }`}
         >
           {BRAND.shortName}
         </p>
         <p
-          className={`text-[11px] font-medium uppercase tracking-[0.18em] ${
+          className={`text-[11px] font-medium ${
             isLight ? "text-slate-300" : "text-slate-500"
           }`}
         >

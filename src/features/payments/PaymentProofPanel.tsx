@@ -12,6 +12,7 @@ import {
   payerStateLabel,
   validateProofInput,
 } from "./payer-group";
+import { formatDate } from "@/lib/format-date";
 
 function todayInIndia() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -20,7 +21,7 @@ function todayInIndia() {
 function formatDay(value: string | null | undefined) {
   if (!value) return "—";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString("en-IN");
+  return Number.isNaN(d.getTime()) ? value : formatDate(d);
 }
 
 /**
@@ -223,7 +224,7 @@ export function PaymentProofPanel({
                 type="file"
                 accept="image/*,application/pdf"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs text-ink-2 file:mr-2 file:rounded-lg file:border file:border-line file:bg-white file:px-2.5 file:py-1.5 file:text-xs file:font-semibold"
+                className="w-full text-xs text-ink-2 file:mr-2 file:rounded-lg file:border-0 file:bg-fill file:text-accent-ink file:px-2.5 file:py-1.5 file:text-xs file:font-semibold"
                 disabled={busy}
               />
             </label>

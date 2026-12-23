@@ -120,7 +120,7 @@ export function TrainingsPage() {
           <div className="rounded-2xl border border-line bg-white p-4">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-center gap-2">
-                <h2 className="text-lg font-extrabold text-ink">
+                <h2 className="text-lg font-bold text-ink">
                   Live Upcoming &amp; Active Trainings
                 </h2>
                 <InfoHint label="About live trainings">
@@ -155,7 +155,7 @@ export function TrainingsPage() {
                     onClick={() => setFilter(option.id)}
                     className={
                       active
-                        ? "rounded-full border border-accent bg-accent/10 px-3 py-1 text-xs font-bold text-ink"
+                        ? "rounded-full bg-accent/10 px-3 py-1 text-xs font-bold text-ink"
                         : "rounded-full border border-line bg-white px-3 py-1 text-xs font-semibold text-ink-2 transition hover:text-accent"
                     }
                   >
@@ -186,13 +186,13 @@ export function TrainingsPage() {
                   <div className="mt-4 flex flex-wrap justify-center gap-3">
                     <Link
                       to="/login/organization?mode=signup"
-                      className="rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover"
+                      className="rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover"
                     >
                       Request as Organization
                     </Link>
                     <Link
                       to="/login/individual?mode=signup"
-                      className="rounded-lg border border-line bg-accent/10 px-4 py-2 text-xs font-bold text-ink hover:bg-accent/10"
+                      className="rounded-full border border-line bg-accent/10 px-4 py-2 text-xs font-bold text-ink hover:bg-accent/10"
                     >
                       Register as Individual
                     </Link>
@@ -202,7 +202,7 @@ export function TrainingsPage() {
                 <>
                 <div className="overflow-x-auto rounded-xl border border-line">
                   <table className="w-full min-w-[42rem] border-collapse text-left text-sm">
-                    <thead className="bg-white text-[11px] font-semibold uppercase tracking-wide text-accent">
+                    <thead className="bg-white text-[11px] font-semibold text-ink-2">
                       <tr>
                         <th className="border-b border-line px-4 py-2">
                           Programme / Title
@@ -262,7 +262,7 @@ export function TrainingsPage() {
                                 <button
                                   type="button"
                                   onClick={() => setActionTraining(row)}
-                                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-white transition hover:bg-accent-hover"
+                                  className="rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white transition hover:bg-accent-hover"
                                 >
                                   {scheduled ? "Join Training" : "Join / Login"}
                                 </button>
@@ -338,13 +338,13 @@ export function TrainingsPage() {
                 <div className="mt-4 flex gap-2">
                   <Link
                     to="/login/organization?mode=signup"
-                    className="flex-1 rounded-lg bg-accent px-3 py-2 text-center text-xs font-bold text-white hover:bg-accent-hover"
+                    className="flex-1 rounded-full bg-accent px-3 py-2 text-center text-xs font-bold text-white hover:bg-accent-hover"
                   >
                     Book for Team
                   </Link>
                   <Link
                     to="/login/individual?mode=signup"
-                    className="flex-1 rounded-lg border border-line bg-accent/10 px-3 py-2 text-center text-xs font-bold text-ink hover:bg-accent/10"
+                    className="flex-1 rounded-full border border-line bg-accent/10 px-3 py-2 text-center text-xs font-bold text-ink hover:bg-accent/10"
                   >
                     Join Solo
                   </Link>
@@ -405,14 +405,14 @@ export function TrainingsPage() {
                     <Link
                       to={orgPath}
                       onClick={() => setActionTraining(null)}
-                      className="inline-flex items-center justify-center rounded-xl bg-accent px-4 py-3 text-sm font-bold text-white transition hover:bg-accent-hover"
+                      className="inline-flex items-center justify-center rounded-full bg-accent px-4 py-3 text-sm font-bold text-white transition hover:bg-accent-hover"
                     >
                       Organization{scheduled ? " Signup" : ""}
                     </Link>
                     <Link
                       to={individualPath}
                       onClick={() => setActionTraining(null)}
-                      className="inline-flex items-center justify-center rounded-xl border border-line bg-accent/10 px-4 py-3 text-sm font-bold text-ink transition hover:border-accent hover:bg-accent/10"
+                      className="inline-flex items-center justify-center rounded-full border border-line bg-accent/10 px-4 py-3 text-sm font-bold text-ink transition hover:border-accent hover:bg-accent/10"
                     >
                       Individual{scheduled ? " Signup" : ""}
                     </Link>
@@ -420,7 +420,7 @@ export function TrainingsPage() {
                   <button
                     type="button"
                     onClick={() => setActionTraining(null)}
-                    className="mt-4 w-full rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-ink-2 transition hover:bg-white/[0.04]"
+                    className="mt-4 w-full rounded-full border border-line px-4 py-2.5 text-sm font-semibold text-ink-2 transition hover:bg-white/[0.04]"
                   >
                     Cancel
                   </button>

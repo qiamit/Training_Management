@@ -30,6 +30,8 @@ import type {
   TrainingProgramme,
   TrainingRequest,
 } from "@/lib/firebase/types";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type CertificateLetterhead = {
   companyName: string;
@@ -354,7 +356,7 @@ function EffectivenessRow({
         </span>
         {row.effectiveness_rated_at ? (
           <div className="mt-1 text-[10px] text-slate-500">
-            {new Date(row.effectiveness_rated_at).toLocaleDateString("en-IN")}
+            {formatDate(row.effectiveness_rated_at)}
           </div>
         ) : null}
       </td>
@@ -2301,7 +2303,7 @@ export function QiEvaluationPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -2375,7 +2377,7 @@ export function QiEvaluationPage() {
                         </span>
                         {group.training_date ? (
                           <div className="mt-0.5 text-[10px] text-slate-500">
-                            {group.training_date}
+                            {formatDate(group.training_date)}
                           </div>
                         ) : null}
                       </td>
@@ -2406,7 +2408,7 @@ export function QiEvaluationPage() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusClass}`}
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${statusClass}`}
                         >
                           {status.label}
                         </span>
@@ -2456,18 +2458,18 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setCertificatesGroup(null);
                   setCertificatesByUser({});
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Employee
@@ -2517,7 +2519,7 @@ export function QiEvaluationPage() {
                                   : ""
                               }`
                             : "—"}
-                          <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          <div className="mt-0.5 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
                         </td>
@@ -2525,18 +2527,16 @@ export function QiEvaluationPage() {
                           {cert ? (
                             <div>
                               {cert.held ? (
-                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700">
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
                                   On Hold · Awaiting Payment
                                 </span>
                               ) : (
-                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                                   Released
                                 </span>
                               )}
                               <div className="mt-1 text-[10px] text-slate-500">
-                                {new Date(cert.issued_at).toLocaleDateString(
-                                  "en-IN",
-                                )}
+                                {formatDate(cert.issued_at)}
                               </div>
                             </div>
                           ) : (
@@ -2595,12 +2595,12 @@ export function QiEvaluationPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-900 via-teal-900 to-slate-800 px-4 py-3 text-white shadow-sm">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-white px-4 py-3">
             <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-200/90">
+              <p className="text-[10px] font-semibold text-ink-2">
                 Official Certificate Preview
               </p>
-              <h2 className="truncate text-base font-semibold text-white">
+              <h2 className="truncate text-base font-semibold text-ink">
                 {viewCert.title}
               </h2>
             </div>
@@ -2608,7 +2608,7 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 onClick={printViewCert}
-                className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
               >
                 Print
               </button>
@@ -2617,19 +2617,19 @@ export function QiEvaluationPage() {
                   href={viewCert.openUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
                   Open in New Tab
                 </a>
               ) : null}
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-white/80 hover:bg-white/10"
+                className="modal-close"
                 onClick={() => setViewCert(null)}
                 title="Close"
                 aria-label="Close"
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
           </div>
@@ -2681,19 +2681,19 @@ export function QiEvaluationPage() {
                 </button>
                 <button
                   type="button"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                  className="modal-close"
                   onClick={() => {
                     setEffectivenessGroup(null);
                     setEffectivenessSuggestions({});
                   }}
                  title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Trainee
@@ -2762,15 +2762,15 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setTraineesGroup(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Trainee
@@ -2812,7 +2812,7 @@ export function QiEvaluationPage() {
                               ? ` · ${row.trainee_mobile}`
                               : ""}
                           </div>
-                          <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          <div className="mt-1 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
                         </td>
@@ -2834,23 +2834,19 @@ export function QiEvaluationPage() {
                           {row.link_sent_at ? (
                             <div className="mt-1 text-[10px] text-slate-500">
                               Sent{" "}
-                              {new Date(row.link_sent_at).toLocaleString(
-                                "en-IN",
-                              )}
+                              {formatDateTime(row.link_sent_at)}
                             </div>
                           ) : null}
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           {received ? (
                             <div>
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                                 Received
                               </span>
                               {row.submitted_at ? (
                                 <div className="mt-1 text-[10px] text-slate-500">
-                                  {new Date(row.submitted_at).toLocaleString(
-                                    "en-IN",
-                                  )}
+                                  {formatDateTime(row.submitted_at)}
                                 </div>
                               ) : null}
                             </div>
@@ -2925,7 +2921,7 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={busyId === sendLinkRow.id}
                 onClick={() => {
                   setSendLinkRow(null);
@@ -2934,7 +2930,7 @@ export function QiEvaluationPage() {
                   setSendInstructions("");
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -2954,9 +2950,7 @@ export function QiEvaluationPage() {
                       <option key={paper.id} value={paper.id}>
                         {paper.file_name}
                         {paper.created_at
-                          ? ` · ${new Date(paper.created_at).toLocaleDateString(
-                              "en-IN",
-                            )}`
+                          ? ` · ${formatDate(paper.created_at)}`
                           : ""}
                       </option>
                     ))}
@@ -3041,10 +3035,10 @@ export function QiEvaluationPage() {
               </button>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setEvaluateRow(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
           </div>
@@ -3078,7 +3072,7 @@ export function QiEvaluationPage() {
                     </p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <div className="rounded-lg bg-slate-50 p-3 text-sm">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        <p className="text-xs font-semibold text-slate-500">
                           Trainee Answer
                         </p>
                         <p className="mt-1 text-slate-800">
@@ -3226,10 +3220,10 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setViewRow(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="space-y-3">
@@ -3589,7 +3583,7 @@ export function TraineeEvaluationsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -3703,10 +3697,10 @@ export function TraineeEvaluationsPage() {
               </h2>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setViewNotice(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <p className="whitespace-pre-line text-sm text-slate-700">
@@ -3743,10 +3737,10 @@ export function TraineeEvaluationsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setActive(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 

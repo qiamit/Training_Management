@@ -80,11 +80,11 @@ export function ContactPage() {
       {/* Quick Training / Audit Enquiry Form */}
       <TabPanel id="enquiry" active={tab} alt center>
         <div className="rounded-2xl border border-line bg-white p-5">
-          <p className="text-xs font-bold uppercase tracking-wider text-accent">
+          <p className="text-xs font-bold text-accent">
             Request a Proposal
           </p>
           <div className="mt-1 flex items-center gap-2">
-            <h2 className="text-xl font-extrabold text-ink">
+            <h2 className="text-xl font-bold text-ink">
               Training or Internal Audit Enquiry
             </h2>
             <InfoHint label="About the enquiry form">
@@ -204,16 +204,16 @@ export function ContactPage() {
             <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
               <button
                 type="submit"
-                className="inline-flex min-h-10 items-center justify-center rounded-xl bg-accent px-5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
+                className="inline-flex min-h-10 items-center justify-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
               >
-                Send via Email →
+                Send via Email
               </button>
               <button
                 type="button"
                 onClick={onWhatsAppSend}
-                className="inline-flex min-h-10 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-5 py-2 text-sm font-bold text-emerald-700 transition hover:bg-emerald-500/25"
+                className="inline-flex min-h-10 items-center justify-center rounded-full border border-emerald-400/40 bg-emerald-500/15 px-5 py-2 text-sm font-bold text-emerald-700 transition hover:bg-emerald-500/25"
               >
-                Send on WhatsApp ↗
+                Send on WhatsApp
               </button>
               {submittedNotice ? (
                 <p
@@ -232,7 +232,7 @@ export function ContactPage() {
       <TabPanel id="details" active={tab} center>
         <div className="grid gap-5 lg:grid-cols-3">
           <div className="rounded-2xl border border-line bg-white p-5">
-            <p className="text-xs font-bold uppercase tracking-wider text-accent">
+            <p className="text-xs font-bold text-accent">
               Direct Contact Persons
             </p>
             <div className="mt-4 space-y-3">
@@ -246,7 +246,7 @@ export function ContactPage() {
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <a
                       href={`tel:${brandPhoneTel(person.phone)}`}
-                      className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover"
+                      className="rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover"
                     >
                       Call +91 {person.phone}
                     </a>
@@ -259,7 +259,7 @@ export function ContactPage() {
                       rel="noreferrer"
                       className="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20"
                     >
-                      WhatsApp ↗
+                      WhatsApp
                     </a>
                   </div>
                 </div>
@@ -268,7 +268,7 @@ export function ContactPage() {
           </div>
 
           <div className="rounded-2xl border border-line bg-white p-5">
-            <p className="text-xs font-bold uppercase tracking-wider text-accent">
+            <p className="text-xs font-bold text-accent">
               Official Email &amp; Hours
             </p>
             <div className="mt-3 space-y-2 text-sm">
@@ -298,7 +298,7 @@ export function ContactPage() {
           </div>
 
           <div className="rounded-2xl border border-line bg-white p-5">
-            <p className="text-xs font-bold uppercase tracking-wider text-accent">
+            <p className="text-xs font-bold text-accent">
               Registered Office Address
             </p>
             <p className="mt-2 text-sm font-bold text-ink">{BRAND.legalName}</p>
@@ -313,7 +313,7 @@ export function ContactPage() {
               rel="noreferrer"
               className="mt-4 inline-flex items-center text-sm font-bold text-accent hover:text-accent-hover"
             >
-              Open Directions in Google Maps →
+              Open Directions in Google Maps
             </a>
           </div>
         </div>
@@ -332,7 +332,7 @@ export function ContactPage() {
               rel="noreferrer"
               className="text-xs font-semibold text-accent hover:text-accent-hover"
             >
-              Open Full Map ↗
+              Open Full Map
             </a>
           </div>
           <iframe

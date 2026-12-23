@@ -1,3 +1,4 @@
+import { Icon } from "@/components/icon";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { PageShell, PanelHeading, TabPanel } from "./PageTabs";
@@ -12,10 +13,9 @@ const PORTALS_TABS = [
 const PORTAL_DETAILS = [
   {
     role: "organization",
-    mark: "OR",
+    icon: "building",
     title: "Organization Portal",
     subtitle: "For Testing Labs, Calibration Labs, PT Providers & Plants",
-    accent: "border-emerald-400/30 bg-emerald-500/10 text-emerald-700",
     features: [
       "Create and manage your annual laboratory training plan",
       "Add or invite organization employees and track their competence history",
@@ -26,10 +26,9 @@ const PORTAL_DETAILS = [
   },
   {
     role: "individual",
-    mark: "IN",
+    icon: "person",
     title: "Individual & Learner Portal",
     subtitle: "For Independent Learners & Organization Employees",
-    accent: "border-amber-400/30 bg-amber-500/10 text-amber-700",
     features: [
       "View assigned & upcoming online/on-site trainings with direct joining links",
       "Attempt online competence evaluations and view trainer feedback",
@@ -40,10 +39,9 @@ const PORTAL_DETAILS = [
   },
   {
     role: "trainer",
-    mark: "TR",
+    icon: "trainer",
     title: "Trainer Portal",
     subtitle: "For QICTPL Accredited Trainers & Technical Faculty",
-    accent: "border-sky-400/30 bg-sky-500/10 text-sky-700",
     features: [
       "Access assigned training schedules, participant rosters, and meeting links",
       "Build presentations, question papers, and answer sheets with AI assistance",
@@ -54,10 +52,9 @@ const PORTAL_DETAILS = [
   },
   {
     role: "quality-international",
-    mark: "QI",
+    icon: "shield",
     title: "QI Staff Control Center",
     subtitle: "For Quality International Operations & Super Administrators",
-    accent: "border-indigo-400/30 bg-indigo-500/10 text-indigo-700",
     features: [
       "Centralized control over client organizations, individuals, trainers & programmes",
       "Assign programmes, send email/WhatsApp/portal invitations, and manage finance",
@@ -75,21 +72,21 @@ function PortalActions({ portal }: { portal: PortalDetail }) {
     <div className="flex flex-wrap gap-3 border-t border-line pt-4">
       <Link
         to={`/login/${portal.role}`}
-        className="rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-white transition hover:bg-accent-hover"
+        className="rounded-full bg-accent px-4 py-2.5 text-xs font-bold text-white transition hover:bg-accent-hover"
       >
-        Sign In →
+        Sign In
       </Link>
       {portal.canSignUp ? (
         <Link
           to={`/login/${portal.role}?mode=signup`}
-          className="rounded-xl border border-line bg-accent/10 px-4 py-2.5 text-xs font-bold text-ink transition hover:bg-accent/15"
+          className="rounded-full border border-line bg-accent/10 px-4 py-2.5 text-xs font-semibold text-accent-ink transition hover:bg-accent/15"
         >
           Create Account
         </Link>
       ) : (
         <Link
           to="/contact"
-          className="rounded-xl border border-line bg-white px-4 py-2.5 text-xs font-semibold text-ink-2 transition hover:bg-surface-alt"
+          className="rounded-full border border-line bg-white px-4 py-2.5 text-xs font-semibold text-ink-2 transition hover:bg-surface-alt"
         >
           Request Trainer Access
         </Link>
@@ -164,9 +161,9 @@ export function PortalsPage() {
                     }`}
                   >
                     <span
-                      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-xs font-extrabold ${portal.accent}`}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent"
                     >
-                      {portal.mark}
+                      <Icon name={portal.icon} className="h-[22px] w-[22px]" />
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-bold text-ink">
@@ -208,9 +205,9 @@ export function PortalsPage() {
               >
                 <div className="flex items-start gap-3.5">
                   <span
-                    className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-xs font-extrabold ${portal.accent}`}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent"
                   >
-                    {portal.mark}
+                    <Icon name={portal.icon} className="h-[22px] w-[22px]" />
                   </span>
                   <div>
                     <h2 className="text-lg font-bold text-ink">

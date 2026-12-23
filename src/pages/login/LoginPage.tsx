@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import {
   Link,
   Navigate,
@@ -23,197 +23,44 @@ function isLoginRole(value: string | undefined): value is LoginRole {
   return !!value && (LOGIN_ROLES as readonly string[]).includes(value);
 }
 
-const portalQuotes: Record<
-  LoginRole,
-  {
-    left: Array<{ quote: string; author: string }>;
-    right: Array<{ quote: string; author: string }>;
-  }
-> = {
+const portalQuotes: Record<LoginRole, { quote: string; author: string }> = {
   "quality-international": {
-    left: [
-      {
-        quote:
-          "Quality is not an act, it is a habit — build it into every training you deliver.",
-        author: "Aristotle (adapted)",
-      },
-      {
-        quote:
-          "Excellence is the gradual result of always striving to do better.",
-        author: "Pat Riley",
-      },
-    ],
-    right: [
-      {
-        quote:
-          "What gets measured gets managed — keep programmes, people, and progress visible.",
-        author: "Peter Drucker (adapted)",
-      },
-      {
-        quote:
-          "The secret of change is to focus all your energy not on fighting the old, but on building the new.",
-        author: "Socrates",
-      },
-    ],
+    quote:
+      "Quality is not an act, it is a habit — build it into every training you deliver.",
+    author: "Aristotle (adapted)",
   },
   trainer: {
-    left: [
-      {
-        quote:
-          "Teaching is the highest form of understanding — prepare every session with care.",
-        author: "Aristotle (adapted)",
-      },
-      {
-        quote:
-          "A good trainer does not fill a bucket; they light a fire.",
-        author: "W.B. Yeats (adapted)",
-      },
-    ],
-    right: [
-      {
-        quote:
-          "Practice isn't the thing you do once you're good. It's the thing you do that makes you good.",
-        author: "Malcolm Gladwell (adapted)",
-      },
-      {
-        quote:
-          "The mediocre teacher tells. The good teacher explains. The great teacher inspires.",
-        author: "William Arthur Ward",
-      },
-    ],
+    quote:
+      "Teaching is the highest form of understanding — prepare every session with care.",
+    author: "Aristotle (adapted)",
   },
   organization: {
-    left: [
-      {
-        quote:
-          "Train people well enough so they can leave. Treat them well enough so they don't want to.",
-        author: "Richard Branson",
-      },
-      {
-        quote:
-          "An organization's ability to learn, and translate that learning into action, is the ultimate competitive advantage.",
-        author: "Jack Welch",
-      },
-    ],
-    right: [
-      {
-        quote:
-          "Compliance is not a checklist — it is a culture built through planned training.",
-        author: BRAND.shortName,
-      },
-      {
-        quote:
-          "The only thing worse than training your employees and having them leave is not training them and having them stay.",
-        author: "Henry Ford (adapted)",
-      },
-    ],
+    quote:
+      "Train people well enough so they can leave. Treat them well enough so they don't want to.",
+    author: "Richard Branson",
   },
   individual: {
-    left: [
-      {
-        quote:
-          "Live as if you were to die tomorrow. Learn as if you were to live forever.",
-        author: "Mahatma Gandhi",
-      },
-      {
-        quote:
-          "The beautiful thing about learning is that no one can take it away from you.",
-        author: "B.B. King",
-      },
-    ],
-    right: [
-      {
-        quote:
-          "Skill is only developed by hours and hours of work — show up for every assigned session.",
-        author: "Usain Bolt (adapted)",
-      },
-      {
-        quote:
-          "Education is the passport to the future, for tomorrow belongs to those who prepare for it today.",
-        author: "Malcolm X",
-      },
-    ],
+    quote:
+      "Live as if you were to die tomorrow. Learn as if you were to live forever.",
+    author: "Mahatma Gandhi",
   },
 };
 
-const panelTone: Record<
-  NonNullable<(typeof roleConfigMap)[LoginRole]["accent"]>,
-  {
-    badge: string;
-    tab: string;
-    ring: string;
-    topBar: string;
+/** Plain wording for the sign-in errors people actually meet. */
+function authErrorMessage(message: string): string {
+  if (/invalid-credential|user-not-found|wrong-password/.test(message)) {
+    return "Email or password is incorrect.";
   }
-> = {
-  indigo: {
-    badge: "bg-accent/10 text-accent-ink ring-accent/20",
-    tab: "border-accent text-accent-ink",
-    ring: "focus:border-accent focus:ring-accent/20",
-    topBar: "bg-accent",
-  },
-  emerald: {
-    badge: "bg-accent/10 text-accent-ink ring-accent/20",
-    tab: "border-accent text-accent-ink",
-    ring: "focus:border-accent focus:ring-accent/20",
-    topBar: "bg-accent",
-  },
-  amber: {
-    badge: "bg-accent/10 text-accent-ink ring-accent/20",
-    tab: "border-accent text-accent-ink",
-    ring: "focus:border-accent focus:ring-accent/20",
-    topBar: "bg-accent",
-  },
-};
-
-function QuotePanel({
-  side,
-  quotes,
-  companyName,
-}: {
-  side: "left" | "right";
-  quotes: Array<{ quote: string; author: string }>;
-  companyName: string;
-}) {
-  return (
-    <aside className="relative hidden h-dvh overflow-hidden p-5 lg:block">
-      <div
-        className="absolute inset-5 rounded-3xl border border-line bg-white/70 shadow-card backdrop-blur-xl"
-        aria-hidden="true"
-      />
-
-      <div className="relative z-10 flex h-full flex-col px-8 py-12 xl:px-10 xl:py-14">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-3">
-            {companyName}
-          </p>
-          <p className="mt-3 text-sm font-semibold tracking-wide text-ink">
-            {side === "left" ? "Professional Growth" : "Continuous Learning"}
-          </p>
-          <div className="mt-4 h-px w-12 bg-accent" />
-        </div>
-
-        <div className="flex flex-1 flex-col justify-center gap-16 xl:gap-20">
-          {quotes.map((item, index) => (
-            <blockquote key={item.quote} className="text-ink">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-3">
-                Quote {String(index + 1).padStart(2, "0")}
-              </p>
-              <p className="mt-4 text-[1.05rem] font-medium leading-8 tracking-tight text-ink xl:text-[1.15rem] xl:leading-9">
-                “{item.quote}”
-              </p>
-              <footer className="mt-5 text-xs font-medium tracking-wide text-ink-2">
-                {item.author}
-              </footer>
-            </blockquote>
-          ))}
-        </div>
-
-        <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-ink-3">
-          Training & Compliance
-        </p>
-      </div>
-    </aside>
-  );
+  if (message.includes("email-already-in-use")) {
+    return "An account with this email already exists. Sign in instead.";
+  }
+  if (message.includes("too-many-requests")) {
+    return "Too many attempts. Please wait a few minutes and try again.";
+  }
+  if (message.includes("network-request-failed")) {
+    return "No internet connection. Please check and try again.";
+  }
+  return message;
 }
 
 export function LoginPage() {
@@ -305,22 +152,12 @@ export function LoginPage() {
     }
   }, [isTrainerPortal, mode]);
 
-  const accentButton = useMemo(() => {
-    return {
-      indigo: "bg-accent hover:bg-accent-hover",
-      emerald: "bg-accent hover:bg-accent-hover",
-      amber: "bg-accent hover:bg-accent-hover",
-    }[config?.accent ?? "indigo"];
-  }, [config]);
-
   if (!portal || !config) {
     return <Navigate to="/" replace />;
   }
 
   const activePortal = portal;
   const activeConfig = config;
-  const quotes = portalQuotes[activePortal];
-  const tone = panelTone[activeConfig.accent];
 
   if (!loading && session && profile) {
     if (
@@ -365,7 +202,7 @@ export function LoginPage() {
       if (mode === "login") {
         const result = await signIn(form.email ?? "", form.password ?? "");
         if (result.error) {
-          setError(result.error);
+          setError(authErrorMessage(result.error));
           return;
         }
 
@@ -435,7 +272,7 @@ export function LoginPage() {
 
         const result = await signUp(signupPortal, payload);
         if (result.error) {
-          setError(result.error);
+          setError(authErrorMessage(result.error));
           return;
         }
         setMessage(result.message ?? "Account created.");
@@ -541,275 +378,208 @@ export function LoginPage() {
 
   function fieldColClass(field: SignupField) {
     if (isOrgSignup) {
-      if (field.span) return `col-span-1 sm:col-span-2 ${spanClass[field.span]} min-w-0`;
-      if (field.fullWidth) return "col-span-1 sm:col-span-2 lg:col-span-12 min-w-0";
+      if (field.span)
+        return `col-span-1 sm:col-span-2 ${spanClass[field.span]} min-w-0`;
+      if (field.fullWidth)
+        return "col-span-1 sm:col-span-2 lg:col-span-12 min-w-0";
       return "col-span-1 sm:col-span-1 lg:col-span-3 min-w-0";
     }
     // Login & other signups: always full-width stacked fields
     return "col-span-1 min-w-0 w-full";
   }
 
+  const quote = portalQuotes[activePortal];
+  const mailSubject = encodeURIComponent(
+    `Trainer access request — ${companyName}`,
+  );
+
+  function switchMode(next: "login" | "signup") {
+    setMode(next);
+    setError(null);
+    setMessage(null);
+  }
+
   return (
-    <div className="grid h-dvh grid-cols-1 overflow-hidden bg-surface-alt lg:grid-cols-[25%_50%_25%]">
-      <QuotePanel
-        side="left"
-        quotes={quotes.left}
-        companyName={companyName}
-      />
+    <div className="app-theme flex h-dvh flex-col overflow-y-auto bg-surface-alt text-ink">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between border-b border-line bg-bar px-4 backdrop-blur-xl sm:px-8">
+        <BrandLockup />
+        <Link
+          to="/"
+          className="text-sm font-medium text-accent-ink hover:underline"
+        >
+          Home
+        </Link>
+      </header>
 
-      <main className="relative flex h-dvh min-h-0 flex-col overflow-hidden bg-surface-alt">
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-8">
         <div
-          className="pointer-events-none absolute inset-0 opacity-60"
-          style={{
-            backgroundImage:
-              "radial-gradient(ellipse 70% 45% at 50% 0%, rgba(15,23,42,0.05), transparent 55%)",
-          }}
-          aria-hidden="true"
-        />
-
-        <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-slate-200/90 bg-white/90 px-5 py-3.5 backdrop-blur sm:px-8">
-          <BrandLockup />
-          <Link
-            to="/"
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
-          >
-            Home
-          </Link>
-        </div>
-
-        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">
-          <div className="flex min-h-full items-center justify-center p-4 sm:p-6 md:p-[10mm]">
-            <div className="w-full max-w-3xl lg:max-w-none">
-              <div className="overflow-hidden rounded-3xl border border-line bg-white shadow-card">
-                <div className={`h-1.5 w-full ${tone.topBar}`} />
-
-                <div className="border-b border-slate-100 bg-gradient-to-b from-slate-50 to-white px-4 py-4 sm:px-7 sm:py-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p
-                        className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ring-1 ${tone.badge}`}
-                      >
-                        {activeConfig.tagline}
-                      </p>
-                      <h1 className="mt-3 text-xl font-semibold tracking-tight text-slate-900 sm:text-[1.65rem]">
-                        {isTrainerPortal || mode === "login"
-                          ? `Welcome Back ${companyName}`
-                          : `Join ${companyName}`}
-                        <span className="ml-2 inline-flex align-middle">
-                          <InfoHint label="About this portal">
-                            {isTrainerPortal
-                              ? "Trainer accounts are created by QI admin from the portal."
-                              : `Secure access to ${companyName} training workspace.`}
-                          </InfoHint>
-                        </span>
-                      </h1>
-                    </div>
-                    <span
-                      className={`mt-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-black tracking-wide text-white sm:h-11 sm:w-11 ${tone.topBar}`}
-                      aria-hidden="true"
-                    >
-                      {companyName
-                        .split(/[\s._-]+/)
-                        .filter(Boolean)
-                        .slice(0, 2)
-                        .map((w) => w[0] ?? "")
-                        .join("")
-                        .toUpperCase() || "QI"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="px-4 py-5 sm:px-7 sm:py-7">
-                  <form
-                    onSubmit={onSubmit}
-                    className={`grid gap-4 ${
-                      isOrgSignup
-                        ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-12"
-                        : "grid-cols-1"
-                    }`}
-                  >
-                    {fields.map((field) => (
-                      <div
-                        key={field.name}
-                        className={`block text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 ${fieldColClass(field)}`}
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <label htmlFor={`login-field-${field.name}`}>
-                            {field.label}
-                          </label>
-                          {field.helpText ? (
-                            <InfoHint label={`About ${field.label}`}>
-                              {field.helpText}
-                            </InfoHint>
-                          ) : null}
-                        </span>
-                        {field.type === "select" ? (
-                          <select
-                            id={`login-field-${field.name}`}
-                            required={field.required}
-                            value={form[field.name] ?? ""}
-                            onChange={(ev) =>
-                              setForm((prev) => ({
-                                ...prev,
-                                [field.name]: ev.target.value,
-                              }))
-                            }
-                            className={`mt-2 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none transition hover:border-slate-300 focus:bg-white focus:ring-4 ${tone.ring}`}
-                          >
-                            {field.options?.map((opt) => (
-                              <option
-                                key={opt.value || "empty"}
-                                value={opt.value}
-                              >
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            id={`login-field-${field.name}`}
-                            type={field.type}
-                            required={field.required}
-                            placeholder={field.placeholder}
-                            value={
-                              form[field.name] ??
-                              (field.name === "inviteToken" ? inviteToken : "")
-                            }
-                            onChange={(ev) =>
-                              setForm((prev) => ({
-                                ...prev,
-                                [field.name]: ev.target.value,
-                              }))
-                            }
-                            className={`mt-2 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-3 text-sm font-normal normal-case tracking-normal text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:bg-white focus:ring-4 ${tone.ring}`}
-                          />
-                        )}
-                      </div>
-                    ))}
-
-                    {error ? (
-                      <p className="col-span-full rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-                        {error}
-                      </p>
-                    ) : null}
-                    {message ? (
-                      <p className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
-                        {message}
-                      </p>
-                    ) : null}
-
-                    {mode === "login" ? (
-                      <div className="col-span-full flex justify-end">
-                        <button
-                          type="button"
-                          disabled={resettingPassword || submitting}
-                          onClick={() => void onForgotPassword()}
-                          className="text-xs font-medium text-accent-ink hover:text-accent disabled:opacity-60"
-                        >
-                          {resettingPassword
-                            ? "Sending Reset Link…"
-                            : "Forgot Password?"}
-                        </button>
-                      </div>
-                    ) : null}
-
-                    <div
-                      className={`col-span-full mt-2 grid gap-2.5 rounded-xl bg-slate-100 p-1.5 ${
-                        isTrainerPortal
-                          ? "grid-cols-1 sm:grid-cols-2"
-                          : "grid-cols-2"
-                      }`}
-                    >
-                      <button
-                        type={
-                          isTrainerPortal || mode === "login"
-                            ? "submit"
-                            : "button"
-                        }
-                        disabled={submitting}
-                        onClick={() => {
-                          if (!isTrainerPortal && mode !== "login") {
-                            setMode("login");
-                            setError(null);
-                            setMessage(null);
-                          }
-                        }}
-                        className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60 ${
-                          isTrainerPortal || mode === "login"
-                            ? `text-white shadow-sm ${accentButton}`
-                            : "bg-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900"
-                        }`}
-                      >
-                        {submitting && mode === "login"
-                          ? "Please wait…"
-                          : "Sign In"}
-                      </button>
-                      {isTrainerPortal ? (
-                        <a
-                          href={
-                            contactEmail
-                              ? `mailto:${contactEmail}?subject=${encodeURIComponent(
-                                  `Trainer access request — ${companyName}`,
-                                )}`
-                              : "/#contact"
-                          }
-                          className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-center text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
-                        >
-                          Contact QI
-                        </a>
-                      ) : (
-                        <button
-                          type={mode === "signup" ? "submit" : "button"}
-                          disabled={submitting}
-                          onClick={() => {
-                            if (mode !== "signup") {
-                              setMode("signup");
-                              setError(null);
-                              setMessage(null);
-                            }
-                          }}
-                          className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition disabled:opacity-60 ${
-                            mode === "signup"
-                              ? `text-white shadow-sm ${accentButton}`
-                              : "bg-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900"
-                          }`}
-                        >
-                          {submitting && mode === "signup"
-                            ? "Please wait…"
-                            : "Sign Up"}
-                        </button>
-                      )}
-                    </div>
-                  </form>
-
-                </div>
-              </div>
-
-              <div className="mt-5 space-y-4 lg:hidden">
-                {[...quotes.left, ...quotes.right].slice(0, 2).map((item) => (
-                  <blockquote
-                    key={item.quote}
-                    className="rounded-xl border border-slate-200 bg-white px-4 py-4"
-                  >
-                    <p className="text-sm leading-6 text-slate-700">
-                      “{item.quote}”
-                    </p>
-                    <footer className="mt-3 text-[11px] font-medium text-slate-500">
-                      {item.author}
-                    </footer>
-                  </blockquote>
-                ))}
-              </div>
-            </div>
+          className={`w-full ${isOrgSignup ? "max-w-4xl" : "max-w-[420px]"}`}
+        >
+          <div className="text-center">
+            <p className="text-[13px] font-medium text-ink-2">
+              {activeConfig.tagline}
+            </p>
+            <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight">
+              {isTrainerPortal || mode === "login"
+                ? `Welcome Back to ${companyName}`
+                : `Join ${companyName}`}
+              <span className="ml-2 inline-flex align-middle">
+                <InfoHint label="About this portal">
+                  {isTrainerPortal
+                    ? "Trainer accounts are created by QI admin from the portal."
+                    : `Secure access to ${companyName} training workspace.`}
+                </InfoHint>
+              </span>
+            </h1>
           </div>
+
+          <div className="mt-6 rounded-2xl bg-white p-5 shadow-card sm:p-7">
+            {isTrainerPortal ? null : (
+              <div
+                className="segmented mb-5 grid grid-cols-2"
+                role="group"
+                aria-label="Sign in or sign up"
+              >
+                <button
+                  type="button"
+                  aria-pressed={mode === "login"}
+                  disabled={submitting}
+                  onClick={() => switchMode("login")}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "signup"}
+                  disabled={submitting}
+                  onClick={() => switchMode("signup")}
+                >
+                  Sign Up
+                </button>
+              </div>
+            )}
+            <form
+              onSubmit={onSubmit}
+              className={`grid gap-4 ${
+                isOrgSignup
+                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-12"
+                  : "grid-cols-1"
+              }`}
+            >
+              {fields.map((field) => (
+                <div
+                  key={field.name}
+                  className={`block text-[13px] font-medium text-ink-2 ${fieldColClass(field)}`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <label htmlFor={`login-field-${field.name}`}>
+                      {field.label}
+                    </label>
+                    {field.helpText ? (
+                      <InfoHint label={`About ${field.label}`}>
+                        {field.helpText}
+                      </InfoHint>
+                    ) : null}
+                  </span>
+                  {field.type === "select" ? (
+                    <select
+                      id={`login-field-${field.name}`}
+                      required={field.required}
+                      value={form[field.name] ?? ""}
+                      onChange={(ev) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          [field.name]: ev.target.value,
+                        }))
+                      }
+                      className={`mt-2 block w-full min-w-0 rounded-[10px] px-3.5 py-3 text-[15px] font-normal `}
+                    >
+                      {field.options?.map((opt) => (
+                        <option key={opt.value || "empty"} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={`login-field-${field.name}`}
+                      type={field.type}
+                      required={field.required}
+                      placeholder={field.placeholder}
+                      value={
+                        form[field.name] ??
+                        (field.name === "inviteToken" ? inviteToken : "")
+                      }
+                      onChange={(ev) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          [field.name]: ev.target.value,
+                        }))
+                      }
+                      className={`mt-2 block w-full min-w-0 rounded-[10px] px-3.5 py-3 text-[15px] font-normal `}
+                    />
+                  )}
+                </div>
+              ))}
+
+              {error ? (
+                <p className="col-span-full rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+                  {error}
+                </p>
+              ) : null}
+              {message ? (
+                <p className="col-span-full rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
+                  {message}
+                </p>
+              ) : null}
+
+              {mode === "login" ? (
+                <div className="col-span-full flex justify-end">
+                  <button
+                    type="button"
+                    disabled={resettingPassword || submitting}
+                    onClick={() => void onForgotPassword()}
+                    className="text-xs font-medium text-accent-ink hover:text-accent disabled:opacity-60"
+                  >
+                    {resettingPassword
+                      ? "Sending Reset Link…"
+                      : "Forgot Password?"}
+                  </button>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="col-span-full mt-1 rounded-full bg-accent px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+              >
+                {submitting
+                  ? "Please Wait…"
+                  : isTrainerPortal || mode === "login"
+                    ? "Sign In"
+                    : "Create Account"}
+              </button>
+              {isTrainerPortal ? (
+                <a
+                  href={
+                    contactEmail
+                      ? `mailto:${contactEmail}?subject=${mailSubject}`
+                      : "/contact"
+                  }
+                  className="col-span-full text-center text-[13px] font-medium text-accent-ink hover:underline"
+                >
+                  Contact QI
+                </a>
+              ) : null}
+            </form>
+          </div>
+
+          <blockquote className="mx-auto mt-6 max-w-md text-center text-[13px] leading-relaxed text-ink-2">
+            <p>“{quote.quote}”</p>
+            <footer className="mt-1 text-xs text-ink-3">{quote.author}</footer>
+          </blockquote>
         </div>
       </main>
-
-      <QuotePanel
-        side="right"
-        quotes={quotes.right}
-        companyName={companyName}
-      />
     </div>
   );
 }

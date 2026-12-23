@@ -1421,7 +1421,7 @@ service cloud.firestore {
           || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
           || (('requested_by' in resource.data) && isOwner(resource.data.requested_by))
           || (('trainer_id' in resource.data) && isOwner(resource.data.trainer_id))
-          || (('employee_ids' in resource.data) && resource.data.employee_ids is list && request.auth.uid in resource.data.employee_ids)
+          || request.auth.uid in resource.data.employee_ids
         ));
       allow create: if isValidTrainingRequest(request.resource.data, requestId) && (
         isQiStaff()

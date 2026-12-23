@@ -15,6 +15,7 @@ import {
   verifyPayerGroup,
 } from "./payment-actions";
 import { paymentMethodLabel } from "./payer-group";
+import { formatDate } from "@/lib/format-date";
 
 type Submission = {
   key: string;
@@ -197,7 +198,7 @@ export function PaymentProofQueue({
       {items.length > 0 ? (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full border-collapse text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-ink-2">
+            <thead className="bg-slate-50 text-xs text-ink-2">
               <tr>
                 {["Training", "Submitted By", "Reference (UTR)", "Method", "Paid On", "Charges (Excl. Tax)", "Proof", "Action"].map(
                   (h) => (
@@ -233,7 +234,7 @@ export function PaymentProofQueue({
                     </td>
                     <td className="border border-line px-3 py-2">
                       {first.paid_on
-                        ? new Date(first.paid_on).toLocaleDateString("en-IN")
+                        ? formatDate(first.paid_on)
                         : "—"}
                     </td>
                     <td className="border border-line px-3 py-2 font-semibold">

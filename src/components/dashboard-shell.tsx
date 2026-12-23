@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { BrandLockup } from "@/components/brand-mark";
+import { Icon, type IconName } from "@/components/icon";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { InfoHint } from "@/components/info-hint";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
+import { useAppTheme } from "@/features/theme/use-app-theme";
 import { useAuth } from "@/features/auth/AuthProvider";
 
 export type DashboardNavItem = {
   label: string;
   href: string;
   description?: string;
-  icon?: React.ReactNode;
+  icon?: IconName;
   /** Optional sidebar group label (renders once before this item) */
   section?: string;
   /** Render this section as a collapsible dropdown tab */
@@ -47,7 +48,11 @@ function groupNavItems(items: DashboardNavItem[]): NavGroup[] {
   return groups;
 }
 
-function itemIsActive(activeHref: string, item: DashboardNavItem, rootHref?: string) {
+function itemIsActive(
+  activeHref: string,
+  item: DashboardNavItem,
+  rootHref?: string,
+) {
   return (
     activeHref === item.href ||
     (item.href !== rootHref && activeHref.startsWith(`${item.href}/`))
@@ -64,7 +69,6 @@ export type DashboardBrand = {
 
 export type DashboardShellProps = {
   portalLabel: string;
-  portalAccent: "indigo" | "emerald" | "amber";
   userEmail: string;
   userRoleLabel: string;
   userName?: string;
@@ -73,18 +77,6 @@ export type DashboardShellProps = {
   workspaceControls?: React.ReactNode;
   navItems: DashboardNavItem[];
   children: React.ReactNode;
-};
-
-const accentSoft: Record<DashboardShellProps["portalAccent"], string> = {
-  indigo: "bg-accent/10 text-accent-ink ring-accent/20",
-  emerald: "bg-accent/10 text-accent-ink ring-accent/20",
-  amber: "bg-accent/10 text-accent-ink ring-accent/20",
-};
-
-const accentActive: Record<DashboardShellProps["portalAccent"], string> = {
-  indigo: "bg-accent text-white",
-  emerald: "bg-accent text-white",
-  amber: "bg-accent text-white",
 };
 
 /** Full acronym from organization name, e.g. QIRLPL */
@@ -121,102 +113,24 @@ function brandMarkText(brand: DashboardBrand) {
   return orgAcronym(brand.name);
 }
 
-function OrgSidebarMark({
-  brand,
-}: {
-  brand: DashboardBrand;
-  portalAccent: DashboardShellProps["portalAccent"];
-}) {
-  const mark = brandMarkText(brand);
-  const tone = "bg-accent/10 text-accent-ink ring-accent/20";
-
-  if (brand.logoUrl) {
-    return (
-      <div className="flex flex-col items-center gap-2">
-        <span className="inline-flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white ring-1 ring-black/10">
-          <img
-            src={brand.logoUrl}
-            alt=""
-            className="h-full w-full object-contain p-1.5"
-          />
-        </span>
-        {brand.markMode === "person" ? (
-          <p className="max-w-[11rem] truncate text-center text-xs font-semibold text-ink">
-            {brand.name}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
+function WorkspaceMark({ brand }: { brand: DashboardBrand }) {
   return (
-    <div className="flex flex-col items-center gap-2">
-      <span
-        className={`inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl px-3 py-2 text-sm font-black tracking-[0.12em] ring-1 ${tone}`}
-        aria-hidden="true"
-      >
-        {mark}
-      </span>
-      {brand.markMode === "person" ? (
-        <>
-          <p className="max-w-[11rem] truncate text-center text-sm font-semibold text-ink">
-            {brand.name}
-          </p>
-          {brand.subtitle ? (
-            <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-slate-400">
-              {brand.subtitle}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-function OrgBrandLockup({
-  brand,
-  variant = "light",
-}: {
-  brand: DashboardBrand;
-  variant?: "dark" | "light";
-  portalAccent?: DashboardShellProps["portalAccent"];
-}) {
-  const isLight = variant === "light";
-  const mark = brandMarkText(brand);
-  const toneLight = "bg-accent/10 text-accent-ink ring-accent/20";
-  const toneDark = "bg-accent/10 text-accent-ink ring-accent/20";
-
-  return (
-    <div className="flex items-center gap-3">
+    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-accent text-[11px] font-semibold text-white">
       {brand.logoUrl ? (
-        <span
-          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl ring-1 ${
-            isLight ? "bg-white ring-black/10" : "bg-white ring-slate-200"
-          }`}
-        >
-          <img
-            src={brand.logoUrl}
-            alt={`${brand.name} logo`}
-            className="h-full w-full object-contain p-1"
-          />
-        </span>
+        <img
+          src={brand.logoUrl}
+          alt=""
+          className="h-full w-full bg-white object-contain p-0.5"
+        />
       ) : (
-        <span
-          className={`inline-flex h-11 max-w-[4.5rem] shrink-0 items-center justify-center rounded-xl px-1.5 text-[10px] font-black tracking-wide ring-1 ${
-            isLight ? toneLight : toneDark
-          }`}
-          aria-hidden="true"
-        >
-          {mark}
-        </span>
+        <span aria-hidden="true">{brandMarkText(brand).slice(0, 4)}</span>
       )}
-    </div>
+    </span>
   );
 }
 
 export function DashboardShell({
   portalLabel,
-  portalAccent,
   userEmail,
   userRoleLabel,
   userName,
@@ -230,9 +144,10 @@ export function DashboardShell({
   const location = useLocation();
   const activeHref = location.pathname;
   const displayName = userName?.trim() || userEmail.split("@")[0] || "User";
-  const headerTitle =
-    brand?.name?.trim() || workspaceTitle?.trim() || "Workspace";
-  const headerSubtitle = `${displayName} Workspace`;
+  const shellBrand: DashboardBrand = brand ?? {
+    name: workspaceTitle?.trim() || portalLabel,
+  };
+  const { style: themeStyle, appearance } = useAppTheme();
   const mainNavItems = useMemo(
     () => navItems.filter((item) => !item.userMenu),
     [navItems],
@@ -247,7 +162,6 @@ export function DashboardShell({
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>(
     {},
   );
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -256,7 +170,6 @@ export function DashboardShell({
       return true;
     }
   });
-  const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -301,69 +214,36 @@ export function DashboardShell({
     });
   }, [activeHref, navGroups, rootHref]);
 
-  useEffect(() => {
-    function onPointerDown(event: MouseEvent) {
-      if (!userMenuRef.current?.contains(event.target as Node)) {
-        setUserMenuOpen(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setUserMenuOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
-
-  const userMenuActive = userMenuItems.some((item) =>
-    itemIsActive(activeHref, item, rootHref),
-  );
-
-  function renderNavLink(item: DashboardNavItem, nested = false) {
+  const allItems = [...mainNavItems, ...userMenuItems];
+  function renderNavLink(item: DashboardNavItem, compact = false) {
     const isActive = itemIsActive(activeHref, item, rootHref);
     return (
       <Link
         key={item.href}
         to={item.href}
         onClick={() => setMobileNavOpen(false)}
-        className={`flex items-center gap-3 rounded-lg text-sm font-medium transition ${
-          nested ? "px-3 py-2" : "px-3 py-2.5"
+        aria-current={isActive ? "page" : undefined}
+        aria-label={compact ? item.label : undefined}
+        title={compact ? item.label : undefined}
+        className={`relative flex items-center rounded-[10px] text-sm transition-colors ${
+          compact ? "h-10 w-10 justify-center" : "gap-3 px-3 py-2"
         } ${
           isActive
-            ? accentActive[portalAccent]
-            : "text-slate-600 hover:bg-black/5 hover:text-ink"
+            ? "bg-accent font-medium text-white"
+            : "text-ink hover:bg-fill"
         }`}
       >
-        <span
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${
-            isActive
-              ? "bg-white/15 text-white"
-              : "bg-black/5 text-slate-400"
-          }`}
-          aria-hidden="true"
-        >
-          {item.icon ?? item.label.slice(0, 1)}
+        <span className={isActive ? "" : "text-accent"}>
+          <Icon name={item.icon ?? "document"} />
         </span>
-        <span className="leading-tight">
-          <span className="block">{item.label}</span>
-          {item.description ? (
-            <span
-              className={`text-[11px] font-normal ${
-                isActive ? "text-white/80" : "text-slate-500"
-              }`}
-            >
-              {item.description}
-            </span>
-          ) : null}
-        </span>
+        {compact ? null : (
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        )}
         {item.badge ? (
           <span
-            className={`ml-auto inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold ${
-              isActive ? "bg-white text-accent" : "bg-red-500 text-white"
-            }`}
+            className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold ${
+              compact ? "absolute -right-1 -top-1" : ""
+            } ${isActive ? "bg-white text-accent" : "bg-red-500 text-white"}`}
             aria-label={`${item.badge} waiting`}
           >
             {item.badge}
@@ -373,350 +253,188 @@ export function DashboardShell({
     );
   }
 
-  function SidebarToggleButton({
-    className = "",
-    light = false,
-  }: {
-    className?: string;
-    light?: boolean;
-  }) {
-    return (
-      <button
-        type="button"
-        aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-        aria-expanded={sidebarOpen}
-        title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-        onClick={() => setSidebarOpen((open) => !open)}
-        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition ${
-          light
-            ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            : "bg-black/5 text-slate-700 ring-1 ring-black/5 hover:bg-black/10 hover:text-ink"
-        } ${className}`}
-      >
-        <svg
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          className="h-5 w-5"
-          aria-hidden="true"
-        >
-          <path d="M3.25 5.5A.75.75 0 014 4.75h12a.75.75 0 010 1.5H4a.75.75 0 01-.75-.75zm0 4.5A.75.75 0 014 9.25h12a.75.75 0 010 1.5H4A.75.75 0 013.25 10zm0 4.5a.75.75 0 01.75-.75h12a.75.75 0 010 1.5H4a.75.75 0 01-.75-.75z" />
-        </svg>
-      </button>
-    );
+  function renderNav() {
+    return navGroups.map((group, groupIndex) => {
+      if (group.dropdown && group.section) {
+        const section = group.section;
+        const childActive = group.items.some((item) =>
+          itemIsActive(activeHref, item, rootHref),
+        );
+        const isOpen = openDropdowns[section] ?? childActive;
+        return (
+          <div key={group.key} className={groupIndex > 0 ? "pt-4" : undefined}>
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() =>
+                setOpenDropdowns((prev) => ({
+                  ...prev,
+                  [section]: !(prev[section] ?? childActive),
+                }))
+              }
+              className="flex w-full items-center justify-between rounded-[10px] px-3 py-1.5 text-xs font-semibold text-ink-2 transition-colors hover:bg-fill"
+            >
+              {section}
+              <Icon
+                name="chevronRight"
+                className={`h-3.5 w-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`}
+              />
+            </button>
+            {isOpen ? (
+              <div className="mt-1 space-y-0.5">
+                {group.items.map((item) => renderNavLink(item))}
+              </div>
+            ) : null}
+          </div>
+        );
+      }
+      return (
+        <div key={group.key} className={groupIndex > 0 ? "pt-4" : undefined}>
+          {group.section ? (
+            <p className="px-3 pb-1 text-xs font-semibold text-ink-2">
+              {group.section}
+            </p>
+          ) : null}
+          <div className="space-y-0.5">
+            {group.items.map((item) => renderNavLink(item))}
+          </div>
+        </div>
+      );
+    });
   }
 
+  const managementLinks =
+    userMenuItems.length > 0 ? (
+      <div className="pt-4">
+        <p className="px-3 pb-1 text-xs font-semibold text-ink-2">Management</p>
+        <div className="space-y-0.5">
+          {userMenuItems.map((item) => renderNavLink(item))}
+        </div>
+      </div>
+    ) : null;
+
+  const accountCard = (
+    <div className="flex items-center gap-2.5">
+      <span
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fill text-xs font-semibold text-ink-2"
+        aria-hidden="true"
+      >
+        {personInitials(displayName)}
+      </span>
+      <div className="min-w-0 flex-1 leading-tight">
+        <p className="truncate text-sm font-medium text-ink">{displayName}</p>
+        <p className="truncate text-xs text-ink-2" title={userEmail}>
+          {userRoleLabel}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => void signOut()}
+        title="Sign Out"
+        aria-label="Sign out"
+        className="icon-button"
+      >
+        <Icon name="signOut" />
+      </button>
+    </div>
+  );
+
   return (
-    <div className="h-dvh w-full overflow-hidden app-theme bg-surface-alt text-ink">
+    <div
+      className="app-theme h-dvh w-full overflow-hidden bg-surface-alt text-ink"
+      data-appearance={appearance}
+      style={themeStyle}
+    >
       <div className="flex h-full w-full">
         <aside
-          className={`hidden h-full shrink-0 flex-col border-r border-line bg-white text-ink transition-[width] duration-200 lg:flex ${
-            sidebarOpen ? "w-[272px]" : "w-[64px]"
+          className={`hidden h-full shrink-0 flex-col border-r border-line bg-sidebar transition-[width] duration-200 lg:flex ${
+            sidebarOpen ? "w-64" : "w-[72px]"
           }`}
         >
-
           <div
-            className={`shrink-0 border-b border-black/10 ${
-              sidebarOpen ? "px-4 py-4" : "px-2 py-4"
+            className={`flex h-14 shrink-0 items-center ${
+              sidebarOpen ? "gap-2.5 px-4" : "justify-center"
             }`}
           >
-            <div
-              className={`flex items-center gap-2 ${
-                sidebarOpen ? "justify-between" : "justify-center"
-              }`}
-            >
-              {sidebarOpen ? (
-                brand ? (
-                  <div className="flex min-w-0 flex-1 justify-center">
-                    <OrgSidebarMark brand={brand} portalAccent={portalAccent} />
-                  </div>
-                ) : (
-                  <div className="min-w-0 flex-1">
-                    <BrandLockup variant="dark" tagline={portalLabel} />
-                    <span
-                      className={`mt-3 inline-flex rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] ring-1 ${accentSoft[portalAccent]}`}
-                    >
-                      {portalLabel}
-                    </span>
-                  </div>
-                )
-              ) : null}
-              <SidebarToggleButton />
-            </div>
+            <WorkspaceMark brand={shellBrand} />
+            {sidebarOpen ? (
+              <div className="min-w-0 flex-1 leading-tight">
+                <p
+                  className="truncate text-sm font-semibold text-ink"
+                  title={shellBrand.name}
+                >
+                  {shellBrand.name}
+                </p>
+                <p className="truncate text-xs text-ink-2">
+                  {shellBrand.subtitle ?? portalLabel}
+                </p>
+              </div>
+            ) : null}
           </div>
 
           {sidebarOpen ? (
-            <>
-              <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
-                {navGroups.map((group, groupIndex) => {
-                  if (group.dropdown && group.section) {
-                    const childActive = group.items.some((item) =>
-                      itemIsActive(activeHref, item, rootHref),
-                    );
-                    const isOpen = openDropdowns[group.section] ?? childActive;
-                    return (
-                      <div
-                        key={group.key}
-                        className={groupIndex > 0 ? "mt-3 pt-1" : undefined}
-                      >
-                        <button
-                          type="button"
-                          aria-expanded={isOpen}
-                          onClick={() =>
-                            setOpenDropdowns((prev) => ({
-                              ...prev,
-                              [group.section!]: !(
-                                prev[group.section!] ?? childActive
-                              ),
-                            }))
-                          }
-                          className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                            childActive
-                              ? accentActive[portalAccent]
-                              : "text-slate-600 hover:bg-black/5 hover:text-ink"
-                          }`}
-                        >
-                          <span
-                            className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold ${
-                              childActive
-                                ? "bg-white/15 text-white"
-                                : "bg-black/5 text-slate-400"
-                            }`}
-                            aria-hidden="true"
-                          >
-                            MT
-                          </span>
-                          <span className="flex-1 text-left leading-tight">
-                            {group.section}
-                          </span>
-                          <svg
-                            viewBox="0 0 20 20"
-                            fill="currentColor"
-                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
-                              isOpen ? "rotate-180" : ""
-                            }`}
-                            aria-hidden="true"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                        </button>
-                        {isOpen ? (
-                          <div className="mt-1 ml-4 space-y-0.5 border-l border-black/10 pl-2">
-                            {group.items.map((item) =>
-                              renderNavLink(item, true),
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  }
+            <nav
+              aria-label="Main navigation"
+              className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+            >
+              {renderNav()}
+              {managementLinks}
+            </nav>
+          ) : (
+            <nav
+              aria-label="Main navigation"
+              className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-2"
+            >
+              {allItems.map((item) => renderNavLink(item, true))}
+            </nav>
+          )}
 
-                  return (
-                    <div key={group.key}>
-                      {group.section ? (
-                        <p
-                          className={`${
-                            groupIndex === 0 ? "mb-2" : "mb-2 mt-4"
-                          } px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500`}
-                        >
-                          {group.section}
-                        </p>
-                      ) : groupIndex === 0 ? (
-                        <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                          Navigation
-                        </p>
-                      ) : null}
-                      <div className="space-y-1">
-                        {group.items.map((item) => renderNavLink(item))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </nav>
-
-              <div className="mt-auto shrink-0 border-t border-black/10 p-4">
-                <div className="rounded-xl bg-black/5 p-3 text-center ring-1 ring-black/5">
-                  <div className="relative">
-                    {userMenuItems.length > 0 ? (
-                      <div
-                        className="absolute left-0 top-0 z-10"
-                        ref={userMenuRef}
-                      >
-                        <button
-                          type="button"
-                          aria-expanded={userMenuOpen}
-                          aria-haspopup="menu"
-                          title="Settings Menu"
-                          onClick={() => setUserMenuOpen((open) => !open)}
-                          className={`inline-flex h-9 w-9 items-center justify-center rounded-lg transition ${
-                            userMenuOpen || userMenuActive
-                              ? accentActive[portalAccent]
-                              : "bg-black/5 text-slate-600 ring-1 ring-black/5 hover:bg-black/10 hover:text-ink"
-                          }`}
-                        >
-                          <svg
-                            viewBox="0 0 20 20"
-                            fill="currentColor"
-                            className="h-4 w-4"
-                            aria-hidden="true"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M10 3a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm0 5.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM11.5 15.5a1.5 1.5 0 10-3 0 1.5 1.5 0 003 0z"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                        </button>
-
-                        {userMenuOpen ? (
-                          <div
-                            role="menu"
-                            className="absolute bottom-full left-0 z-40 mb-2 w-56 overflow-hidden rounded-xl border border-black/10 bg-white shadow-xl shadow-black/10"
-                          >
-                            <p className="border-b border-black/10 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                              Admin Menu
-                            </p>
-                            {userMenuItems.map((item) => {
-                              const isActive = itemIsActive(
-                                activeHref,
-                                item,
-                                rootHref,
-                              );
-                              return (
-                                <Link
-                                  key={item.href}
-                                  role="menuitem"
-                                  to={item.href}
-                                  onClick={() => setUserMenuOpen(false)}
-                                  className={`flex items-center gap-2.5 border-b border-black/5 px-3 py-2.5 text-sm transition last:border-b-0 ${
-                                    isActive
-                                      ? "bg-accent text-white"
-                                      : "text-slate-600 hover:bg-black/5 hover:text-ink"
-                                  }`}
-                                >
-                                  <span
-                                    className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-[10px] font-bold ${
-                                      isActive
-                                        ? "bg-white/15 text-white"
-                                        : "bg-black/5 text-slate-400"
-                                    }`}
-                                    aria-hidden="true"
-                                  >
-                                    {item.icon ?? item.label.slice(0, 1)}
-                                  </span>
-                                  <span className="truncate font-medium">
-                                    {item.label}
-                                  </span>
-                                </Link>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    <div
-                      className={`min-w-0 w-full text-center ${
-                        userMenuItems.length > 0 ? "px-10" : ""
-                      }`}
-                    >
-                      <p className="truncate text-sm font-semibold text-ink">
-                        {displayName}
-                      </p>
-                      <p className="truncate text-[11px] text-slate-400">
-                        {userEmail}
-                      </p>
-                      <p className="mt-0.5 truncate text-[10px] uppercase tracking-[0.14em] text-slate-500">
-                        {userRoleLabel}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void signOut()}
-                    className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-black/10"
-                  >
-                    Sign Out
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : null}
+          <div className="shrink-0 border-t border-line p-3">
+            {sidebarOpen ? (
+              accountCard
+            ) : (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                title="Sign Out"
+                aria-label="Sign out"
+                className="icon-button mx-auto flex"
+              >
+                <Icon name="signOut" />
+              </button>
+            )}
+          </div>
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="shrink-0 border-b border-slate-200/80 bg-white/80 px-3 py-3 backdrop-blur sm:px-6 sm:py-3.5 lg:px-8">
-            <div className="relative flex items-center justify-between gap-2 lg:justify-start">
-              <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:hidden">
-                <button
-                  type="button"
-                  aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
-                  aria-expanded={mobileNavOpen}
-                  onClick={() => setMobileNavOpen((open) => !open)}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                >
-                  <svg
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                    className="h-5 w-5"
-                    aria-hidden="true"
-                  >
-                    {mobileNavOpen ? (
-                      <path d="M5.28 4.22a.75.75 0 00-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 101.06 1.06L10 11.06l4.72 4.72a.75.75 0 101.06-1.06L11.06 10l4.72-4.72a.75.75 0 00-1.06-1.06L10 8.94 5.28 4.22z" />
-                    ) : (
-                      <path d="M3.25 5.5A.75.75 0 014 4.75h12a.75.75 0 010 1.5H4a.75.75 0 01-.75-.75zm0 4.5A.75.75 0 014 9.25h12a.75.75 0 010 1.5H4A.75.75 0 013.25 10zm0 4.5a.75.75 0 01.75-.75h12a.75.75 0 010 1.5H4a.75.75 0 01-.75-.75z" />
-                    )}
-                  </svg>
-                </button>
-                {brand ? (
-                  <OrgBrandLockup
-                    brand={brand}
-                    variant="dark"
-                    portalAccent={portalAccent}
-                  />
-                ) : (
-                  <BrandLockup tagline={portalLabel} />
-                )}
-              </div>
-
-              <div className="hidden min-w-0 max-w-[min(90%,56rem)] lg:block">
-                <div className="text-left">
-                  <p className="text-xl font-semibold tracking-tight text-ink xl:text-2xl">
-                    {headerTitle}
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-medium uppercase tracking-[0.16em] text-slate-500">
-                    {headerSubtitle}
-                  </p>
-                </div>
-              </div>
-
-              {workspaceControls ? (
-                <div className="absolute right-0 hidden items-center lg:flex">
-                  {workspaceControls}
-                </div>
-              ) : null}
-
-              <div className="flex shrink-0 items-center gap-2 lg:hidden">
-                {workspaceControls}
-                <span className="hidden max-w-[120px] truncate text-xs text-slate-600 sm:inline">
-                  {displayName}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void signOut()}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:px-3"
-                >
-                  Sign Out
-                </button>
-              </div>
-            </div>
+          <header className="z-20 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-bar px-3 backdrop-blur-xl sm:px-6">
+            <button
+              type="button"
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-expanded={sidebarOpen}
+              title={sidebarOpen ? "Hide Sidebar" : "Show Sidebar"}
+              onClick={() => setSidebarOpen((open) => !open)}
+              className="icon-button hidden lg:inline-flex"
+            >
+              <Icon name="sidebar" className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Open menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen(true)}
+              className="icon-button lg:hidden"
+            >
+              <Icon name="menu" className="h-5 w-5" />
+            </button>
+            <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
+              <span className="lg:hidden">{shellBrand.name}</span>
+            </p>
+            {workspaceControls}
           </header>
 
-          <main className="min-h-0 min-w-0 flex-1 overflow-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
-            <div className="mx-auto h-full w-full min-w-0 max-w-none">
+          <main className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+            <div className="mx-auto h-full w-full min-w-0 max-w-[1600px]">
               <ErrorBoundary fallbackTitle="This section failed to load">
                 {children}
               </ErrorBoundary>
@@ -738,120 +456,30 @@ export function DashboardShell({
             className="absolute inset-0 bg-black/30"
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="absolute inset-y-0 left-0 flex w-[min(20rem,88vw)] flex-col bg-white text-ink shadow-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-black/10 px-4 py-4">
-              {brand ? (
-                <OrgSidebarMark brand={brand} portalAccent={portalAccent} />
-              ) : (
-                <BrandLockup variant="dark" tagline={portalLabel} />
-              )}
+          <div className="absolute inset-y-0 left-0 flex w-[min(19rem,86vw)] flex-col bg-white shadow-2xl">
+            <div className="flex h-16 shrink-0 items-center gap-2.5 px-4">
+              <WorkspaceMark brand={shellBrand} />
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
+                {shellBrand.name}
+              </p>
               <button
                 type="button"
                 aria-label="Close menu"
                 onClick={() => setMobileNavOpen(false)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-black/5 text-slate-700 ring-1 ring-black/5"
+                className="modal-close"
               >
-                <svg viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                  <path d="M5.28 4.22a.75.75 0 00-1.06 1.06L8.94 10l-4.72 4.72a.75.75 0 101.06 1.06L10 11.06l4.72 4.72a.75.75 0 101.06-1.06L11.06 10l4.72-4.72a.75.75 0 00-1.06-1.06L10 8.94 5.28 4.22z" />
-                </svg>
+                <Icon name="close" />
               </button>
             </div>
-            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
-              {navGroups.map((group, groupIndex) => {
-                if (group.dropdown && group.section) {
-                  const childActive = group.items.some((item) =>
-                    itemIsActive(activeHref, item, rootHref),
-                  );
-                  const isOpen = openDropdowns[group.section] ?? childActive;
-                  return (
-                    <div
-                      key={`m-${group.key}`}
-                      className={groupIndex > 0 ? "mt-3 pt-1" : undefined}
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        onClick={() =>
-                          setOpenDropdowns((prev) => ({
-                            ...prev,
-                            [group.section!]: !(
-                              prev[group.section!] ?? childActive
-                            ),
-                          }))
-                        }
-                        className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                          childActive
-                            ? accentActive[portalAccent]
-                            : "text-slate-600 hover:bg-black/5 hover:text-ink"
-                        }`}
-                      >
-                        <span className="flex-1 text-left">{group.section}</span>
-                        <svg
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                          className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
-                          aria-hidden="true"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                            clipRule="evenodd"
-                          />
-                        </svg>
-                      </button>
-                      {isOpen ? (
-                        <div className="mt-1 ml-3 space-y-0.5 border-l border-black/10 pl-2">
-                          {group.items.map((item) => renderNavLink(item, true))}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                }
-                return (
-                  <div key={`m-${group.key}`}>
-                    {group.section ? (
-                      <p
-                        className={`${
-                          groupIndex === 0 ? "mb-2" : "mb-2 mt-4"
-                        } px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500`}
-                      >
-                        {group.section}
-                      </p>
-                    ) : null}
-                    <div className="space-y-1">
-                      {group.items.map((item) => renderNavLink(item))}
-                    </div>
-                  </div>
-                );
-              })}
-              {userMenuItems.length > 0 ? (
-                <div className="mt-4 border-t border-black/10 pt-3">
-                  <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                    Admin Menu
-                  </p>
-                  <div className="space-y-1">
-                    {userMenuItems.map((item) => renderNavLink(item))}
-                  </div>
-                </div>
-              ) : null}
+            <nav
+              aria-label="Main navigation"
+              className="min-h-0 flex-1 overflow-y-auto px-3 pb-4"
+            >
+              {renderNav()}
+              {managementLinks}
             </nav>
-            <div className="shrink-0 border-t border-black/10 p-4">
-              <div className="rounded-xl bg-black/5 p-3 text-center ring-1 ring-black/5">
-                <p className="truncate text-sm font-semibold text-ink">
-                  {displayName}
-                </p>
-                <p className="truncate text-[11px] text-slate-400">{userEmail}</p>
-                <p className="mt-0.5 truncate text-[10px] uppercase tracking-[0.14em] text-slate-500">
-                  {userRoleLabel}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void signOut()}
-                  className="mt-3 w-full rounded-lg border border-black/10 bg-black/5 px-3 py-2 text-xs font-semibold text-slate-700"
-                >
-                  Sign Out
-                </button>
-              </div>
+            <div className="shrink-0 border-t border-line p-3">
+              {accountCard}
             </div>
           </div>
         </div>
@@ -871,12 +499,12 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200/80 pb-3 sm:mb-6 sm:pb-4">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
       {/* On wider screens the title keeps its full width; wide action bars
           wrap onto the next line instead of squeezing the title. */}
       <div className="min-w-0 flex-1 sm:min-w-fit">
         <div className="flex items-center gap-2">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+          <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-[28px]">
             {title}
           </h1>
           {description ? (
@@ -902,7 +530,7 @@ export function Panel({
 }) {
   return (
     <div
-      className={`min-w-0 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5 ${className}`}
+      className={`min-w-0 rounded-xl bg-white p-4 shadow-tile sm:p-5 ${className}`}
     >
       {children}
     </div>
@@ -911,27 +539,101 @@ export function Panel({
 
 export function EmptyState({ message }: { message: string }) {
   return (
-    <p className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
-      {message}
-    </p>
+    <div className="flex flex-col items-center gap-3 rounded-xl bg-white px-4 py-12 text-center shadow-tile">
+      <span className="text-ink-3">
+        <Icon name="inbox" className="h-8 w-8" />
+      </span>
+      <p className="max-w-md text-sm text-ink-2">{message}</p>
+    </div>
   );
 }
 
 export function StatCard({
   label,
   value,
+  icon,
+  href,
 }: {
   label: string;
   value: string | number;
+  icon?: IconName;
+  href?: string;
 }) {
-  return (
-    <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-        {label}
-      </p>
-      <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+  const body = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[13px] font-medium text-ink-2">{label}</p>
+        {icon ? (
+          <span className="text-accent">
+            <Icon name={icon} />
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-2 truncate text-[26px] font-semibold leading-tight tracking-tight text-ink">
         {value}
       </p>
-    </div>
+    </>
+  );
+  const className = "block min-w-0 rounded-xl bg-white p-4 shadow-tile";
+  return href ? (
+    <Link
+      to={href}
+      className={`${className} transition-shadow hover:shadow-card`}
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className={className}>{body}</div>
+  );
+}
+
+export function SummaryList({
+  title,
+  href,
+  rows,
+  empty,
+  loading = false,
+}: {
+  title: string;
+  href?: string;
+  rows: Array<{ id: string; title: string; detail: string }>;
+  empty: string;
+  loading?: boolean;
+}) {
+  return (
+    <section className="min-w-0 rounded-xl bg-white shadow-tile">
+      <div className="flex items-center justify-between gap-3 px-4 pb-1 pt-4">
+        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        {href ? (
+          <Link
+            to={href}
+            className="text-[13px] font-medium text-accent-ink hover:underline"
+          >
+            View All
+          </Link>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-ink-2">
+          {loading ? "Loading…" : empty}
+        </p>
+      ) : (
+        <ul className="px-4 pb-1">
+          {rows.map((row) => (
+            <li
+              key={row.id}
+              className="flex items-baseline justify-between gap-4 border-b border-line py-3 text-sm last:border-b-0"
+            >
+              <span className="min-w-0 truncate font-medium text-ink">
+                {row.title}
+              </span>
+              <span className="shrink-0 text-[13px] text-ink-2">
+                {row.detail}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
