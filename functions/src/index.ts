@@ -1,4 +1,5 @@
 import { onRequest } from "firebase-functions/v2/https";
+import { messageDeliverySecrets } from "./lib/messageDelivery";
 import { handleCreateIndividual } from "./handlers/createIndividual";
 import { handleCreateOrganization } from "./handlers/createOrganization";
 import { handleCreateTrainer } from "./handlers/createTrainer";
@@ -11,7 +12,6 @@ import { handleGenerateQuestionPaper } from "./handlers/generateQuestionPaper";
 import { handleListUpcomingTrainings } from "./handlers/listUpcomingTrainings";
 import { handleRateTrainingEffectiveness } from "./handlers/rateTrainingEffectiveness";
 import { handleSendTrainingInvitation } from "./handlers/sendTrainingInvitation";
-import { messageDeliverySecrets } from "./lib/messageDelivery";
 
 const ALLOWED_CORS_ORIGINS = [
   "https://qictpl.com",
