@@ -102,3 +102,8 @@ export const api = onRequest(defaultOpts, handleApi);
 import { handleAssistant } from "./handlers/assistant";
 
 export const assistant = onRequest(aiOpts, handleAssistant);
+
+// Signed-in learners: the shared files of their own trainings.
+import { handleStudyMaterial } from "./handlers/studyMaterial";
+
+export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);
