@@ -59,7 +59,7 @@ service firebase.storage {
       allow create, update: if (isQiStaff() || (isActiveApproved() && request.auth.uid == userId))
         && fileName.matches('photo[.][a-z0-9]{1,5}')
         && isValidImageUpload();
-      allow delete: if isQiStaff() || (isSignedIn() && request.auth.uid == userId);
+      allow delete: if isQiStaff() || (isActiveApproved() && request.auth.uid == userId);
     }
 
     // Organization logos & QI letterhead: publicly readable, writable only by QI staff or that org's admin
@@ -88,7 +88,7 @@ service firebase.storage {
       // list the folder: a certificate on hold (awaiting payment) has a file
       // here before its path is shared with them.
       allow read: if isQiStaff();
-      allow get: if (isSignedIn() && request.auth.uid == userId)
+      allow get: if (isActiveApproved() && request.auth.uid == userId)
         || (isOrgAdmin() && userBelongsToMyOrg(userId));
       allow create, update: if isQiStaff()
         && request.resource != null
@@ -108,7 +108,7 @@ service firebase.storage {
     // submitted proof cannot be overwritten or deleted by the payer.
     match /payment-proofs/{userId}/{fileName} {
       allow read: if isQiStaff();
-      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isActiveApproved() && request.auth.uid == userId;
       // Storage also treats replacing a file's contents as "create", so an
       // existing file has to be refused here.
       allow create: if isActiveApproved()

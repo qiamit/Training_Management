@@ -223,6 +223,185 @@ describe("accounts", () => {
   });
 });
 
+// Firestore stops a check after 1000 expressions and then refuses the save. The
+// longest checks are rows with every column filled in, saved by somebody whose
+// right to do so is looked at last.
+describe("rows with every column filled in", () => {
+  const text = "x";
+  const person = (id: string, role: string, orgId: string) =>
+    profile(id, role, orgId, {
+      mobile: text, designation: text, department: text, employee_code: text, city: text,
+      state: text, country: text, pin_code: text, address: text, qualification: text,
+      occupation: text, industry: text, employee_count: text, education: text, experience: text,
+      skills: text, date_of_birth: "1990-01-01", photo_url: "https://example.test/a.png",
+      updated_at: NOW,
+    });
+  const rows: [string, string, Record<string, unknown>, Record<string, unknown>][] = [
+    ["learner", "profiles/learner", person("learner", "individual", "independent-org"), { full_name: "New" }],
+    ["boss", "profiles/worker", person("worker", "org_employee", "acme"), { is_active: false }],
+    ["staff", "profiles/worker", person("worker", "org_employee", "acme"), { is_active: false }],
+    ["boss", "organizations/acme", organization("acme", "tenant", {
+      industry: text, employee_count: "10", iso_accreditations: [], city: text, country: text,
+      contact_email: "boss@example.test", contact_phone: text, contact_person_name: text,
+      notes: text, gst_number: text, address: text, pin_code: text, state: text,
+      logo_url: "https://example.test/a.png", updated_at: NOW,
+    }), { name: "New" }],
+    ["boss", "training_programmes/own", {
+      id: "own", title: "Course", description: text, status: "draft", duration_hours: 8,
+      category: text, price_cents: 0, delivery_mode: text, training_matter: text,
+      presentation_notes: text, question_paper_notes: text, answer_sheet_notes: text,
+      created_by: "boss", submitted_by_org_id: "acme", submitted_by_user_id: "boss",
+      submission_notes: text, created_at: NOW, updated_at: NOW,
+    }, { title: "New" }],
+    ["trainer", "training_sessions/class", {
+      id: "class", training_request_id: "training", programme_id: "course", title: "Course",
+      starts_at: NOW, ends_at: NOW, location: text, status: "scheduled", org_id: "acme",
+      trainer_id: "trainer", capacity: 10, mode: "online", notes: text, meeting_platform: text,
+      meeting_link: "https://meet.example.test/abc", meeting_password: text,
+      meeting_started_at: NOW, meeting_ended_at: NOW, recording_url: "https://example.test/r",
+      meeting_ai_summary: text, created_at: NOW, updated_at: NOW,
+    }, { status: "completed" }],
+    ["boss", "training_requests/request", {
+      id: "request", org_id: "acme", programme_id: "course", training_code: "TRN-2",
+      title: "Course", message: text, preferred_date: "2026-12-30", status: "pending",
+      requested_by: "boss", employee_ids: ["worker"], trainer_id: null, training_date: null,
+      session_id: null, invitation_sent_at: null, hidden_from_qi: false, created_at: NOW,
+      updated_at: NOW,
+    }, { message: "New" }],
+    ["learner", "trainee_evaluations/eval", {
+      ...evaluation, session_id: "class", programme_id: "course", answers: [],
+      question_evaluations: [], score: null, max_score: 100, percentage: null, passed: null,
+      evaluator_notes: null, evaluated_by: null, evaluated_at: null, link_sent_at: NOW,
+      submitted_at: null, effectiveness_rating: null, effectiveness_notes: null,
+      effectiveness_summary: null, effectiveness_rated_at: null, updated_at: NOW,
+    }, { status: "submitted", submitted_at: NOW, answers: [{ question_id: "q-1", text }] }],
+    ["trainer", "trainee_evaluations/eval", {
+      ...evaluation, status: "submitted", session_id: "class", programme_id: "course",
+      answers: [{ question_id: "q-1", text }], question_evaluations: [], max_score: 5,
+      link_sent_at: NOW, submitted_at: NOW, updated_at: NOW,
+    }, {
+      status: "evaluated", score: 5, percentage: 100, passed: true, evaluator_notes: text,
+      evaluated_by: "trainer", evaluated_at: NOW, effectiveness_rating: "effective",
+      effectiveness_notes: text, effectiveness_summary: text, effectiveness_rated_at: NOW,
+    }],
+  ];
+  for (const [uid, path, row, change] of rows) {
+    it(`${uid} can still save ${path}`, async () => {
+      await seed(env, { [path]: row });
+      await assertSucceeds(updateDoc(doc(as(uid), path), change));
+    });
+  }
+});
+
+describe("a switched-off account", () => {
+  // Everything a learner can normally open, so a pass here is the rule and not
+  // a missing document.
+  const own = {
+    "company_settings/platform-org": {
+      id: "platform-org", org_id: "platform-org", created_at: NOW,
+    },
+    "training_sessions/class": {
+      id: "class", training_request_id: "training", title: "Course", status: "scheduled",
+      org_id: "acme", trainer_id: "trainer", created_at: NOW,
+    },
+    "enrollments/mine": {
+      id: "mine", session_id: "class", user_id: "learner", status: "enrolled", created_at: NOW,
+    },
+    "assessments/quiz": { id: "quiz", session_id: "class", title: "Quiz", created_at: NOW },
+    "trainee_evaluations/eval": evaluation,
+    "certificates/cert": certificate("cert"),
+    "invoices/inv": invoice("inv", 1),
+    "training_participant_payments/pay": payment("pay", "learner", null),
+    "app_notifications/note": {
+      id: "note", user_id: "learner", title: "Hello", body: "Text", created_at: NOW,
+    },
+    "learner_skills/skill": {
+      id: "skill", user_id: "learner", skill_name: "Audits", created_at: NOW,
+    },
+  };
+  const paths = [...Object.keys(own), "training_requests/training", "profiles/trainer"];
+
+  beforeEach(() => seed(env, own));
+  const close = (uid: string, change: Record<string, unknown>) =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), `profiles/${uid}`), change);
+    });
+
+  it("reads all of this while it works", async () => {
+    for (const path of paths) await assertSucceeds(getDoc(doc(as("learner"), path)));
+  });
+
+  for (const change of [{ is_active: false }, { approval_status: "rejected" }]) {
+    it(`keeps only its own profile after ${JSON.stringify(change)}`, async () => {
+      await close("learner", change);
+      const db = as("learner");
+      // The app reads it to say why the account is closed.
+      await assertSucceeds(getDoc(doc(db, "profiles/learner")));
+      for (const path of paths) await assertFails(getDoc(doc(db, path)));
+      await assertFails(
+        getDocs(query(collection(db, "certificates"), where("user_id", "==", "learner"))),
+      );
+      await assertFails(updateDoc(doc(db, "profiles/learner"), { full_name: "New name" }));
+      await assertFails(updateDoc(doc(db, "profiles/learner"), { is_active: true }));
+      await assertFails(
+        updateDoc(doc(db, "trainee_evaluations/eval"), { status: "submitted", submitted_at: NOW }),
+      );
+      await assertFails(updateDoc(doc(db, "training_participant_payments/pay"), proof));
+      await assertFails(updateDoc(doc(db, "app_notifications/note"), { read_at: NOW }));
+      await assertFails(updateDoc(doc(db, "learner_skills/skill"), { skill_name: "Other" }));
+      await assertFails(deleteDoc(doc(db, "learner_skills/skill")));
+    });
+  }
+
+  it("an organization's admin loses the organization too", async () => {
+    await assertSucceeds(getDoc(doc(as("boss"), "organizations/acme")));
+    await close("boss", { is_active: false });
+    await assertFails(getDoc(doc(as("boss"), "organizations/acme")));
+    await assertFails(getDoc(doc(as("boss"), "profiles/worker")));
+    await assertFails(getDoc(doc(as("boss"), "training_requests/training")));
+  });
+});
+
+describe("enrollments", () => {
+  const enrolment = (userId: string, sessionId: string) => ({
+    id: `${sessionId}-${userId}`,
+    session_id: sessionId,
+    user_id: userId,
+    status: "enrolled",
+    created_at: NOW,
+  });
+  const session = (id: string, orgId: string | null) => ({
+    id, title: "Course", status: "scheduled", org_id: orgId, created_at: NOW,
+  });
+  beforeEach(() =>
+    seed(env, {
+      "training_sessions/acme-class": session("acme-class", "acme"),
+      "training_sessions/zeta-class": session("zeta-class", "zeta"),
+      "training_sessions/open-class": session("open-class", null),
+    }),
+  );
+  const enrol = (by: string, userId: string, sessionId: string) => {
+    const row = enrolment(userId, sessionId);
+    return setDoc(doc(as(by), `enrollments/${row.id}`), row);
+  };
+
+  it("learners cannot add themselves to a training", async () => {
+    for (const id of ["acme-class", "zeta-class", "open-class"]) {
+      await assertFails(enrol("learner", "learner", id));
+      await assertFails(enrol("worker", "worker", id));
+    }
+  });
+
+  it("the office adds anyone, an org admin only its own people to its own sessions", async () => {
+    await assertSucceeds(enrol("staff", "learner", "open-class"));
+    await assertSucceeds(enrol("boss", "worker", "acme-class"));
+    await assertFails(enrol("boss", "worker", "zeta-class"));
+    await assertFails(enrol("boss", "worker", "open-class"));
+    await assertFails(enrol("boss", "worker", "missing"));
+    await assertFails(enrol("boss", "learner", "acme-class"));
+  });
+});
+
 describe("payments", () => {
   beforeEach(() =>
     seed(env, {
@@ -249,6 +428,37 @@ describe("payments", () => {
       await assertFails(updateDoc(row(uid, "org"), { ...proof, proof_submitted_by: uid }));
     }
     await assertSucceeds(updateDoc(row("boss", "org"), { ...proof, proof_submitted_by: "boss" }));
+  });
+
+  // Every column filled in, as after a rejected first try: the check must still
+  // fit in Firestore's limit of 1000 rule expressions per request.
+  it("a proof can be sent again after a rejection", async () => {
+    const rejected = {
+      payment_link: "https://pay.example.test/x", payment_link_sent_at: NOW, notes: "Note",
+      payment_proof_url: null, utr_number: null, submitted_at: null, updated_at: NOW,
+      payment_reference: "UTR1", payment_method: "upi", paid_on: "2026-12-22",
+      proof_storage_path: "payment-proofs/learner/old.pdf", proof_submitted_at: NOW,
+      proof_submitted_by: "learner", verified_at: NOW, verified_by: "staff",
+      rejection_reason: "Wrong amount",
+    };
+    await seed(env, {
+      "training_participant_payments/solo2": payment("solo2", "learner", "independent-org", rejected),
+      "training_participant_payments/org2": payment("org2", "worker", "acme", rejected),
+      // Older rows do not name the organization: it is found through the training.
+      "training_participant_payments/org3": payment("org3", "worker", null, rejected),
+    });
+    const again = (uid: string) => ({
+      ...proof,
+      proof_submitted_by: uid,
+      proof_storage_path: `payment-proofs/${uid}/new.pdf`,
+      updated_at: "2026-12-23T07:00:00.000Z",
+    });
+    await assertSucceeds(updateDoc(row("learner", "solo2"), again("learner")));
+    await assertSucceeds(updateDoc(row("boss", "org2"), again("boss")));
+    await assertSucceeds(updateDoc(row("boss", "org3"), again("boss")));
+    await assertSucceeds(
+      updateDoc(row("staff", "org3"), { payment_status: "paid", verified_by: "staff", verified_at: NOW }),
+    );
   });
 
   it("other payers cannot see them, staff can confirm them", async () => {
@@ -413,7 +623,7 @@ describe("meeting links", () => {
     );
   });
 
-  it("stay closed for everyone else, enrolled by themselves or not", async () => {
+  it("stay closed for everyone else, even with an enrollment", async () => {
     for (const uid of ["learner2", "rival", "newstaff", "nobody"]) {
       await assertFails(getDoc(row(uid)));
       await assertFails(getDocs(collection(as(uid), "training_sessions")));
@@ -648,6 +858,15 @@ describe("files", () => {
     await assertFails(getBytes(ref(filesOf("learner2"), "payment-proofs/learner/proof.pdf")));
     await assertSucceeds(getBytes(ref(filesOf("staff"), "payment-proofs/learner/proof.pdf")));
     await assertSucceeds(uploadBytes(ref(filesOf("learner"), "payment-proofs/learner/second.pdf"), bytes, pdf));
+  });
+
+  it("a switched-off account opens none of its files", async () => {
+    await assertSucceeds(getBytes(ref(filesOf("learner"), "payment-proofs/learner/proof.pdf")));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "profiles/learner"), { is_active: false });
+    });
+    await assertFails(getBytes(ref(filesOf("learner"), "payment-proofs/learner/proof.pdf")));
+    await assertFails(getBytes(ref(filesOf("learner"), "certificates/learner/cert.pdf")));
   });
 
   it("a sign-in without an approved account uploads nothing", async () => {
