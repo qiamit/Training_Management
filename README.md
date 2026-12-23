@@ -71,16 +71,57 @@ npm run deploy:functions
 npm run deploy:hosting
 ```
 
-3. Optional Cloud Function secrets (for email & WhatsApp invitations in `sendTrainingInvitation`):
+3. Turn on email and WhatsApp invitations (see [below](#email-and-whatsapp-invitations)).
+
+`firebase.json` rewrites all Hosting routes to `/index.html` for SPA routing.
+
+## Email and WhatsApp invitations
+
+`sendTrainingInvitation` uses four secrets. Firebase will not deploy the
+function until each has a value, and asks for any that are missing. For a
+channel you are not using yet, enter `not-set`: the app then shows that channel
+as "Not Set Up" and offers a button to send each WhatsApp message by hand.
 
 ```bash
 firebase functions:secrets:set RESEND_API_KEY
 firebase functions:secrets:set INVITE_FROM_EMAIL
 firebase functions:secrets:set WHATSAPP_ACCESS_TOKEN
 firebase functions:secrets:set WHATSAPP_PHONE_NUMBER_ID
+npm run deploy:functions   # a new value only takes effect after a deploy
 ```
 
-`firebase.json` rewrites all Hosting routes to `/index.html` for SPA routing.
+If any of these names is already in `functions/.env`, remove it there first: the
+same name cannot be both a plain variable and a secret.
+
+**Email (Resend).** Verify the sender's domain in Resend, then set
+`INVITE_FROM_EMAIL` to an address on it, such as
+`Quality International <training@qictpl.com>`. Until a domain is verified,
+Resend only delivers to the account owner's own address.
+
+**WhatsApp (Meta Cloud API).** WhatsApp delivers a first message only when it
+uses an approved template. In WhatsApp Manager create a Utility template named
+`training_invitation`, language English (`en`), with this body:
+
+```
+Hello {{1}}, you are invited to a training by Quality International.
+
+Programme: {{2}}
+Date and time: {{3}}
+Platform: {{4}}
+Trainer: {{5}}
+Join link: {{6}}
+Meeting password: {{7}}
+
+This training is also in your portal under Assigned Trainings.
+```
+
+Use a permanent System User access token; the token on Meta's test page expires
+within a day. To use another template or API version, set
+`WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANGUAGE` or
+`WHATSAPP_GRAPH_VERSION` in `functions/.env`.
+
+`npm --prefix functions test` checks the sending code against fake email and
+WhatsApp services; it never sends a real message.
 
 ## Project structure
 

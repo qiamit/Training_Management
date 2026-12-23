@@ -62,6 +62,7 @@ if command -v gcloud >/dev/null 2>&1; then
     done
   fi
 fi
+echo "If asked for an email or WhatsApp key you do not have yet, type: not-set"
 if ! ${FIREBASE_CMD} deploy --only functions --force --project "${PROJECT_ID}"; then
   echo "Note: Cloud Functions deploy skipped/failed (check Blaze plan and Cloud Build IAM in Google Cloud Console)."
 fi
