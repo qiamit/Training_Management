@@ -21,6 +21,7 @@ import {
 } from "@/features/payments/payment-actions";
 import { payerGroupUserIds, paymentMethodLabel } from "@/features/payments/payer-group";
 import { RejectProofDialog } from "@/features/payments/PaymentProofQueue";
+import { UpiQr } from "@/features/payments/UpiQr";
 import { loadBillingSettings } from "@/lib/invoices/billing-settings";
 import { bpsToPercentLabel } from "@/lib/invoices/money";
 import {
@@ -2826,22 +2827,6 @@ export function QiAssignProgrammesPage() {
     }
   }
 
-  function paymentUpiQrUrl(draft: NonNullable<typeof paymentLinkDraft>) {
-    const upi = draft.bank?.bank_upi_id?.trim();
-    if (!upi) return null;
-    const pn = encodeURIComponent(
-      draft.bank?.bank_account_name?.trim() ||
-        draft.bank?.letterhead_company_name?.trim() ||
-        "Quality International Compliance & Training Private Limited",
-    );
-    const am = (draft.totalCents / 100).toFixed(2);
-    const tn = encodeURIComponent(
-      viewingParticipants?.programme_title?.slice(0, 80) || "Training payment",
-    );
-    const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
-  }
-
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -3791,11 +3776,17 @@ export function QiAssignProgrammesPage() {
                 <p className="text-xs font-semibold text-slate-500">
                   Payment QR
                 </p>
-                {paymentUpiQrUrl(paymentLinkDraft) ? (
-                  <img
-                    src={paymentUpiQrUrl(paymentLinkDraft) ?? undefined}
-                    alt="UPI payment QR code"
-                    className="mx-auto mt-3 h-44 w-44 rounded-lg border border-slate-200 bg-white p-2"
+                {paymentLinkDraft.bank?.bank_upi_id?.trim() ? (
+                  <UpiQr
+                    upiId={paymentLinkDraft.bank.bank_upi_id}
+                    payeeName={
+                      paymentLinkDraft.bank.bank_account_name?.trim() ||
+                      paymentLinkDraft.bank.letterhead_company_name?.trim() ||
+                      "Quality International Compliance & Training Private Limited"
+                    }
+                    amountCents={paymentLinkDraft.totalCents}
+                    note={viewingParticipants?.programme_title ?? ""}
+                    className="mx-auto mt-3"
                   />
                 ) : (
                   <p className="mt-6 text-sm text-slate-500">
