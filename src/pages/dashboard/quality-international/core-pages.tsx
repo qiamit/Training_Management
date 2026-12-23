@@ -67,6 +67,7 @@ import type {
 } from "@/lib/firebase/types";
 import { Icon } from "@/components/icon";
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
+import { sessionMovedToDay } from "@/lib/trainings/session-day";
 
 type AssignCandidate = Profile & {
   org_name: string | null;
@@ -1902,17 +1903,38 @@ export function QiAssignProgrammesPage() {
       return;
     }
 
-    if (nextStatus === "completed" && row.session_id) {
-      const { error: sessionErr } = await firebaseClient
+    // Once invited, learners see the session's date and trainer, so it has to
+    // follow every change made here.
+    if (row.session_id) {
+      const { data: session, error: loadErr } = await firebaseClient
         .from("training_sessions")
-        .update({
-          status: "completed",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", row.session_id);
+        .select("starts_at, ends_at, trainer_id")
+        .eq("id", row.session_id)
+        .maybeSingle();
+      const current = session as Pick<
+        TrainingSession,
+        "starts_at" | "ends_at" | "trainer_id"
+      > | null;
+      const changes = {
+        ...(current && nextDate ? sessionMovedToDay(current, nextDate) : null),
+        ...(current && nextTrainerId && nextTrainerId !== current.trainer_id
+          ? { trainer_id: nextTrainerId }
+          : null),
+        ...(nextStatus === "completed" ? { status: "completed" } : null),
+      };
+      let sessionErr = loadErr;
+      if (!sessionErr && Object.keys(changes).length > 0) {
+        ({ error: sessionErr } = await firebaseClient
+          .from("training_sessions")
+          .update({ ...changes, updated_at: new Date().toISOString() })
+          .eq("id", row.session_id));
+      }
       if (sessionErr) {
         setRowBusyId(null);
-        setError(sessionErr.message);
+        setError(
+          `The training is saved, but learners may still see the old details: ${sessionErr.message} Set the date or trainer again.`,
+        );
+        await load();
         return;
       }
     }
