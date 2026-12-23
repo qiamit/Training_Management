@@ -129,6 +129,11 @@ const QiEvaluationPage = lazy(() =>
     default: m.QiEvaluationPage,
   })),
 );
+const QiAttendancePage = lazy(() =>
+  import("@/pages/dashboard/attendance-page").then((m) => ({
+    default: m.QiAttendancePage,
+  })),
+);
 const TraineeEvaluationsPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
     default: m.TraineeEvaluationsPage,
@@ -252,6 +257,7 @@ export default function App() {
             path="assign-programmes"
             element={<QiAssignProgrammesPage />}
           />
+          <Route path="attendance" element={<QiAttendancePage />} />
           <Route path="evaluation" element={<QiEvaluationPage />} />
           <Route path="organizations" element={<QiOrganizationsPage />} />
           <Route path="individuals" element={<QiIndividualsPage />} />
