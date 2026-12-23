@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response as ExpressResponse } from "express";
@@ -9,6 +10,13 @@ import {
   verifyBearerUser,
 } from "../firebaseAdmin";
 import { escapeHtml, sanitizeHttpUrl } from "../lib/html";
+import {
+  mapLimited,
+  readDeliveryConfig,
+  sendEmail,
+  sendWhatsappTemplate,
+  type SendResult,
+} from "../lib/messageDelivery";
 
 type JsonResult = { status: number; payload: Record<string, unknown> };
 
@@ -26,8 +34,24 @@ type Body = {
   emailHtmlTemplate?: string;
 };
 
-const MAX_PARTICIPANTS_PER_BATCH = 200;
-const EXTERNAL_FETCH_TIMEOUT_MS = 20_000;
+type ChannelStatus = "sent" | "failed" | "not_configured";
+type ChannelResult = { status: ChannelStatus; reason?: string };
+
+/** What happened for one participant, shown as a row in the app. */
+type ParticipantResult = {
+  id: string;
+  name: string;
+  app: ChannelResult;
+  email: ChannelResult;
+  whatsapp: ChannelResult;
+  /** Opens WhatsApp with the invitation typed in, for sending by hand. */
+  whatsappLink: string | null;
+};
+
+// The app sends larger groups in several calls (see core-pages.tsx).
+const MAX_PARTICIPANTS_PER_BATCH = 50;
+// Resend allows 10 requests a second per team; five at a time stays near it.
+const PARALLEL_SENDS = 5;
 
 export async function handleSendTrainingInvitation(
   req: Request,
@@ -40,12 +64,6 @@ export async function handleSendTrainingInvitation(
 
 async function runHandler(req: Request): Promise<JsonResult> {
   try {
-    const resendKey = process.env.RESEND_API_KEY;
-    const fromEmail = process.env.INVITE_FROM_EMAIL || "onboarding@resend.dev";
-    const whatsappToken = process.env.WHATSAPP_ACCESS_TOKEN;
-    const whatsappPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-    const whatsappGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || "v21.0";
-
     const authResult = await verifyBearerUser(req);
     if (!authResult.caller) {
       return json(
@@ -66,11 +84,21 @@ async function runHandler(req: Request): Promise<JsonResult> {
           .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
           .map((id) => id.trim()),
       ),
-    ).slice(0, MAX_PARTICIPANTS_PER_BATCH);
+    );
 
     if (!participantIds.length) {
       return json({ error: "No participants selected." }, 400);
     }
+    if (participantIds.length > MAX_PARTICIPANTS_PER_BATCH) {
+      return json(
+        {
+          error: `Send to at most ${MAX_PARTICIPANTS_PER_BATCH} participants at a time.`,
+        },
+        400,
+      );
+    }
+
+    const delivery = readDeliveryConfig();
 
     const admin = createAdminClient();
     const { data: people, error: peopleError } = await admin
@@ -89,12 +117,6 @@ async function runHandler(req: Request): Promise<JsonResult> {
     const link = sanitizeHttpUrl(body.meetingLink);
     const password = String(body.meetingPassword ?? "").trim().slice(0, 120);
     const trainer = String(body.trainerName || "Trainer").trim().slice(0, 120);
-
-    let emailsSent = 0;
-    let whatsappSent = 0;
-    let appNotificationsCreated = 0;
-    const failures: string[] = [];
-    const whatsappLinks: string[] = [];
 
     const personList = (people ?? []) as Array<{
       id: string;
@@ -127,15 +149,18 @@ async function runHandler(req: Request): Promise<JsonResult> {
       },
     }));
 
+    let appResult: ChannelResult = { status: "sent" };
     if (notificationRows.length) {
-      const { error: notifError, data: inserted } = await admin
+      const { error: notifError } = await admin
         .from("app_notifications")
         .insert(notificationRows)
         .select("id");
       if (notifError) {
-        failures.push(`App notifications: ${notifError.message}`);
-      } else {
-        appNotificationsCreated = inserted?.length ?? notificationRows.length;
+        logger.error("Failed creating invitation notifications", { notifError });
+        appResult = {
+          status: "failed",
+          reason: "The portal invitation could not be saved.",
+        };
       }
     }
 
@@ -143,133 +168,121 @@ async function runHandler(req: Request): Promise<JsonResult> {
       ? stripScriptTags(body.emailHtmlTemplate.trim())
       : "";
 
-    await Promise.allSettled(
-      personList.map(async (person) => {
-        const personName = person.full_name || "Trainee";
-        const plain = buildPlainText({
-          name: personName,
+    const subject =
+      body.emailSubject?.trim().slice(0, 200) || `Training Invitation: ${title}`;
+    // One id per press of Send: a retried request cannot email anyone twice,
+    // while a deliberate resend later still goes out.
+    const sendId = crypto.randomUUID();
+
+    const results = await mapLimited(
+      personList,
+      PARALLEL_SENDS,
+      async (person): Promise<ParticipantResult> => {
+        const name = person.full_name || "Trainee";
+        const details = {
+          name,
           title,
           when,
           platformLabel,
           trainer,
           link,
           password,
-        });
-
-        if (resendKey) {
-          if (!person.email) {
-            failures.push(`${personName || person.id}: missing email`);
-          } else {
-            try {
-              const html = safeTemplate
-                ? safeTemplate.replaceAll("{{name}}", escapeHtml(personName))
-                : buildEmailHtml({
-                    name: personName,
-                    title,
-                    when,
-                    platformLabel,
-                    trainer,
-                    link,
-                    password,
-                  });
-              const subject =
-                body.emailSubject?.trim().slice(0, 200) ||
-                `Training Invitation: ${title}`;
-              const res = await fetch("https://api.resend.com/emails", {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${resendKey}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  from: fromEmail,
-                  to: [person.email],
-                  subject,
-                  html,
-                }),
-                signal: AbortSignal.timeout(EXTERNAL_FETCH_TIMEOUT_MS),
-              });
-              if (!res.ok) {
-                const errText = await res.text();
-                logger.warn("Resend email failed", {
-                  to: person.email,
-                  status: res.status,
-                  errText: errText.slice(0, 300),
-                });
-                failures.push(`${person.email}: email delivery failed (HTTP ${res.status})`);
-              } else {
-                emailsSent += 1;
-              }
-            } catch (emailErr) {
-              logger.warn("Resend email exception", { to: person.email, emailErr });
-              failures.push(`${person.email}: email delivery error`);
-            }
-          }
-        }
-
+        };
+        const emailTo = person.email?.trim() ?? "";
         const mobileDigits = normalizeMobile(person.mobile);
-        if (mobileDigits) {
-          const waLink = `https://wa.me/${mobileDigits}?text=${encodeURIComponent(plain)}`;
-          whatsappLinks.push(waLink);
 
-          if (whatsappToken && whatsappPhoneId) {
-            try {
-              const waRes = await fetch(
-                `https://graph.facebook.com/${whatsappGraphVersion}/${whatsappPhoneId}/messages`,
-                {
-                  method: "POST",
-                  headers: {
-                    Authorization: `Bearer ${whatsappToken}`,
-                    "Content-Type": "application/json",
-                  },
-                  body: JSON.stringify({
-                    messaging_product: "whatsapp",
-                    to: mobileDigits,
-                    type: "text",
-                    text: { body: plain.slice(0, 4000) },
-                  }),
-                  signal: AbortSignal.timeout(EXTERNAL_FETCH_TIMEOUT_MS),
-                },
-              );
-              if (!waRes.ok) {
-                const errText = await waRes.text();
-                logger.warn("WhatsApp send failed", {
-                  to: mobileDigits,
-                  status: waRes.status,
-                  errText: errText.slice(0, 300),
-                });
-                failures.push(
-                  `WhatsApp ${mobileDigits}: delivery failed (HTTP ${waRes.status})`,
-                );
-              } else {
-                whatsappSent += 1;
-              }
-            } catch (waErr) {
-              logger.warn("WhatsApp send exception", { to: mobileDigits, waErr });
-              failures.push(`WhatsApp ${mobileDigits}: delivery error`);
-            }
+        const sendTheEmail = async (): Promise<ChannelResult> => {
+          if (!delivery.email) return { status: "not_configured" };
+          if (!emailTo) {
+            return { status: "failed", reason: "No email address on the profile." };
           }
-        } else {
-          failures.push(`${personName || person.id}: missing mobile for WhatsApp`);
+          return toChannelResult(
+            await sendEmail(delivery.email, {
+              to: emailTo,
+              subject,
+              html: safeTemplate
+                ? safeTemplate.replaceAll("{{name}}", () => escapeHtml(name))
+                : buildEmailHtml(details),
+              idempotencyKey: `${sendId}/${person.id}`,
+            }),
+          );
+        };
+
+        const sendTheWhatsapp = async (): Promise<ChannelResult> => {
+          if (!mobileDigits) {
+            return { status: "failed", reason: "No valid mobile number on the profile." };
+          }
+          if (!delivery.whatsapp) return { status: "not_configured" };
+          return toChannelResult(
+            await sendWhatsappTemplate(delivery.whatsapp, {
+              to: mobileDigits,
+              // Same order as {{1}}…{{7}} in the template (README.md).
+              values: [
+                name,
+                title,
+                when,
+                platformLabel,
+                trainer,
+                link || "See your portal",
+                password || "Not required",
+              ],
+            }),
+          );
+        };
+
+        const [email, whatsapp] = await Promise.all([
+          sendTheEmail(),
+          sendTheWhatsapp(),
+        ]);
+        if (email.status === "failed" || whatsapp.status === "failed") {
+          logger.warn("Invitation not fully sent", {
+            participantId: person.id,
+            email,
+            whatsapp,
+          });
         }
-      }),
+
+        return {
+          id: person.id,
+          name,
+          app: appResult,
+          email,
+          whatsapp,
+          whatsappLink: mobileDigits
+            ? `https://wa.me/${mobileDigits}?text=${encodeURIComponent(buildPlainText(details))}`
+            : null,
+        };
+      },
     );
 
-    return json({
-      ok: true,
-      emailsSent,
-      whatsappSent,
-      appNotificationsCreated,
-      emailConfigured: Boolean(resendKey),
-      whatsappConfigured: Boolean(whatsappToken && whatsappPhoneId),
-      whatsappLinks,
-      failures,
-      participantCount: participantIds.length,
-    });
+    const foundIds = new Set(personList.map((person) => person.id));
+    const notFound: ChannelResult = {
+      status: "failed",
+      reason: "This participant's profile no longer exists.",
+    };
+    for (const id of participantIds) {
+      if (foundIds.has(id)) continue;
+      results.push({
+        id,
+        name: "Unknown Participant",
+        app: notFound,
+        email: notFound,
+        whatsapp: notFound,
+        whatsappLink: null,
+      });
+    }
+
+    return json({ ok: true, results, missingSettings: delivery.missing });
   } catch (err) {
     logger.error("handleSendTrainingInvitation failed", { err });
     return json({ error: "Failed to send training invitations." }, 500);
   }
+}
+
+function toChannelResult(result: SendResult): ChannelResult {
+  return result.ok
+    ? { status: "sent" }
+    : { status: "failed", reason: result.reason };
 }
 
 function formatStartsAtIst(raw: string | undefined): string {

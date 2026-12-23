@@ -33,3 +33,6 @@ jobs:
 
       - name: Build Cloud Functions
         run: npm run build:functions
+
+      - name: Test Cloud Functions
+        run: npm --prefix functions test
