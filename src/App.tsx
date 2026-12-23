@@ -36,6 +36,11 @@ const ContactPage = lazy(() =>
     default: m.ContactPage,
   })),
 );
+const VerifyCertificatePage = lazy(() =>
+  import("@/pages/public/VerifyCertificatePage").then((m) => ({
+    default: m.VerifyCertificatePage,
+  })),
+);
 
 const QiDashboardLayout = lazy(() =>
   import("@/pages/dashboard/layouts").then((m) => ({
@@ -232,6 +237,7 @@ export default function App() {
         <Route path="/trainings" element={<TrainingsPage />} />
         <Route path="/portals" element={<PortalsPage />} />
         <Route path="/contact" element={<ContactPage />} />
+        <Route path="/verify/:code?" element={<VerifyCertificatePage />} />
       </Route>
       <Route path="/login/:role" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />

@@ -134,6 +134,12 @@ rules_version = '2';
 //   - id (immutable), user_id (immutable), programme_id, session_id, title,
 //     issued_at, storage_path, created_at (immutable), updated_at
 //
+// Collection: certificate_verifications (public by id, see its rule)
+// Document ID: certId of the certificate it describes
+// Fields:
+//   - id, trainee_name, organization_name, programme_title, training_code,
+//     training_date, passed, first_issued_at, issued_at
+//
 // Collection: invoices
 // Document ID: invoiceId (UUID)
 // Fields:
@@ -799,6 +805,23 @@ service cloud.firestore {
         && isOptionalString(data, 'storage_path', 1024)
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    // Public: nothing beyond what is printed on the certificate may be added.
+    function isValidCertificateVerification(data, certId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'trainee_name', 'organization_name', 'programme_title',
+          'training_code', 'training_date', 'passed', 'first_issued_at', 'issued_at'
+        ])
+        && data.id == certId
+        && isNonEmptyString(data.trainee_name, 255)
+        && isOptionalString(data, 'organization_name', 255)
+        && isNonEmptyString(data.programme_title, 255)
+        && isOptionalString(data, 'training_code', 128)
+        && isOptionalDateOrTimestamp(data, 'training_date')
+        && isOptionalBool(data, 'passed')
+        && isValidDateOrTimestamp(data.first_issued_at)
+        && isValidDateOrTimestamp(data.issued_at);
     }
 
     function isOptionalInt(data, field, minVal, maxVal) {
@@ -1565,6 +1588,18 @@ service cloud.firestore {
         && isNonEmptyString(request.resource.data.training_request_id, 128)
         && request.resource.data.answer_keys is map
         && request.resource.data.answer_keys.size() <= 200;
+    }
+
+    // What the public check page (certificate QR code) shows. Readable without
+    // sign-in, but only one at a time by the certificate's random id (no list)
+    // and only while that certificate is released: a certificate on hold,
+    // deleted or unknown gives the same "denied".
+    match /certificate_verifications/{certId} {
+      allow get: if exists(/databases/$(database)/documents/certificates/$(certId));
+      allow list: if false;
+      allow create, update: if isQiStaff()
+        && isValidCertificateVerification(request.resource.data, certId);
+      allow delete: if isQiStaff();
     }
 
     // Certificates (tenant-isolated reads; QI staff writes only)
