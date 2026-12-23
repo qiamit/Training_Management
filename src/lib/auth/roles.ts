@@ -90,6 +90,11 @@ const qualityInternationalNav: DashboardNavItem[] = [
     icon: "calendar",
   },
   {
+    label: "Attendance",
+    href: "/dashboard/quality-international/attendance",
+    icon: "completed",
+  },
+  {
     label: "Evaluation of Trainee",
     href: "/dashboard/quality-international/evaluation",
     icon: "checklist",
@@ -142,6 +147,11 @@ const qiTrainerNav: DashboardNavItem[] = [
     label: "Assign Programmes",
     href: "/dashboard/quality-international/assign-programmes",
     icon: "calendar",
+  },
+  {
+    label: "Attendance",
+    href: "/dashboard/quality-international/attendance",
+    icon: "completed",
   },
   {
     label: "Evaluation of Trainee",

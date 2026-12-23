@@ -451,6 +451,30 @@ export type TrainingRequest = {
   updated_at: string;
 };
 
+export type AttendanceStatus = "present" | "partial" | "absent";
+
+/**
+ * One learner on one training day. The id is
+ * `<training_request_id>_<attendance_date>_<user_id>`, so a day can never hold
+ * two marks for the same learner.
+ */
+export type TrainingAttendance = {
+  id: string;
+  training_request_id: string;
+  user_id: string;
+  /** Calendar day of the training, YYYY-MM-DD. */
+  attendance_date: string;
+  status: AttendanceStatus;
+  remark: string | null;
+  /** Name when marked, so the record stays readable if the profile goes. */
+  learner_name: string;
+  marked_by: string;
+  marked_by_name: string;
+  marked_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type CompanySettings = {
   org_id: string;
   ai_enabled: boolean;
