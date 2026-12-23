@@ -1,6 +1,7 @@
 import { SCAN_CAP, type DataLayer, type Filter, type Row } from "./data";
 import { ToolError } from "./errors";
 import type { ApiPrincipal, ApiScope } from "./keys";
+import { sessionMovedToDay } from "../lib/sessionDay";
 import {
   ID_PATTERN,
   ID_PATTERN_SOURCE,
@@ -973,6 +974,15 @@ const writeTools: ToolDefinition[] = [
           updated_at: ctx.data.now(),
         };
       });
+      // Learners of an invited training see the session's date and trainer.
+      const sessionId = safeId(before.session_id);
+      if (sessionId && (await ctx.data.get("training_sessions", sessionId))) {
+        await ctx.data.update("training_sessions", sessionId, (session) => ({
+          ...sessionMovedToDay(session, date),
+          trainer_id: trainerId,
+          updated_at: ctx.data.now(),
+        }));
+      }
       const nextStatus = nextStatusOf(before.status);
       return {
         request_id: id,

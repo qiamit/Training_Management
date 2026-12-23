@@ -67,6 +67,7 @@ import type {
 } from "@/lib/firebase/types";
 import { Icon } from "@/components/icon";
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
+import { sessionMovedToDay } from "@/lib/trainings/session-day";
 
 type AssignCandidate = Profile & {
   org_name: string | null;
@@ -1902,17 +1903,38 @@ export function QiAssignProgrammesPage() {
       return;
     }
 
-    if (nextStatus === "completed" && row.session_id) {
-      const { error: sessionErr } = await firebaseClient
+    // Once invited, learners see the session's date and trainer, so it has to
+    // follow every change made here.
+    if (row.session_id) {
+      const { data: session, error: loadErr } = await firebaseClient
         .from("training_sessions")
-        .update({
-          status: "completed",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", row.session_id);
+        .select("starts_at, ends_at, trainer_id")
+        .eq("id", row.session_id)
+        .maybeSingle();
+      const current = session as Pick<
+        TrainingSession,
+        "starts_at" | "ends_at" | "trainer_id"
+      > | null;
+      const changes = {
+        ...(current && nextDate ? sessionMovedToDay(current, nextDate) : null),
+        ...(current && nextTrainerId && nextTrainerId !== current.trainer_id
+          ? { trainer_id: nextTrainerId }
+          : null),
+        ...(nextStatus === "completed" ? { status: "completed" } : null),
+      };
+      let sessionErr = loadErr;
+      if (!sessionErr && Object.keys(changes).length > 0) {
+        ({ error: sessionErr } = await firebaseClient
+          .from("training_sessions")
+          .update({ ...changes, updated_at: new Date().toISOString() })
+          .eq("id", row.session_id));
+      }
       if (sessionErr) {
         setRowBusyId(null);
-        setError(sessionErr.message);
+        setError(
+          `The training is saved, but learners may still see the old details: ${sessionErr.message} Set the date or trainer again.`,
+        );
+        await load();
         return;
       }
     }
@@ -5727,6 +5749,7 @@ export function QiCompanySettingsPage() {
     | "letterhead"
     | "bank"
     | "invoice"
+    | "reminders"
     | "theme";
 
   const emptySettings = (orgId: string): CompanySettings => ({
@@ -5873,6 +5896,7 @@ export function QiCompanySettingsPage() {
     { id: "letterhead", label: "Letter Head Setting" },
     { id: "bank", label: "Bank Details" },
     { id: "invoice", label: "Invoice & GST" },
+    { id: "reminders", label: "Reminders" },
     { id: "theme", label: "Theme Setting" },
   ];
 
@@ -7836,6 +7860,51 @@ export function QiCompanySettingsPage() {
             </Panel>
           );
         })()
+      ) : null}
+
+      {activeTab === "reminders" ? (
+        <Panel className="max-w-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Automatic Reminders
+              <InfoHint label="About automatic reminders">
+                Sent every day at 9 AM, in the portal and by email once email
+                sending is set up. Training: 3 days and 1 day before. Payment: 3,
+                7 and 14 days after the payment link. Test: 2, 5 and 10 days
+                after the question paper. They stop once the payment proof or the
+                test is submitted.
+              </InfoHint>
+            </span>
+            <div className="segmented" role="group" aria-label="Automatic reminders">
+              {[true, false].map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  aria-pressed={(settings.reminders_enabled === true) === on}
+                  onClick={() =>
+                    setSettings({ ...settings, reminders_enabled: on })
+                  }
+                >
+                  {on ? "On" : "Off"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              void saveSettings(
+                settings.reminders_enabled
+                  ? "Automatic reminders are on."
+                  : "Automatic reminders are off.",
+              )
+            }
+            className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {saving ? "Saving…" : "Save Reminder Setting"}
+          </button>
+        </Panel>
       ) : null}
 
       {activeTab === "theme" ? (

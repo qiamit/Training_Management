@@ -509,6 +509,8 @@ export type CompanySettings = {
   invoice_pan?: string | null;
   /** Two-digit GST state code of the provider; derived from state when blank. */
   invoice_state_code?: string | null;
+  /** Automatic reminders are sent only when true. */
+  reminders_enabled?: boolean | null;
   theme_primary_color: string | null;
   theme_accent_color: string | null;
   theme_mode: string;

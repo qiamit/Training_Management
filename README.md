@@ -123,6 +123,21 @@ within a day. To use another template or API version, set
 `npm --prefix functions test` checks the sending code against fake email and
 WhatsApp services; it never sends a real message.
 
+## Automatic reminders
+
+`sendReminders` runs every day at 9 AM India time and reminds learners of a
+training (3 days and 1 day before), payers of an open payment (3, 7 and 14 days
+after the payment link) and learners of an unfinished test (2, 5 and 10 days
+after the question paper). The days are at the top of
+`functions/src/lib/reminders.ts`.
+
+- **Off until switched on** in Company Setting → Reminders.
+- Goes to the portal, and by email once the email secrets above are set.
+  WhatsApp is not used: it needs approved templates of its own.
+- Each reminder is recorded in the `reminder_log` collection and never sent twice.
+- The deploy creates one Cloud Scheduler job (Blaze plan, which Cloud Functions
+  already need; Google includes three jobs free per billing account).
+
 ## Project structure
 
 ```
@@ -151,7 +166,7 @@ firebase.json        Firebase Hosting, Firestore, Storage, and Functions configu
 | `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
 | `npm run lint` | Lint with Oxlint |
 | `npm test` | Tests for GST, invoices, QR codes, payers and question papers |
-| `npm run test:emulators` | Tests for the database and file rules, payments and certificates, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
+| `npm run test:emulators` | Tests for the database and file rules, payments, certificates and reminders, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build and deploy everything to Firebase |
 | `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |
