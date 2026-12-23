@@ -413,6 +413,6 @@ export const FAQ_ITEMS = [
   },
   {
     q: "How do organization employees access their assigned trainings and certificates?",
-    a: "Organization Admins create or invite employees from their dashboard. Employees then sign in via the Individual Login portal to view assigned trainings, join online meetings, submit evaluations, and download A4 PDF certificates.",
+    a: "Organization Admins create or invite employees from their dashboard. Employees then sign in via the Organization Login portal to view assigned trainings, join online meetings, submit evaluations, and download A4 PDF certificates.",
   },
 ];

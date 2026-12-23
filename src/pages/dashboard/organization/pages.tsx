@@ -9,6 +9,7 @@ import {
   SummaryList,
 } from "@/components/dashboard-shell";
 import { InfoHint } from "@/components/info-hint";
+import { ImportEmployeesDialog } from "@/features/employees/ImportEmployeesDialog";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceNavBase, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import {
@@ -189,6 +190,7 @@ export function OrgEmployeesPage() {
   const readOnly = useWorkspaceReadOnly();
   const [employees, setEmployees] = useState<Profile[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Profile | null>(null);
   const [trainingsEmployee, setTrainingsEmployee] = useState<Profile | null>(
     null,
@@ -657,21 +659,42 @@ export function OrgEmployeesPage() {
         title="Employees"
         actions={
           readOnly ? undefined : (
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setShowForm(true);
-              }}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
-            >
-              Add Employee
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMessage(null);
+                  setShowImport(true);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+              >
+                Add from Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setShowForm(true);
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
+              >
+                Add Employee
+              </button>
+            </div>
           )
         }
       />
 
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+
+      {showImport && profile?.org_id ? (
+        <ImportEmployeesDialog
+          orgId={profile.org_id}
+          employees={employees}
+          onAdded={load}
+          onClose={() => setShowImport(false)}
+        />
+      ) : null}
 
       {showForm ? (
         <div
