@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { functionsClient } from "@/lib/firebase/client";
+import { Icon } from "@/components/icon";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -118,7 +119,8 @@ export function AssistantPanel() {
         onClick={() => setOpen(true)}
         className="fixed bottom-5 right-5 z-[60] inline-flex items-center gap-2 rounded-full bg-accent px-4 py-3 text-sm font-semibold text-white shadow-card hover:bg-accent-hover print:hidden"
       >
-        <span aria-hidden="true">✦</span> Ask QI
+        <Icon name="sparkles" />
+        Ask QI
       </button>
     );
   }
@@ -154,9 +156,9 @@ export function AssistantPanel() {
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Close assistant"
-            className="rounded-lg px-2 py-1 text-base leading-none text-ink-2 hover:bg-surface-alt"
+            className="modal-close"
           >
-            ×
+            <Icon name="close" />
           </button>
         </div>
       </header>
@@ -201,7 +203,7 @@ export function AssistantPanel() {
 
         {pending ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">
+            <p className="text-xs font-semibold text-amber-800">
               Needs Your Confirmation
             </p>
             <p className="mt-1 text-sm font-semibold text-ink">

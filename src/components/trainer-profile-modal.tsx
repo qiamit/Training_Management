@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { firebaseClient } from "@/lib/firebase/client";
+import { Icon } from "@/components/icon";
 
 export type TrainerProfile = {
   id: string;
@@ -87,36 +88,36 @@ export function TrainerProfileModal({
       aria-labelledby="trainer-profile-title"
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="relative bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-5 py-5">
+        <div className="relative border-b border-line px-5 py-5">
           <button
             type="button"
-            className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-lg text-2xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white"
+            className="modal-close absolute right-4 top-4"
             onClick={onClose}
             title="Close"
             aria-label="Close"
           >
-            ×
+            <Icon name="close" />
           </button>
           <div className="flex items-center gap-4 pr-10">
             {trainer?.photo_url ? (
               <img
                 src={trainer.photo_url}
                 alt={trainer.full_name ?? "Trainer"}
-                className="h-16 w-16 shrink-0 rounded-full border-2 border-white/40 bg-white object-cover"
+                className="h-16 w-16 shrink-0 rounded-full border border-line bg-white object-cover"
               />
             ) : (
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/20 text-lg font-bold text-white ring-2 ring-white/40">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-accent/10 text-lg font-semibold text-accent-ink">
                 {initials(trainer?.full_name)}
               </div>
             )}
             <div className="min-w-0">
               <h2
                 id="trainer-profile-title"
-                className="truncate text-lg font-bold text-white"
+                className="truncate text-lg font-bold text-ink"
               >
                 {trainer?.full_name || "Trainer"}
               </h2>
-              <p className="text-xs font-medium uppercase tracking-wide text-indigo-100">
+              <p className="text-xs font-medium text-ink-2">
                 {trainer?.designation || "Trainer"}
               </p>
             </div>
@@ -137,7 +138,7 @@ export function TrainerProfileModal({
               <div>
                 <div className="mb-2 flex items-center gap-2">
                   <span className="inline-block h-2 w-2 rounded-full bg-indigo-500" />
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <h3 className="text-xs font-bold text-slate-500">
                     Contact
                   </h3>
                 </div>
@@ -156,7 +157,7 @@ export function TrainerProfileModal({
                       key={label}
                       className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2"
                     >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      <p className="text-[10px] font-semibold text-slate-400">
                         {label}
                       </p>
                       <p className="mt-0.5 break-words text-sm font-medium text-slate-900">
@@ -170,7 +171,7 @@ export function TrainerProfileModal({
               <div>
                 <div className="mb-2 flex items-center gap-2">
                   <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <h3 className="text-xs font-bold text-slate-500">
                     Qualifications
                   </h3>
                 </div>
@@ -186,7 +187,7 @@ export function TrainerProfileModal({
                       key={label}
                       className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2"
                     >
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      <p className="text-[10px] font-semibold text-slate-400">
                         {label}
                       </p>
                       <p className="mt-0.5 whitespace-pre-line break-words text-sm font-medium text-slate-900">
@@ -200,7 +201,7 @@ export function TrainerProfileModal({
               <div>
                 <div className="mb-2 flex items-center gap-2">
                   <span className="inline-block h-2 w-2 rounded-full bg-amber-500" />
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <h3 className="text-xs font-bold text-slate-500">
                     Skills
                   </h3>
                 </div>

@@ -1,3 +1,5 @@
+import { Icon, type IconName } from "@/components/icon";
+import { titleCase } from "@/lib/auth/roles";
 import { useEffect, useMemo, useState } from "react";
 import { firebaseClient } from "@/lib/firebase/client";
 import type { ProgrammeTrainingAsset } from "@/lib/firebase/types";
@@ -45,14 +47,14 @@ export type PresentationSlide = {
 };
 
 const CHART_COLORS = [
-  "#38bdf8",
-  "#818cf8",
-  "#34d399",
-  "#fbbf24",
-  "#fb7185",
-  "#a78bfa",
-  "#2dd4bf",
-  "#f472b6",
+  "#0a84ff",
+  "#5e5ce6",
+  "#30d158",
+  "#ffd60a",
+  "#ff453a",
+  "#bf5af2",
+  "#40c8e0",
+  "#ff375f",
 ];
 
 function normalizeSlide(raw: unknown): PresentationSlide | null {
@@ -159,7 +161,9 @@ function normalizeSlide(raw: unknown): PresentationSlide | null {
     }
   }
 
-  const layoutRaw = String(row.layout ?? "").trim().toLowerCase();
+  const layoutRaw = String(row.layout ?? "")
+    .trim()
+    .toLowerCase();
   const layout: PresentationSlide["layout"] =
     layoutRaw === "title" ||
     layoutRaw === "bullets" ||
@@ -223,9 +227,7 @@ function slidesFromHtml(html: string): {
   slides: PresentationSlide[];
 } {
   const titleMatch = html.match(/<title>([\s\S]*?)—/);
-  const topic = titleMatch
-    ? titleMatch[1].replace(/<[^>]+>/g, "").trim()
-    : "";
+  const topic = titleMatch ? titleMatch[1].replace(/<[^>]+>/g, "").trim() : "";
   const match = html.match(/const slides = (\[[\s\S]*?\]);\s*let index/);
   if (!match) return { topic, slides: [] };
   try {
@@ -239,46 +241,46 @@ function slidesFromHtml(html: string): {
   }
 }
 
-function iconGlyph(name?: string) {
-  const key = (name || "lightbulb").toLowerCase();
-  const map: Record<string, string> = {
-    audit: "🔎",
-    checklist: "✅",
-    people: "👥",
-    process: "⚙️",
-    shield: "🛡️",
-    chart: "📊",
-    lightbulb: "💡",
-    document: "📄",
-    target: "🎯",
-    warning: "⚠️",
-    training: "🎓",
-    quality: "⭐",
-    lab: "🧪",
-    clock: "⏱️",
-  };
-  return map[key] || "📌";
+const SLIDE_ICONS: Record<string, IconName> = {
+  audit: "search",
+  checklist: "checklist",
+  people: "people",
+  process: "settings",
+  shield: "shield",
+  chart: "chart",
+  lightbulb: "lightbulb",
+  document: "document",
+  target: "target",
+  warning: "warning",
+  training: "book",
+  quality: "star",
+  lab: "flask",
+  clock: "clock",
+};
+
+function slideIcon(name?: string): IconName {
+  return SLIDE_ICONS[(name || "lightbulb").toLowerCase()] ?? "lightbulb";
 }
 
 function toneClasses(tone?: SlideCallout["tone"]) {
   switch (tone) {
     case "warning":
-      return "border-amber-400/40 bg-amber-400/10 text-amber-50";
+      return "border-transparent bg-[#ffd60a]/15 text-white";
     case "success":
-      return "border-emerald-400/40 bg-emerald-400/10 text-emerald-50";
+      return "border-transparent bg-[#30d158]/15 text-white";
     case "tip":
-      return "border-violet-400/40 bg-violet-400/10 text-violet-50";
+      return "border-transparent bg-[#bf5af2]/15 text-white";
     default:
-      return "border-sky-400/40 bg-sky-400/10 text-sky-50";
+      return "border-transparent bg-[#0a84ff]/15 text-white";
   }
 }
 
 function BarChart({ chart }: { chart: SlideChart }) {
   const max = Math.max(...chart.data.map((d) => d.value), 1);
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
+    <div className="rounded-2xl bg-white/5 p-4 backdrop-blur-sm">
       {chart.title ? (
-        <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-cyan-200/90">
+        <p className="mb-3 text-xs font-semibold text-[#64b5ff]">
           {chart.title}
           {chart.unit ? ` (${chart.unit})` : ""}
         </p>
@@ -289,19 +291,20 @@ function BarChart({ chart }: { chart: SlideChart }) {
           return (
             <div
               key={`${d.label}-${i}`}
-              className="flex min-w-0 flex-1 flex-col items-center gap-2"
+              className="flex h-full min-w-0 flex-1 flex-col items-center gap-2"
             >
               <span className="text-[10px] font-semibold text-slate-200">
                 {d.value}
               </span>
-              <div
-                className="w-full rounded-t-lg"
-                style={{
-                  height: `${h}%`,
-                  background: `linear-gradient(180deg, ${CHART_COLORS[i % CHART_COLORS.length]}, ${CHART_COLORS[i % CHART_COLORS.length]}99)`,
-                  boxShadow: `0 0 18px ${CHART_COLORS[i % CHART_COLORS.length]}55`,
-                }}
-              />
+              <div className="flex min-h-0 w-full flex-1 items-end">
+                <div
+                  className="w-full rounded-t-lg"
+                  style={{
+                    height: `${h}%`,
+                    background: CHART_COLORS[i % CHART_COLORS.length],
+                  }}
+                />
+              </div>
               <span className="w-full truncate text-center text-[10px] text-slate-300">
                 {d.label}
               </span>
@@ -314,7 +317,8 @@ function BarChart({ chart }: { chart: SlideChart }) {
 }
 
 function PieChart({ chart }: { chart: SlideChart }) {
-  const total = chart.data.reduce((sum, d) => sum + Math.max(0, d.value), 0) || 1;
+  const total =
+    chart.data.reduce((sum, d) => sum + Math.max(0, d.value), 0) || 1;
   let angle = -90;
   const slices = chart.data.map((d, i) => {
     const sweep = (Math.max(0, d.value) / total) * 360;
@@ -341,14 +345,17 @@ function PieChart({ chart }: { chart: SlideChart }) {
   const isDonut = chart.type === "donut";
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
+    <div className="rounded-2xl bg-white/5 p-4 backdrop-blur-sm">
       {chart.title ? (
-        <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-cyan-200/90">
+        <p className="mb-3 text-xs font-semibold text-[#64b5ff]">
           {chart.title}
         </p>
       ) : null}
       <div className="flex flex-col items-center gap-4 sm:flex-row">
-        <svg viewBox="0 0 100 100" className="h-36 w-36 shrink-0 sm:h-40 sm:w-40">
+        <svg
+          viewBox="0 0 100 100"
+          className="h-36 w-36 shrink-0 sm:h-40 sm:w-40"
+        >
           {slices.map((s, i) =>
             s.isFullCircle ? (
               <circle
@@ -368,9 +375,7 @@ function PieChart({ chart }: { chart: SlideChart }) {
               />
             ),
           )}
-          {isDonut ? (
-            <circle cx="50" cy="50" r="22" fill="#0b1224" />
-          ) : null}
+          {isDonut ? <circle cx="50" cy="50" r="22" fill="#28282a" /> : null}
         </svg>
         <ul className="grid w-full gap-2 text-xs text-slate-200">
           {slices.map((s, i) => (
@@ -399,10 +404,7 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div className="pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full bg-cyan-400/10 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-12 -left-10 h-44 w-44 rounded-full bg-indigo-500/15 blur-3xl" />
-
-      <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300/90">
+      <p className="mb-2 text-[10px] font-semibold text-[#64b5ff]">
         Training Presentation
       </p>
       <h3 className="text-xl font-semibold leading-snug text-white sm:text-2xl lg:text-[1.7rem]">
@@ -427,9 +429,9 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
               {slide.bullets.map((b) => (
                 <li
                   key={b}
-                  className="flex gap-2.5 rounded-xl border border-white/5 bg-white/[0.04] px-3 py-2 text-sm text-slate-100 sm:text-[15px]"
+                  className="flex gap-2.5 rounded-xl bg-white/[0.04] px-3 py-2 text-sm text-slate-100 sm:text-[15px]"
                 >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0a84ff]" />
                   <span className="leading-snug">{b}</span>
                 </li>
               ))}
@@ -442,14 +444,14 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
                 slide.callout.tone,
               )}`}
             >
-              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider opacity-80">
+              <p className="mb-1 text-[10px] font-boldr opacity-80">
                 {slide.callout.label ||
                   (slide.callout.tone === "tip"
                     ? "Tip"
                     : slide.callout.tone === "warning"
                       ? "Important"
                       : slide.callout.tone === "success"
-                        ? "Key point"
+                        ? "Key Point"
                         : "Info")}
               </p>
               <p>{slide.callout.text}</p>
@@ -457,12 +459,12 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
           ) : null}
 
           {slide.quote ? (
-            <blockquote className="rounded-2xl border border-white/10 bg-white/5 px-4 py-4">
+            <blockquote className="rounded-2xl bg-white/5 px-4 py-4">
               <p className="text-base italic leading-relaxed text-slate-100 sm:text-lg">
                 “{slide.quote.text}”
               </p>
               {slide.quote.attribution ? (
-                <footer className="mt-2 text-xs font-semibold text-cyan-200/90">
+                <footer className="mt-2 text-xs font-semibold text-[#64b5ff]">
                   — {slide.quote.attribution}
                 </footer>
               ) : null}
@@ -474,11 +476,11 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
               {slide.cards.map((card) => (
                 <div
                   key={`${card.title}-${card.text}`}
-                  className="rounded-2xl border border-white/10 bg-gradient-to-br from-white/10 to-white/[0.03] p-3.5"
+                  className="rounded-2xl bg-white/[0.06] p-3.5"
                 >
                   <div className="mb-2 flex items-center gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-400/15 text-base">
-                      {iconGlyph(card.icon)}
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0a84ff]/20 text-[#64b5ff] text-base">
+                      <Icon name={slideIcon(card.icon)} />
                     </span>
                     <p className="text-sm font-semibold text-white">
                       {card.title}
@@ -497,9 +499,9 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
               {slide.steps.map((step, i) => (
                 <li
                   key={`${step.title}-${i}`}
-                  className="flex gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3"
+                  className="flex gap-3 rounded-2xl bg-white/[0.04] p-3"
                 >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/30 text-xs font-bold text-indigo-100">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0a84ff] text-xs font-bold text-white">
                     {i + 1}
                   </span>
                   <div className="min-w-0">
@@ -528,24 +530,24 @@ function SlideBody({ slide }: { slide: PresentationSlide }) {
           ) : null}
 
           {slide.visual ? (
-            <div className="flex h-full min-h-[140px] flex-col items-center justify-center rounded-2xl border border-dashed border-cyan-300/30 bg-gradient-to-br from-cyan-400/10 via-indigo-500/10 to-transparent p-5 text-center">
-              <div className="mb-3 flex h-20 w-20 items-center justify-center rounded-3xl bg-white/10 text-4xl shadow-lg shadow-cyan-500/10 ring-1 ring-white/15">
-                {iconGlyph(slide.visual.icon)}
+            <div className="flex h-full min-h-[140px] flex-col items-center justify-center rounded-2xl bg-white/[0.06] p-5 text-center">
+              <div className="mb-3 flex h-20 w-20 items-center justify-center rounded-3xl bg-white/10 ">
+                <Icon
+                  name={slideIcon(slide.visual.icon)}
+                  className="h-10 w-10"
+                />
               </div>
               <p className="text-sm font-semibold text-white">
                 {slide.visual.caption || "Visual focus"}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-400">
-                Illustration panel for trainer discussion
               </p>
             </div>
           ) : null}
 
           {!slide.chart && !slide.visual && layout === "title" ? (
-            <div className="hidden h-full min-h-[120px] items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] lg:flex">
+            <div className="hidden h-full min-h-[120px] items-center justify-center rounded-2xl bg-white/[0.03] lg:flex">
               <div className="text-center">
-                <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/20 text-2xl">
-                  🎓
+                <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0a84ff]/20 text-[#64b5ff] text-2xl">
+                  <Icon name="book" className="h-7 w-7" />
                 </div>
                 <p className="text-xs text-slate-400">Session opener</p>
               </div>
@@ -598,9 +600,7 @@ export function PresentationAiPreview({
         if (!cancelled) {
           setSlides(fromJson.slides);
           setTopic(fromJson.topic || asset.file_name);
-          setIndex((prev) =>
-            prev >= fromJson.slides.length ? 0 : prev,
-          );
+          setIndex((prev) => (prev >= fromJson.slides.length ? 0 : prev));
           setLoading(false);
         }
         return;
@@ -613,9 +613,7 @@ export function PresentationAiPreview({
         if (!cancelled) {
           setSlides(parsed.slides);
           setTopic(parsed.topic || asset.file_name);
-          setIndex((prev) =>
-            prev >= parsed.slides.length ? 0 : prev,
-          );
+          setIndex((prev) => (prev >= parsed.slides.length ? 0 : prev));
           if (!parsed.slides.length) {
             setError(
               "Slides could not be read for AI editing. Regenerate this presentation with AI.",
@@ -624,7 +622,9 @@ export function PresentationAiPreview({
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load slides");
+          setError(
+            err instanceof Error ? err.message : "Failed to load slides",
+          );
           setSlides([]);
         }
       } finally {
@@ -704,7 +704,7 @@ export function PresentationAiPreview({
           rel="noreferrer"
           className="text-xs font-semibold text-indigo-600 hover:underline"
         >
-          Open HTML deck
+          Open HTML Deck
         </a>
       </div>
     );
@@ -731,9 +731,7 @@ export function PresentationAiPreview({
           <button
             type="button"
             disabled={index >= slides.length - 1 || busy}
-            onClick={() =>
-              setIndex((i) => Math.min(slides.length - 1, i + 1))
-            }
+            onClick={() => setIndex((i) => Math.min(slides.length - 1, i + 1))}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm disabled:opacity-40"
           >
             Next
@@ -767,20 +765,19 @@ export function PresentationAiPreview({
 
       <div className="h-1 overflow-hidden rounded-full bg-slate-200">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all"
+          className="h-full rounded-full bg-accent transition-all"
           style={{ width: `${progress}%` }}
         />
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-[#07111f] shadow-inner">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.18),transparent_35%),radial-gradient(circle_at_bottom_left,rgba(99,102,241,0.22),transparent_40%),linear-gradient(145deg,#07111f,#0f1b33_55%,#0b1324)]" />
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-[#1c1c1e] text-white slide-canvas">
         <div className="relative flex h-full min-h-[320px] flex-col p-4 sm:p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <p className="truncate text-[11px] font-semibold text-slate-300">
               {topic || "Training Presentation"}
             </p>
-            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-200/90">
-              {current?.layout || "bullets"}
+            <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-[#64b5ff]">
+              {titleCase(current?.layout || "bullets")}
             </span>
           </div>
           <div className="min-h-0 flex-1 overflow-auto pr-1">
@@ -832,8 +829,8 @@ export function PresentationAiPreview({
                 ? "Recreating…"
                 : "Improving…"
               : aiAction === "recreate"
-                ? "Recreate this slide"
-                : "Improve this slide"}
+                ? "Recreate This Slide"
+                : "Improve This Slide"}
           </button>
         </div>
       ) : null}

@@ -4,6 +4,7 @@ import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { functionsClient } from "@/lib/firebase/client";
 import { firebaseFunctionsBaseUrl } from "@/lib/firebase/config";
+import { formatDateTime } from "@/lib/format-date";
 
 type ApiScope = "read" | "write";
 
@@ -41,12 +42,6 @@ curl -X POST ${REST_URL}/tools/list_training_requests \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"status":"pending","limit":10}'`;
-
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("en-IN");
-}
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -228,7 +223,7 @@ export function ApiAccessCard() {
       <div className="overflow-hidden rounded-xl border border-slate-200">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-slate-50 text-xs text-slate-500">
               <tr>
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Name</th>
                 <th className="border border-slate-200 px-3 py-2.5 text-left">Key</th>
@@ -260,14 +255,14 @@ export function ApiAccessCard() {
                       {k.key_prefix}…
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5">{k.scopes.join(", ")}</td>
-                    <td className="border border-slate-200 px-3 py-2.5">{formatDate(k.created_at)}</td>
+                    <td className="border border-slate-200 px-3 py-2.5">{formatDateTime(k.created_at)}</td>
                     <td className="border border-slate-200 px-3 py-2.5">
-                      {k.last_used_at ? formatDate(k.last_used_at) : "Never"}
+                      {k.last_used_at ? formatDateTime(k.last_used_at) : "Never"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5">
                       {k.revoked_at ? (
                         <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
-                          Revoked {formatDate(k.revoked_at)}
+                          Revoked {formatDateTime(k.revoked_at)}
                         </span>
                       ) : (
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
@@ -342,18 +337,18 @@ export function ApiAccessCard() {
         </div>
         <div className="grid gap-3 lg:grid-cols-2">
           <div className="min-w-0">
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <p className="mb-1 text-xs font-semibold text-slate-500">
               MCP Client Config (Streamable HTTP)
             </p>
-            <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">
+            <pre className="overflow-x-auto rounded-lg bg-[#1d1d1f] p-3 font-mono text-xs leading-relaxed text-[#f5f5f7]">
               {MCP_CONFIG_SNIPPET}
             </pre>
           </div>
           <div className="min-w-0">
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <p className="mb-1 text-xs font-semibold text-slate-500">
               REST Example
             </p>
-            <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">
+            <pre className="overflow-x-auto rounded-lg bg-[#1d1d1f] p-3 font-mono text-xs leading-relaxed text-[#f5f5f7]">
               {REST_SNIPPET}
             </pre>
           </div>

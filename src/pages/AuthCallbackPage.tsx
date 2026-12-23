@@ -1,5 +1,6 @@
+import { HomeLink, StatusScreen } from "@/components/status-screen";
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { applyActionCode, onAuthStateChanged } from "firebase/auth";
 import { firebaseAuth } from "@/lib/firebase/client";
 
@@ -36,11 +37,8 @@ export function AuthCallbackPage() {
   }, [searchParams]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-100 px-4 text-center">
-      <p className="text-sm text-slate-700">{status}</p>
-      <Link to="/" className="text-sm font-semibold text-indigo-600 underline">
-        Go to home
-      </Link>
-    </div>
+    <StatusScreen message={status}>
+      <HomeLink />
+    </StatusScreen>
   );
 }

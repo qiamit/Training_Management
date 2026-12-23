@@ -1,3 +1,4 @@
+import { ACCENT_COLORS, resolveAccent, resolveMode, THEME_MODES, THEME_UPDATED_EVENT } from "@/features/theme/theme";
 import { industryLabel } from "@/lib/auth/roles";
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import {
   PageHeader,
   Panel,
   StatCard,
+  SummaryList,
 } from "@/components/dashboard-shell";
 import { InfoHint } from "@/components/info-hint";
 import { ApiAccessCard } from "@/features/api-access/ApiAccessCard";
@@ -51,6 +53,8 @@ import type {
   TrainingRequest,
   TrainingSession,
 } from "@/lib/firebase/types";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
 
 type AssignCandidate = Profile & {
   org_name: string | null;
@@ -217,7 +221,7 @@ export function QiOverviewPage() {
               }`}
               title={
                 lastUpdated
-                  ? `Last updated ${lastUpdated.toLocaleTimeString()}`
+                  ? `Last updated ${formatTime(lastUpdated)}`
                   : undefined
               }
             >
@@ -238,7 +242,7 @@ export function QiOverviewPage() {
                   : "Connecting"}
               {lastUpdated ? (
                 <span className="font-medium text-slate-500">
-                  · {lastUpdated.toLocaleTimeString()}
+                  · {formatTime(lastUpdated)}
                 </span>
               ) : null}
             </span>
@@ -252,89 +256,66 @@ export function QiOverviewPage() {
         }
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Organizations" value={loading ? "…" : stats.orgs} />
+        <StatCard label="Organizations" icon="building" href={isTrainerView ? undefined : "/dashboard/quality-international/organizations"} value={loading ? "…" : stats.orgs} />
         <StatCard
-          label="Individuals"
+          label="Individuals" icon="person" href={isTrainerView ? undefined : "/dashboard/quality-international/individuals"}
           value={loading ? "…" : stats.individuals}
         />
         <StatCard
-          label="Published Programmes"
+          label="Published Programmes" icon="book" href={isTrainerView ? undefined : "/dashboard/quality-international/training-programmes"}
           value={loading ? "…" : stats.programmes}
         />
         <StatCard
-          label="Active Sessions"
+          label="Active Sessions" icon="calendar" href="/dashboard/quality-international/assign-programmes"
           value={loading ? "…" : stats.sessions}
         />
         <StatCard
-          label="Enrollments"
+          label="Enrollments" icon="people"
           value={loading ? "…" : stats.enrollments}
         />
         <StatCard
-          label="Pending Approvals"
+          label="Pending Approvals" icon="trainer" href={isTrainerView ? undefined : "/dashboard/quality-international/trainers"}
           value={loading ? "…" : stats.pending}
         />
         <StatCard
-          label="Open Requests"
+          label="Open Requests" icon="inbox" href={isTrainerView ? undefined : "/dashboard/quality-international/training-requests"}
           value={loading ? "…" : stats.requests}
         />
         {isTrainerView ? null : (
           <StatCard
-            label="Paid Revenue"
+            label="Paid Revenue" icon="rupee" href="/dashboard/quality-international/finance"
             value={loading ? "…" : inr(stats.revenuePaid)}
           />
         )}
       </div>
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <Panel>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Upcoming Sessions
-          </h2>
-          {upcoming.length === 0 ? (
-            <EmptyState message="No upcoming sessions. Assign a programme and send invitations to schedule delivery." />
-          ) : (
-            <ul className="mt-3 space-y-2 text-sm">
-              {upcoming.map((s) => (
-                <li
-                  key={s.id}
-                  className="flex justify-between gap-2 border-b border-slate-100 pb-2"
-                >
-                  <span className="font-medium">{s.title}</span>
-                  <span className="text-xs text-slate-500">
-                    {s.starts_at
-                      ? new Date(s.starts_at).toLocaleString()
-                      : "TBD"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-        <Panel>
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Pending Training Requests
-            </h2>
-            <Link
-              to="/dashboard/quality-international/training-requests"
-              className="text-xs font-semibold text-indigo-600"
-            >
-              View All
-            </Link>
-          </div>
-          {requests.length === 0 ? (
-            <EmptyState message="No pending requests from organizations." />
-          ) : (
-            <ul className="mt-3 space-y-2 text-sm">
-              {requests.map((r) => (
-                <li key={r.id} className="border-b border-slate-100 pb-2">
-                  <p className="font-medium">{r.title}</p>
-                  <p className="text-xs text-slate-500">{r.message}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <SummaryList
+          title="Upcoming Sessions"
+          href="/dashboard/quality-international/assign-programmes"
+          loading={loading}
+          empty="No upcoming sessions."
+          rows={upcoming.map((s) => ({
+            id: s.id,
+            title: s.title,
+            detail: formatDateTime(s.starts_at, "Date to be decided"),
+          }))}
+        />
+        <SummaryList
+          title="Pending Training Requests"
+          href={
+            isTrainerView
+              ? undefined
+              : "/dashboard/quality-international/training-requests"
+          }
+          loading={loading}
+          empty="No pending requests from organizations."
+          rows={requests.map((r) => ({
+            id: r.id,
+            title: r.title,
+            detail: formatDate(r.created_at),
+          }))}
+        />
       </div>
     </div>
   );
@@ -693,12 +674,12 @@ export function QiOrganizationsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   if (!savingOrg) setShowAddModal(false);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -925,13 +906,13 @@ export function QiOrganizationsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setEmployeesOrg(null);
                   setOrgEmployees([]);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -942,7 +923,7 @@ export function QiOrganizationsPage() {
             ) : (
               <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
                         Employee ID
@@ -1028,13 +1009,13 @@ export function QiOrganizationsPage() {
                 </Link>
                 <button
                   type="button"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                  className="modal-close"
                   onClick={() => {
                     setViewOrg(null);
                     setOrgRequests([]);
                   }}
                  title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
               </div>
             </div>
@@ -1057,7 +1038,7 @@ export function QiOrganizationsPage() {
                             {r.title}
                           </p>
                           {r.status === "pending" ? (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-700">
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               New
                             </span>
                           ) : null}
@@ -1070,9 +1051,9 @@ export function QiOrganizationsPage() {
                         <p className="mt-1 text-xs text-slate-500">
                           {r.programme_title ?? "Custom"} · {r.status}
                           {r.preferred_date
-                            ? ` · preferred ${r.preferred_date}`
+                            ? ` · preferred ${formatDate(r.preferred_date)}`
                             : ""}{" "}
-                          · {new Date(r.created_at).toLocaleString("en-IN")}
+                          · {formatDateTime(r.created_at)}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1110,7 +1091,7 @@ export function QiOrganizationsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -2890,7 +2871,7 @@ export function QiAssignProgrammesPage() {
         row.training_code ||
         `TRN-${row.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
       const dateLabel = row.training_date
-        ? new Date(row.training_date).toLocaleString("en-IN")
+        ? formatDateTime(row.training_date)
         : "";
       const hay = [
         trainingCode,
@@ -3071,7 +3052,7 @@ export function QiAssignProgrammesPage() {
                   className="absolute right-0 z-40 mt-2 w-72 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-xl"
                 >
                   <div>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <p className="mb-1.5 text-xs font-semibold text-slate-500">
                       Status
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -3105,7 +3086,7 @@ export function QiAssignProgrammesPage() {
 
                   {isTrainerView ? null : (
                     <>
-                      <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <label className="block text-xs font-semibold text-slate-500">
                         Trainer
                         <select
                           value={trainerFilter}
@@ -3122,7 +3103,7 @@ export function QiAssignProgrammesPage() {
                         </select>
                       </label>
 
-                      <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <label className="block text-xs font-semibold text-slate-500">
                         Organization
                         <select
                           value={orgFilter}
@@ -3185,7 +3166,7 @@ export function QiAssignProgrammesPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -3430,7 +3411,7 @@ export function QiAssignProgrammesPage() {
             </div>
             <button
               type="button"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+              className="modal-close"
               onClick={() => {
                 setViewingParticipants(null);
                 setParticipantProfiles([]);
@@ -3439,7 +3420,7 @@ export function QiAssignProgrammesPage() {
                 setSelectedParticipantIds([]);
               }}
              title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
           </div>
 
@@ -3458,7 +3439,7 @@ export function QiAssignProgrammesPage() {
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full min-w-[960px] border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -3604,9 +3585,7 @@ export function QiAssignProgrammesPage() {
                             {pay?.payment_link_sent_at ? (
                               <div className="mt-1 text-[10px] text-slate-500">
                                 Sent{" "}
-                                {new Date(
-                                  pay.payment_link_sent_at,
-                                ).toLocaleString("en-IN")}
+                                {formatDateTime(pay.payment_link_sent_at)}
                               </div>
                             ) : null}
                           </td>
@@ -3653,7 +3632,7 @@ export function QiAssignProgrammesPage() {
                                 <div>
                                   {paymentMethodLabel(pay.payment_method)}
                                   {pay.paid_on
-                                    ? ` · ${new Date(pay.paid_on).toLocaleDateString("en-IN")}`
+                                    ? ` · ${formatDate(pay.paid_on)}`
                                     : ""}
                                 </div>
                                 {pay.proof_storage_path ? (
@@ -3752,16 +3731,16 @@ export function QiAssignProgrammesPage() {
               <button
                 type="button"
                 disabled={paymentLinkBusy}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setPaymentLinkDraft(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Summary
                 </p>
                 <dl className="mt-3 space-y-2 text-sm">
@@ -3809,7 +3788,7 @@ export function QiAssignProgrammesPage() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 text-center">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Payment QR
                 </p>
                 {paymentUpiQrUrl(paymentLinkDraft) ? (
@@ -3832,7 +3811,7 @@ export function QiAssignProgrammesPage() {
             </div>
 
             <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <p className="text-xs font-semibold text-slate-500">
                 Bank Details
               </p>
               {paymentLinkDraft.bank &&
@@ -3886,7 +3865,7 @@ export function QiAssignProgrammesPage() {
             </div>
 
             <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <p className="text-xs font-semibold text-slate-500">
                 Participants ({paymentLinkDraft.participantIds.length})
               </p>
               <ul className="mt-2 max-h-28 list-inside list-disc overflow-y-auto text-sm text-slate-700">
@@ -3903,7 +3882,7 @@ export function QiAssignProgrammesPage() {
                 type="button"
                 disabled={paymentLinkBusy}
                 onClick={() => setPaymentLinkDraft(null)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
               >
                 Cancel
               </button>
@@ -3943,11 +3922,11 @@ export function QiAssignProgrammesPage() {
               </div>
               <button title="Close" aria-label="Close"
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={Boolean(rowBusyId)}
                 onClick={closeInviteModal}
               >
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4038,7 +4017,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="mt-4">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Participants ({inviteSelectedIds.length}/
                   {inviteParticipants.length})
                 </p>
@@ -4058,7 +4037,7 @@ export function QiAssignProgrammesPage() {
               ) : (
                 <div className="max-h-56 overflow-auto rounded-xl border border-slate-200">
                   <table className="w-full border-collapse text-sm">
-                    <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500">
                       <tr>
                         <th className="w-10 border border-slate-200 px-2 py-2 text-center">
                           <input
@@ -4170,16 +4149,16 @@ export function QiAssignProgrammesPage() {
                     </div>
                     <button
                       type="button"
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                      className="modal-close"
                       onClick={() => setShowInviteDraft(false)}
                      title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
                   </div>
 
                   <div className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+                      <p className="text-xs font-semibold text-indigo-700">
                         AI Email Draft
                       </p>
                       <div className="flex flex-wrap gap-2">
@@ -4313,9 +4292,9 @@ export function QiAssignProgrammesPage() {
                     <button
                       type="button"
                       onClick={() => setShowInviteDraft(false)}
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                      className="modal-close"
                      title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
                   </div>
                 </div>
@@ -4343,11 +4322,11 @@ export function QiAssignProgrammesPage() {
               </div>
               <button title="Close" aria-label="Close"
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={saving}
                 onClick={closeAssignModal}
               >
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4429,7 +4408,7 @@ export function QiAssignProgrammesPage() {
                 {selectedAssignParticipants.length > 0 ? (
                   <div className="mt-2 max-h-28 overflow-auto rounded-lg border border-slate-200">
                     <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                      <thead className="sticky top-0 bg-slate-50 text-[10px] text-slate-500">
                         <tr>
                           <th className="border border-slate-200 px-2 py-1.5 text-left">
                             Name
@@ -4558,10 +4537,10 @@ export function QiAssignProgrammesPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setShowParticipantPicker(false)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4597,7 +4576,7 @@ export function QiAssignProgrammesPage() {
             ) : (
               <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-10 border border-slate-200 px-2 py-2 text-center">
                         <input
@@ -4664,7 +4643,7 @@ export function QiAssignProgrammesPage() {
               <button
                 type="button"
                 onClick={() => setShowParticipantPicker(false)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
               >
                 Cancel
               </button>
@@ -4690,7 +4669,7 @@ export function QiAssignProgrammesPage() {
           <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-100 text-lg text-rose-600">
-                🗑️
+                <Icon name="trash" />
               </div>
               <div>
                 <h2
@@ -4735,10 +4714,10 @@ export function QiAssignProgrammesPage() {
           aria-labelledby="trainer-matter-title"
         >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-            <div className="relative bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-5 py-5">
+            <div className="relative border-b border-line px-5 py-5">
               <button
                 type="button"
-                className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-lg text-2xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white"
+                className="modal-close absolute right-4 top-4"
                 onClick={() => {
                   setMatterProgramme(null);
                   setMatterAssets([]);
@@ -4746,15 +4725,15 @@ export function QiAssignProgrammesPage() {
                 title="Close"
                 aria-label="Close"
               >
-                ×
+                <Icon name="close" />
               </button>
               <h2
                 id="trainer-matter-title"
-                className="pr-10 text-lg font-bold text-white"
+                className="pr-10 text-lg font-bold text-ink"
               >
                 Training Matter
               </h2>
-              <p className="mt-0.5 text-xs font-medium text-indigo-100">
+              <p className="mt-0.5 text-xs font-medium text-ink-2">
                 {matterProgramme.title}
               </p>
             </div>
@@ -4784,7 +4763,7 @@ export function QiAssignProgrammesPage() {
                     if (items.length === 0) return null;
                     return (
                       <div key={group.category}>
-                        <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                        <h3 className="mb-2 text-xs font-bold text-slate-500">
                           {group.label}
                         </h3>
                         <div className="space-y-2">
@@ -4797,7 +4776,7 @@ export function QiAssignProgrammesPage() {
                                 <p className="truncate text-sm font-medium text-slate-900">
                                   {asset.file_name}
                                 </p>
-                                <p className="text-[11px] uppercase tracking-wide text-slate-400">
+                                <p className="text-[11px] text-slate-400">
                                   {asset.source_type}
                                 </p>
                               </div>
@@ -5149,7 +5128,7 @@ export function QiIndividualsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   if (!saving) {
                     setShowAddModal(false);
@@ -5157,7 +5136,7 @@ export function QiIndividualsPage() {
                   }
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -5404,13 +5383,13 @@ export function QiIndividualsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setViewLearner(null);
                   setLearnerRequests([]);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -5432,7 +5411,7 @@ export function QiIndividualsPage() {
                             {r.title}
                           </p>
                           {r.status === "pending" ? (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-700">
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               New
                             </span>
                           ) : null}
@@ -5445,9 +5424,9 @@ export function QiIndividualsPage() {
                         <p className="mt-1 text-xs text-slate-500">
                           {r.programme_title ?? "Custom"} · {r.status}
                           {r.preferred_date
-                            ? ` · preferred ${r.preferred_date}`
+                            ? ` · preferred ${formatDate(r.preferred_date)}`
                             : ""}{" "}
-                          · {new Date(r.created_at).toLocaleString("en-IN")}
+                          · {formatDateTime(r.created_at)}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -5483,7 +5462,7 @@ export function QiIndividualsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -5998,6 +5977,7 @@ export function QiCompanySettingsPage() {
       return;
     }
     setMessage(successMessage);
+    window.dispatchEvent(new Event(THEME_UPDATED_EVENT));
   }
 
   /**
@@ -6450,7 +6430,7 @@ export function QiCompanySettingsPage() {
     <div>
       <PageHeader title="Company Setting" />
 
-      <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="segmented mb-4">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -6460,11 +6440,7 @@ export function QiCompanySettingsPage() {
               setMessage(null);
               setError(null);
             }}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              activeTab === tab.id
-                ? "bg-indigo-600 text-white"
-                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
+            aria-pressed={activeTab === tab.id}
           >
             {tab.label}
           </button>
@@ -6576,7 +6552,7 @@ export function QiCompanySettingsPage() {
               Type of Industry
               <input
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={org.industry ?? ""}
+                value={industryLabel(org.industry, "")}
                 onChange={(e) => setOrg({ ...org, industry: e.target.value })}
               />
             </label>
@@ -6663,7 +6639,7 @@ export function QiCompanySettingsPage() {
             <div className="sm:col-span-2 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -6781,7 +6757,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-slate-50"
                               onClick={() => openEditAiProvider(row)}
                             >
-                              ✏️
+                              <Icon name="pencil" />
                             </button>
                             <button
                               type="button"
@@ -6790,7 +6766,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-rose-50"
                               onClick={() => void deleteAiProvider(row.id)}
                             >
-                              🗑️
+                              <Icon name="trash" />
                             </button>
                           </div>
                         </td>
@@ -6832,14 +6808,14 @@ export function QiCompanySettingsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={savingAiProvider}
                 onClick={() => {
                   setShowAiProviderModal(false);
                   setEditingAiProviderId(null);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -7013,7 +6989,7 @@ export function QiCompanySettingsPage() {
             <div className="sm:col-span-2 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -7131,7 +7107,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-slate-50"
                               onClick={() => openEditAiSkill(row)}
                             >
-                              ✏️
+                              <Icon name="pencil" />
                             </button>
                             <button
                               type="button"
@@ -7140,7 +7116,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-rose-50"
                               onClick={() => void deleteAiSkill(row.id)}
                             >
-                              🗑️
+                              <Icon name="trash" />
                             </button>
                           </div>
                         </td>
@@ -7180,14 +7156,14 @@ export function QiCompanySettingsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={savingAiSkill}
                 onClick={() => {
                   setShowAiSkillModal(false);
                   setEditingAiSkillId(null);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -7615,7 +7591,7 @@ export function QiCompanySettingsPage() {
               <label className="text-xs font-semibold text-slate-700">
                 GSTIN
                 <input
-                  className={`${field} uppercase`}
+                  className={`${field} `}
                   value={org.gst_number ?? ""}
                   maxLength={15}
                   placeholder="e.g. 07ABCDE1234F1Z5"
@@ -7627,7 +7603,7 @@ export function QiCompanySettingsPage() {
               <label className="text-xs font-semibold text-slate-700">
                 PAN
                 <input
-                  className={`${field} uppercase`}
+                  className={`${field} `}
                   value={settings.invoice_pan ?? ""}
                   maxLength={10}
                   placeholder="e.g. ABCDE1234F"
@@ -7744,7 +7720,7 @@ export function QiCompanySettingsPage() {
                   </InfoHint>
                 </span>
                 <input
-                  className={`${field} uppercase`}
+                  className={`${field} `}
                   value={settings.invoice_prefix ?? DEFAULT_INVOICE_PREFIX}
                   maxLength={INVOICE_PREFIX_MAX_LENGTH}
                   onChange={(e) =>
@@ -7774,95 +7750,72 @@ export function QiCompanySettingsPage() {
       ) : null}
 
       {activeTab === "theme" ? (
-        <Panel className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-semibold text-slate-700">
-            Primary Color
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                type="color"
-                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
-                value={settings.theme_primary_color || "#4f46e5"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_primary_color: e.target.value,
-                  })
-                }
-              />
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={settings.theme_primary_color ?? ""}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_primary_color: e.target.value,
-                  })
-                }
-              />
+        <Panel className="max-w-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Appearance
+              <InfoHint label="About appearance">
+                Applies to every signed-in page. Auto follows each person's own
+                device setting.
+              </InfoHint>
+            </span>
+            <div className="segmented" role="group" aria-label="Appearance">
+              {THEME_MODES.map((mode) => (
+                <button
+                  key={mode.value}
+                  type="button"
+                  aria-pressed={resolveMode(settings.theme_mode) === mode.value}
+                  onClick={() =>
+                    setSettings({ ...settings, theme_mode: mode.value })
+                  }
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Accent Color
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                type="color"
-                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
-                value={settings.theme_accent_color || "#0f172a"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_accent_color: e.target.value,
-                  })
-                }
-              />
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={settings.theme_accent_color ?? ""}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_accent_color: e.target.value,
-                  })
-                }
-              />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Accent Color
+              <InfoHint label="About accent color">
+                Used for buttons, links and the selected menu item.
+              </InfoHint>
+            </span>
+            <div className="flex gap-3" role="group" aria-label="Accent color">
+              {ACCENT_COLORS.map((color) => {
+                const selected =
+                  resolveAccent(settings.theme_primary_color).value ===
+                  color.value;
+                return (
+                  <button
+                    key={color.value}
+                    type="button"
+                    title={color.name}
+                    aria-label={color.name}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        theme_primary_color: color.value,
+                      })
+                    }
+                    className="h-7 w-7 rounded-full"
+                    style={{
+                      backgroundColor: color.value,
+                      boxShadow: selected
+                        ? `0 0 0 2px var(--app-card), 0 0 0 4px ${color.value}`
+                        : undefined,
+                    }}
+                  />
+                );
+              })}
             </div>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Theme Mode
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-              value={settings.theme_mode || "light"}
-              onChange={(e) =>
-                setSettings({ ...settings, theme_mode: e.target.value })
-              }
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Sidebar Style
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-              value={settings.theme_sidebar_style || "dark"}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  theme_sidebar_style: e.target.value,
-                })
-              }
-            >
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-              <option value="brand">Brand Colored</option>
-            </select>
-          </label>
+          </div>
           <button
             type="button"
             disabled={saving}
             onClick={() => void saveSettings("Theme settings saved.")}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 sm:w-fit"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
             {saving ? "Saving…" : "Save Theme Setting"}
           </button>

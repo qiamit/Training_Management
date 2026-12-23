@@ -1,3 +1,4 @@
+import { HomeLink, StatusScreen } from "@/components/status-screen";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/features/auth/AuthProvider";
 import {
@@ -11,11 +12,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
   const location = useLocation();
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-600">
-        Loading session…
-      </div>
-    );
+    return <StatusScreen message="Loading session…" />;
   }
 
   if (!session || !profile) {
@@ -33,38 +30,23 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
   // Always enforce active & approved status regardless of portal alias
   if (profile.approval_status === "pending") {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-100 px-4 text-center">
-        <p className="text-sm font-medium text-slate-800">
-          Your account is pending approval by a super admin.
-        </p>
-        <a href="/" className="text-sm text-indigo-600 underline">
-          Back to Home
-        </a>
-      </div>
+      <StatusScreen message="Your account is pending approval by a super admin.">
+        <HomeLink />
+      </StatusScreen>
     );
   }
   if (profile.approval_status === "rejected") {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-100 px-4 text-center">
-        <p className="text-sm font-medium text-slate-800">
-          Your account was rejected. Contact Quality International.
-        </p>
-        <a href="/" className="text-sm text-indigo-600 underline">
-          Back to Home
-        </a>
-      </div>
+      <StatusScreen message="Your account was rejected. Contact Quality International.">
+        <HomeLink />
+      </StatusScreen>
     );
   }
   if (!profile.is_active) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-100 px-4 text-center">
-        <p className="text-sm font-medium text-slate-800">
-          Your account is inactive.
-        </p>
-        <a href="/" className="text-sm text-indigo-600 underline">
-          Back to Home
-        </a>
-      </div>
+      <StatusScreen message="Your account is inactive.">
+        <HomeLink />
+      </StatusScreen>
     );
   }
 
@@ -75,10 +57,7 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
 
   if (portal === "individual" && profile.role === "org_employee") {
     // allowed — learner UI (status/active already verified above)
-  } else if (
-    portal === "quality-international" &&
-    profile.role === "trainer"
-  ) {
+  } else if (portal === "quality-international" && profile.role === "trainer") {
     // Trainers use QI dashboard after Trainer Login (status/active already verified above)
   } else {
     const err = assertPortalAccess(portal);
@@ -88,12 +67,9 @@ export function ProtectedRoute({ portal }: { portal: LoginRole }) {
         return <Navigate to={dashboardPathForRole(profile.role)} replace />;
       }
       return (
-        <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-100 px-4 text-center">
-          <p className="text-sm font-medium text-slate-800">{err}</p>
-          <a href="/" className="text-sm text-indigo-600 underline">
-            Back to Home
-          </a>
-        </div>
+        <StatusScreen message={err}>
+          <HomeLink />
+        </StatusScreen>
       );
     }
   }

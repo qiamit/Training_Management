@@ -1,3 +1,4 @@
+import { StatusScreen } from "@/components/status-screen";
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -214,9 +215,7 @@ const IndividualProfilePage = lazy(() =>
 
 function RouteLoadingFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-600">
-      Loading workspace…
-    </div>
+    <StatusScreen message="Loading…" />
   );
 }
 

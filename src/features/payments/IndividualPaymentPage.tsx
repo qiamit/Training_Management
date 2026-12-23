@@ -24,6 +24,7 @@ import {
 import { PayeeDetails, type PlatformBankDetails } from "./PayeeDetails";
 import { PaymentProofPanel } from "./PaymentProofPanel";
 import { payerState, payerStateClass, payerStateLabel } from "./payer-group";
+import { formatDate } from "@/lib/format-date";
 
 type ChargeRow = {
   payment: TrainingParticipantPayment;
@@ -197,7 +198,7 @@ export function IndividualPaymentPage() {
                     <p className="mt-0.5 text-xs text-ink-2">
                       <span className="font-mono">{row.trainingCode}</span>
                       {row.trainingDate
-                        ? ` · ${new Date(row.trainingDate).toLocaleDateString("en-IN")}`
+                        ? ` · ${formatDate(row.trainingDate)}`
                         : ""}
                       {row.invoice ? ` · Invoice ${row.invoice.invoice_number}` : ""}
                     </p>

@@ -35,6 +35,8 @@ import {
   type BillingConfig,
   type InvoiceTotals,
 } from "@/lib/invoices/snapshot";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type BankDetails = {
   bank_name: string | null;
@@ -397,7 +399,7 @@ export function OrgTrainingPaymentPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -456,7 +458,7 @@ export function OrgTrainingPaymentPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       {row.trainingDate
-                        ? new Date(row.trainingDate).toLocaleDateString("en-IN")
+                        ? formatDate(row.trainingDate)
                         : "—"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
@@ -532,7 +534,7 @@ export function OrgTrainingPaymentPage() {
                 <p className="mt-0.5 text-xs text-slate-500">
                   {activeRow.trainingCode}
                   {activeRow.linkSentAt
-                    ? ` · Link sent ${new Date(activeRow.linkSentAt).toLocaleString("en-IN")}`
+                    ? ` · Link sent ${formatDateTime(activeRow.linkSentAt)}`
                     : ""}
                   {activeRow.invoice
                     ? ` · Invoice ${activeRow.invoice.invoice_number}`
@@ -542,16 +544,16 @@ export function OrgTrainingPaymentPage() {
               <button
                 type="button"
                 onClick={() => setActiveRequestId(null)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
             <div className="space-y-4 px-5 py-4">
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="border-b border-slate-200 px-3 py-2 text-left">
                         Name
@@ -664,9 +666,6 @@ export function OrgTrainingPaymentPage() {
                         Amount: {inr(payableFor(activeRow))}
                       </p>
                     </div>
-                    <h3 className="shrink-0 self-center text-sm font-semibold tracking-wide text-slate-900 [writing-mode:vertical-rl]">
-                      Payment QR
-                    </h3>
                   </div>
                 </div>
               ) : (

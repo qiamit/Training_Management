@@ -79,7 +79,7 @@ export function AboutPage() {
               key={card.tag}
               className="rounded-2xl border border-line bg-white p-5"
             >
-              <p className="text-xs font-bold uppercase tracking-wider text-accent">
+              <p className="text-xs font-bold text-accent">
                 {card.tag}
               </p>
               <h2 className="mt-2 text-lg font-bold text-ink">{card.title}</h2>
@@ -102,7 +102,7 @@ export function AboutPage() {
               key={item.step}
               className="rounded-2xl border border-line bg-white p-5"
             >
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-sm font-extrabold text-white">
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-sm font-bold text-white">
                 {item.step}
               </span>
               <h3 className="mt-3 text-lg font-bold text-ink">{item.title}</h3>
@@ -138,10 +138,10 @@ export function AboutPage() {
       <TabPanel id="team" active={tab} center>
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="rounded-2xl border border-line bg-white p-6">
-            <p className="text-xs font-bold uppercase tracking-wider text-accent">
+            <p className="text-xs font-bold text-accent">
               Key Contacts &amp; Leadership
             </p>
-            <h2 className="mt-2 text-xl font-extrabold text-ink">
+            <h2 className="mt-2 text-xl font-bold text-ink">
               Speak Directly with Our Team
               <span className="ml-2 inline-flex align-middle">
                 <InfoHint label="About our contacts">
@@ -173,7 +173,7 @@ export function AboutPage() {
                     rel="noreferrer"
                     className="mt-1.5 inline-block text-xs font-semibold text-emerald-700"
                   >
-                    WhatsApp →
+                    WhatsApp
                   </a>
                 </div>
               ))}
@@ -181,10 +181,10 @@ export function AboutPage() {
           </div>
 
           <div className="rounded-2xl border border-line bg-white p-6">
-            <p className="text-xs font-bold uppercase tracking-wider text-accent">
+            <p className="text-xs font-bold text-accent">
               Registered Corporate Office
             </p>
-            <h2 className="mt-2 text-xl font-extrabold text-ink">
+            <h2 className="mt-2 text-xl font-bold text-ink">
               {BRAND.legalName}
             </h2>
             <div className="mt-4 space-y-1 text-sm leading-6 text-ink-2">
@@ -200,15 +200,15 @@ export function AboutPage() {
                 href={brandMapsUrl()}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center rounded-xl bg-accent px-4 py-2.5 text-sm font-bold text-white hover:bg-accent-hover"
+                className="inline-flex items-center rounded-full bg-accent px-4 py-2.5 text-sm font-bold text-white hover:bg-accent-hover"
               >
-                Open Google Maps ↗
+                Open Google Maps
               </a>
               <Link
                 to="/contact"
-                className="inline-flex items-center rounded-xl border border-line bg-accent/10 px-4 py-2.5 text-sm font-bold text-ink hover:bg-accent/15"
+                className="inline-flex items-center rounded-full border border-line bg-accent/10 px-4 py-2.5 text-sm font-bold text-ink hover:bg-accent/15"
               >
-                Send an Enquiry →
+                Send an Enquiry
               </Link>
             </div>
           </div>

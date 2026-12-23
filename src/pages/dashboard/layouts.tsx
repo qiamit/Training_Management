@@ -83,7 +83,7 @@ export function QiDashboardLayout() {
 
   const modeSwitch = showModeSwitch ? (
     <div
-      className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm"
+      className="segmented"
       aria-label="QI workspace mode"
     >
       {(["admin", "trainer"] as const).map((mode) => {
@@ -94,13 +94,10 @@ export function QiDashboardLayout() {
             type="button"
             aria-pressed={active}
             onClick={() => selectMode(mode)}
-            className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 ${
-              active
-                ? "bg-indigo-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
+            
           >
-            {mode === "admin" ? "Admin Mode" : "Trainer Mode"}
+            {mode === "admin" ? "Admin" : "Trainer"}
+            <span className="sr-only sm:not-sr-only"> Mode</span>
           </button>
         );
       })}
@@ -110,7 +107,6 @@ export function QiDashboardLayout() {
   return (
     <DashboardShell
       portalLabel={companyName}
-      portalAccent="indigo"
       userEmail={profile.email ?? user?.email ?? ""}
       userName={staffName}
       userRoleLabel={
@@ -171,7 +167,6 @@ export function OrgDashboardLayout() {
   return (
     <DashboardShell
       portalLabel="Organization"
-      portalAccent="emerald"
       userEmail={profile.email ?? user?.email ?? ""}
       userName={profile.full_name}
       userRoleLabel={roleLabels[profile.role]}
@@ -224,13 +219,11 @@ export function IndividualDashboardLayout() {
   const isOrgLearner = profile.role === "org_employee";
   const learnerName = profile.full_name?.trim() || "Learner";
   const orgName = org?.name ?? (isOrgLearner ? "Organization" : null);
-  const portalAccent = isOrgLearner ? "emerald" : "amber";
   const portalLabel = isOrgLearner ? "Organization" : "Individual";
 
   return (
     <DashboardShell
       portalLabel={portalLabel}
-      portalAccent={portalAccent}
       userEmail={profile.email ?? user?.email ?? ""}
       userName={profile.full_name}
       userRoleLabel={roleLabels[profile.role]}

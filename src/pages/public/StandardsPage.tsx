@@ -42,7 +42,7 @@ function StandardCard({ std }: { std: Standard }) {
   return (
     <article className="flex flex-col rounded-2xl border border-line bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-lg font-extrabold text-ink">{std.code}</span>
+        <span className="text-lg font-bold text-ink">{std.code}</span>
         <span className="rounded-full border border-line bg-accent/10 px-3 py-0.5 text-[11px] font-bold text-ink">
           {std.badge}
         </span>
@@ -52,7 +52,7 @@ function StandardCard({ std }: { std: Standard }) {
       <div className="mt-3 grid flex-1 gap-4 lg:grid-cols-2 lg:gap-5">
         <p className="text-sm leading-6 text-ink-2">{std.overview}</p>
         <div className="rounded-xl border border-line bg-surface-alt p-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-accent">
+          <p className="text-[11px] font-bold text-accent">
             Core Modules &amp; Clause Focus
           </p>
           <ul className="mt-2.5 space-y-1.5 text-xs leading-5 text-ink-2">
@@ -169,13 +169,13 @@ export function StandardsPage() {
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
             to="/trainings"
-            className="rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-white hover:bg-accent-hover"
+            className="rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-white hover:bg-accent-hover"
           >
-            Browse Training Calendar →
+            Browse Training Calendar
           </Link>
           <Link
             to="/contact"
-            className="rounded-xl border border-accent bg-accent/10 px-5 py-2.5 text-sm font-bold text-ink hover:bg-accent/15"
+            className="rounded-full bg-accent/10 px-5 py-2.5 text-sm font-bold text-ink hover:bg-accent/15"
           >
             Book a Gap Assessment / Internal Audit
           </Link>

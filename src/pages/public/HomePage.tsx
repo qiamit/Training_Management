@@ -1,3 +1,4 @@
+import { Icon } from "@/components/icon";
 import { Link } from "react-router-dom";
 import { InfoHint } from "@/components/info-hint";
 import { BRAND, brandMapsUrl } from "@/lib/brand";
@@ -43,22 +44,14 @@ export function HomePage() {
         id="overview"
         active={tab}
         center
-        className="relative bg-gradient-to-b from-surface-alt via-surface-alt to-white"
+        className="relative"
         innerClassName="relative"
       >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-60"
-          style={{
-            backgroundImage:
-              "radial-gradient(ellipse 65% 50% at 50% 0%, rgba(0,113,227,0.10), transparent 65%), radial-gradient(ellipse 45% 40% at 85% 30%, rgba(66,161,255,0.10), transparent 65%)",
-          }}
-          aria-hidden="true"
-        />
         <div className="relative mx-auto max-w-4xl text-center">
           <span className="inline-flex items-center gap-2 rounded-full border border-line bg-accent/10 px-4 py-1.5 text-xs font-bold tracking-wide text-ink">
             {BRAND.legalName}
           </span>
-          <h1 className="mt-4 text-3xl font-extrabold leading-tight tracking-tight text-ink sm:text-5xl">
+          <h1 className="mt-4 text-3xl font-bold leading-tight tracking-tight text-ink sm:text-5xl">
             Train for Standards. Prove Competence. Stay Audit-Ready.
           </h1>
           <p className="mx-auto mt-4 max-w-3xl text-base leading-7 text-ink-2">
@@ -74,19 +67,19 @@ export function HomePage() {
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3.5">
             <Link
               to="/trainings"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-6 py-2.5 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-6 py-2.5 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
             >
-              View Upcoming Trainings →
+              View Upcoming Trainings
             </Link>
             <Link
               to="/services"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-accent bg-accent/10 px-6 py-2.5 text-sm font-bold text-ink transition hover:bg-accent/15"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent/10 px-6 py-2.5 text-sm font-semibold text-accent-ink transition hover:bg-accent/15"
             >
               Explore 10 Services
             </Link>
             <Link
               to="/contact"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-white px-6 py-2.5 text-sm font-semibold text-ink-2 transition hover:bg-surface-alt"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-white px-6 py-2.5 text-sm font-semibold text-ink-2 transition hover:bg-surface-alt"
             >
               Request Training / Audit
             </Link>
@@ -99,8 +92,8 @@ export function HomePage() {
               key={stat.label}
               className="rounded-2xl border border-line bg-white px-4 py-3 text-center"
             >
-              <p className="text-2xl font-extrabold text-ink">{stat.value}</p>
-              <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-accent">
+              <p className="text-2xl font-bold text-ink">{stat.value}</p>
+              <p className="mt-0.5 text-xs font-bold text-accent">
                 {stat.label}
               </p>
               <p className="mt-0.5 text-xs text-ink-2">{stat.sub}</p>
@@ -129,7 +122,7 @@ export function HomePage() {
               className="rounded-2xl border border-line bg-white p-4"
             >
               <div className="flex items-start gap-3.5">
-                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-xs font-extrabold text-white">
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-xs font-bold text-white">
                   {item.step}
                 </span>
                 <div>
@@ -158,9 +151,9 @@ export function HomePage() {
           </PanelHeading>
           <Link
             to="/services"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-accent bg-accent/10 px-4 py-2.5 text-sm font-bold text-ink transition hover:bg-accent/15"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 px-4 py-2.5 text-sm font-semibold text-accent-ink transition hover:bg-accent/15"
           >
-            View All 10 Services →
+            View All 10 Services
           </Link>
         </div>
 
@@ -174,7 +167,7 @@ export function HomePage() {
                 {svc.code}
               </span>
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                <p className="text-[11px] font-semibold text-accent">
                   {svc.category}
                 </p>
                 <h3 className="text-base font-bold text-ink">{svc.title}</h3>
@@ -214,7 +207,7 @@ export function HomePage() {
               key={std.code}
               className="rounded-xl border border-line bg-white p-4"
             >
-              <p className="text-sm font-extrabold text-ink">{std.code}</p>
+              <p className="text-sm font-bold text-ink">{std.code}</p>
               <p className="mt-1 text-xs font-medium text-ink-2">{std.title}</p>
             </div>
           ))}
@@ -223,7 +216,7 @@ export function HomePage() {
           to="/standards"
           className="mt-5 inline-flex w-fit text-sm font-bold text-accent hover:text-accent-hover"
         >
-          Read the Full Standards &amp; Audit Readiness Guide →
+          Read the Full Standards &amp; Audit Readiness Guide
         </Link>
       </TabPanel>
 
@@ -271,16 +264,16 @@ export function HomePage() {
               className="group flex flex-col rounded-2xl border border-line bg-white p-5 transition hover:-translate-y-0.5 hover:border-accent"
             >
               <span
-                className={`inline-flex h-11 w-11 items-center justify-center rounded-xl text-xs font-extrabold ring-1 ${opt.markClass}`}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10 text-accent"
               >
-                {opt.mark}
+                <Icon name={opt.icon} className="h-[22px] w-[22px]" />
               </span>
               <h3 className="mt-3 text-base font-bold text-ink">{opt.label}</h3>
               <p className="mt-1.5 flex-1 text-xs leading-5 text-ink-2">
                 {opt.hint}
               </p>
               <span className="mt-3 text-xs font-bold text-accent">
-                Open Portal →
+                Open Portal
               </span>
             </Link>
           ))}
@@ -291,7 +284,7 @@ export function HomePage() {
             to="/portals"
             className="text-sm font-semibold text-accent hover:text-accent-hover"
           >
-            Learn How Each Portal Works &amp; View FAQs →
+            Learn How Each Portal Works &amp; View FAQs
           </Link>
         </div>
       </TabPanel>
@@ -300,10 +293,10 @@ export function HomePage() {
       <TabPanel id="get-started" active={tab} center>
         <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-6 rounded-3xl border border-line bg-surface-alt px-6 py-10 text-center lg:flex-row lg:px-10 lg:text-left">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-accent">
+            <p className="text-xs font-bold text-accent">
               Ready for Your Next Assessment?
             </p>
-            <h2 className="mt-1.5 text-2xl font-extrabold text-ink">
+            <h2 className="mt-1.5 text-2xl font-bold text-ink">
               Plan Your Laboratory&apos;s Annual Training or Internal Audit with
               QICTPL
               <span className="ml-2 inline-flex align-middle">
@@ -317,7 +310,7 @@ export function HomePage() {
           <div className="flex shrink-0 flex-wrap justify-center gap-3">
             <Link
               to="/contact"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
             >
               Contact Us
             </Link>
@@ -325,9 +318,9 @@ export function HomePage() {
               href={brandMapsUrl()}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-white px-5 py-2.5 text-sm font-bold text-ink transition hover:bg-accent/10"
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-line bg-white px-5 py-2.5 text-sm font-bold text-ink transition hover:bg-accent/10"
             >
-              Office Map ↗
+              Office Map
             </a>
           </div>
         </div>

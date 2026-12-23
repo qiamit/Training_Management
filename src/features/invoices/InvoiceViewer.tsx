@@ -5,6 +5,7 @@ import {
   renderInvoiceHtml,
   type InvoiceRenderFallback,
 } from "@/lib/invoices/invoice-html";
+import { Icon } from "@/components/icon";
 
 /**
  * Printable A4 invoice. The invoice is a standalone HTML document shown in an
@@ -63,11 +64,11 @@ export function InvoiceViewer({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line text-2xl leading-none text-ink-2 hover:bg-slate-50"
+              className="modal-close"
               title="Close"
               aria-label="Close"
             >
-              ×
+              <Icon name="close" />
             </button>
           </div>
         </div>

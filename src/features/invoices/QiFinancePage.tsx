@@ -16,6 +16,8 @@ import {
 } from "@/lib/invoices/training-payment-invoice";
 import { InvoiceViewer } from "./InvoiceViewer";
 import { TaxSummary } from "./TaxSummary";
+import { Icon } from "@/components/icon";
+import { formatDate } from "@/lib/format-date";
 
 type InvoiceRow = Invoice & { buyer_name: string };
 
@@ -38,7 +40,7 @@ function statusPillClass(status: string) {
 
 function invoiceDate(inv: Invoice) {
   const d = new Date(inv.issued_at ?? inv.created_at);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-IN");
+  return Number.isNaN(d.getTime()) ? "—" : formatDate(d);
 }
 
 export function QiFinancePage() {
@@ -355,7 +357,7 @@ export function QiFinancePage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-ink-2">
+              <thead className="bg-slate-50 text-xs text-ink-2">
                 <tr>
                   <th className="border border-line px-3 py-2.5 text-left">Invoice No.</th>
                   <th className="border border-line px-3 py-2.5 text-left">Date</th>
@@ -383,7 +385,7 @@ export function QiFinancePage() {
                           {inv.invoice_number}
                         </span>
                         {!snapshot ? (
-                          <span className="ml-1.5 rounded border border-line px-1 text-[10px] font-semibold uppercase text-ink-2">
+                          <span className="ml-1.5 rounded border border-line px-1 text-[10px] font-semibold text-ink-2">
                             Legacy
                           </span>
                         ) : null}
@@ -498,12 +500,12 @@ export function QiFinancePage() {
               <button
                 type="button"
                 disabled={createBusy}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-ink-2 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setShowCreate(false)}
                 title="Close"
                 aria-label="Close"
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
 

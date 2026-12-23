@@ -103,7 +103,7 @@ export function PageShell({
   return (
     <div className="[@media(min-width:1024px)_and_(min-height:700px)]:flex [@media(min-width:1024px)_and_(min-height:700px)]:min-h-0 [@media(min-width:1024px)_and_(min-height:700px)]:flex-1 [@media(min-width:1024px)_and_(min-height:700px)]:flex-col">
       <div
-        className={`border-b border-line bg-white bg-gradient-to-b from-surface-alt to-white [@media(min-width:1024px)_and_(min-height:700px)]:bg-none ${
+        className={`border-b border-line bg-white ${
           title ? "" : "hidden [@media(min-width:1024px)_and_(min-height:700px)]:block"
         }`}
       >
@@ -115,11 +115,11 @@ export function PageShell({
           {title ? (
             <div className="min-w-0">
               {eyebrow ? (
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-accent">
+                <p className="text-[13px] font-semibold text-ink-2">
                   {eyebrow}
                 </p>
               ) : null}
-              <h1 className="mt-1.5 text-3xl font-extrabold leading-tight tracking-tight text-ink [@media(min-width:1024px)_and_(min-height:700px)]:mt-0.5 [@media(min-width:1024px)_and_(min-height:700px)]:text-2xl">
+              <h1 className="mt-1.5 text-3xl font-bold leading-tight tracking-tight text-ink [@media(min-width:1024px)_and_(min-height:700px)]:mt-0.5 [@media(min-width:1024px)_and_(min-height:700px)]:text-2xl">
                 {title}
                 {hint ? (
                   <span className="ml-2 inline-flex align-middle">
@@ -231,7 +231,7 @@ export function Pager({
         onClick={() => onPage(page - 1)}
         className={buttonClass}
       >
-        ← Prev
+        Previous
       </button>
       <button
         type="button"
@@ -239,7 +239,7 @@ export function Pager({
         onClick={() => onPage(page + 1)}
         className={buttonClass}
       >
-        Next →
+        Next
       </button>
     </nav>
   );
@@ -264,10 +264,10 @@ export function PanelHeading({
 }) {
   return (
     <div className={className}>
-      <p className="text-xs font-bold uppercase tracking-[0.16em] text-accent">
+      <p className="text-[13px] font-semibold text-ink-2">
         {eyebrow}
       </p>
-      <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-ink">
+      <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-ink">
         {title}
         {children ? (
           <span className="ml-2 inline-flex align-middle">

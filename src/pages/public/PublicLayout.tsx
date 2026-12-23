@@ -1,3 +1,4 @@
+import { Icon } from "@/components/icon";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
@@ -91,14 +92,14 @@ export function PublicLayout() {
       </div>
 
       {/* Main Sticky Header */}
-      <header className="sticky top-0 z-40 border-b border-line bg-white/95 shadow-card backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-line bg-bar backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8 lg:py-2.5">
           <Link to="/" className="group flex min-w-0 items-center gap-3">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-[#42a1ff] text-sm font-extrabold tracking-wide text-white ring-1 ring-accent/30 shadow-md">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-sm font-bold tracking-wide text-white">
               {BRAND.initials}
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-bold leading-tight tracking-tight text-ink sm:text-base lg:text-lg">
+              <span className="block text-sm font-bold leading-tight tracking-tight text-ink sm:text-base lg:text-lg">
                 {BRAND.shortName}
               </span>
               <span className="hidden truncate text-[11px] font-medium text-ink-2 sm:block">
@@ -120,8 +121,8 @@ export function PublicLayout() {
                 className={({ isActive }) =>
                   `rounded-lg px-3 py-2 text-sm font-semibold transition ${
                     isActive
-                      ? "bg-accent/10 text-ink ring-1 ring-accent/30"
-                      : "text-ink-2 hover:bg-white/[0.05] hover:text-accent"
+                      ? "bg-black/5 text-ink"
+                      : "text-ink-2 hover:bg-black/5 hover:text-accent"
                   }`
                 }
               >
@@ -138,7 +139,7 @@ export function PublicLayout() {
                 aria-expanded={loginOpen}
                 aria-haspopup="menu"
                 onClick={() => setLoginOpen((open) => !open)}
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-accent px-3.5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex min-h-10 items-center gap-2 rounded-full bg-accent px-3.5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 Portal Login
                 <svg
@@ -160,7 +161,7 @@ export function PublicLayout() {
                   role="menu"
                   className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-line bg-white shadow-2xl shadow-black/10"
                 >
-                  <p className="border-b border-line px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+                  <p className="border-b border-line px-4 py-2.5 text-[11px] font-semibold text-accent">
                     Choose Portal
                   </p>
                   {LOGIN_OPTIONS.map((option) => (
@@ -169,13 +170,13 @@ export function PublicLayout() {
                       role="menuitem"
                       to={`/login/${option.role}`}
                       onClick={() => setLoginOpen(false)}
-                      className="flex items-center gap-3 border-b border-white/[0.05] px-4 py-3.5 transition last:border-b-0 hover:bg-white/[0.05]"
+                      className="flex items-center gap-3 border-b border-line px-4 py-3.5 transition last:border-b-0 hover:bg-black/5"
                     >
                       <span
-                        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold tracking-wide ring-1 ${option.markClass}`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"
                         aria-hidden="true"
                       >
-                        {option.mark}
+                        <Icon name={option.icon} className="h-[22px] w-[22px]" />
                       </span>
                       <span className="min-w-0">
                         <span className="block text-sm font-semibold text-ink">
@@ -196,7 +197,7 @@ export function PublicLayout() {
               aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
               aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen((open) => !open)}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-white/[0.05] text-ink transition hover:bg-black/5 lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-black/5 text-ink transition hover:bg-black/5 lg:hidden"
             >
               {mobileMenuOpen ? (
                 <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
@@ -227,8 +228,8 @@ export function PublicLayout() {
                   className={({ isActive }) =>
                     `rounded-lg px-3.5 py-2.5 text-sm font-semibold transition ${
                       isActive
-                        ? "bg-accent/10 text-ink ring-1 ring-accent/30"
-                        : "text-ink-2 hover:bg-white/[0.05] hover:text-accent"
+                        ? "bg-black/5 text-ink"
+                        : "text-ink-2 hover:bg-black/5 hover:text-accent"
                     }`
                   }
                 >
@@ -270,7 +271,7 @@ export function PublicLayout() {
               rel="noreferrer"
               className="transition hover:text-accent"
             >
-              Map ↗
+              Map
             </a>
           </nav>
           <p className="flex shrink-0 items-center gap-4 text-ink-2">
@@ -295,7 +296,7 @@ export function PublicLayout() {
         <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <div className="space-y-3">
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-xs font-extrabold text-ink ring-1 ring-accent/30">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-xs font-bold text-white">
                 {BRAND.initials}
               </span>
               <span className="text-sm font-bold text-ink">
@@ -313,7 +314,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-accent">
+            <h3 className="text-xs font-bold text-accent">
               Website
             </h3>
             <ul className="mt-3 space-y-2 text-sm">
@@ -331,7 +332,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-accent">
+            <h3 className="text-xs font-bold text-accent">
               Portal Access
             </h3>
             <ul className="mt-3 space-y-2 text-sm">
@@ -349,7 +350,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-accent">
+            <h3 className="text-xs font-bold text-accent">
               Registered Office
             </h3>
             <div className="mt-3 space-y-1 text-xs leading-6">
@@ -384,7 +385,7 @@ export function PublicLayout() {
                   rel="noreferrer"
                   className="text-accent hover:text-accent"
                 >
-                  Google Maps →
+                  Google Maps
                 </a>
                 <a
                   href={brandWhatsAppUrl(
@@ -395,7 +396,7 @@ export function PublicLayout() {
                   rel="noreferrer"
                   className="text-emerald-700 hover:text-emerald-700"
                 >
-                  WhatsApp →
+                  WhatsApp
                 </a>
               </div>
             </div>
