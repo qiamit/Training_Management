@@ -107,3 +107,25 @@ export const assistant = onRequest(aiOpts, handleAssistant);
 import { handleStudyMaterial } from "./handlers/studyMaterial";
 
 export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);
+
+// Every morning: reminders for trainings, open payments and unfinished tests.
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { readDeliveryConfig } from "./lib/messageDelivery";
+import { runReminders } from "./handlers/sendReminders";
+
+export const sendReminders = onSchedule(
+  {
+    region: "us-central1",
+    schedule: "0 9 * * *",
+    timeZone: "Asia/Kolkata",
+    timeoutSeconds: 300,
+    memory: "512MiB",
+    maxInstances: 1,
+    // A failed run is tried again; reminders already sent are not repeated.
+    retryCount: 3,
+    secrets: messageDeliverySecrets,
+  },
+  async () => {
+    await runReminders(new Date(), readDeliveryConfig().email);
+  },
+);

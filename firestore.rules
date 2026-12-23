@@ -191,7 +191,8 @@ rules_version = '2';
 // Document ID: org_id
 // Fields:
 //   - org_id (immutable), ai_enabled, ai_provider, ai_model, ai_api_key (MUST be null/empty),
-//     ai_system_prompt, letterhead_*, bank_*, theme_*, meeting_*, created_at (immutable), updated_at
+//     ai_system_prompt, letterhead_*, bank_*, theme_*, meeting_*,
+//     reminders_enabled (reminders are sent only when true), created_at (immutable), updated_at
 //
 // Collection: company_ai_providers
 // Document ID: docId (UUID) — super_admin only (contains API keys)
@@ -204,6 +205,10 @@ rules_version = '2';
 // Fields:
 //   - id (immutable), org_id (immutable), skill_name, skill_key, description,
 //     skill_prompt, is_active, created_at (immutable), updated_at
+//
+// Collection: reminder_log (server only: no rule, so the default deny applies)
+// Document ID: the reminder's key; its existence stops the same reminder going twice
+// Fields: id, user_id, kind, training_request_id, email, created_at
 //
 // Collection: enquiries
 // Document ID: enquiryId (UUID)
@@ -1099,6 +1104,7 @@ service cloud.firestore {
           'meeting_default_platform', 'meeting_mute_on_entry', 'meeting_waiting_room',
           'meeting_allow_screen_share', 'meeting_allow_chat',
           'meeting_recording_enabled', 'meeting_ai_summary_enabled',
+          'reminders_enabled',
           'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['org_id', 'created_at'])
