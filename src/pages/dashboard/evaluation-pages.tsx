@@ -1873,6 +1873,10 @@ export function QiEvaluationPage() {
       .replaceAll('"', "&quot;");
   }
 
+  function notPassedMessage(row: EvalRow) {
+    return `${row.trainee_name} did not pass the assessment, so no certificate can be issued.`;
+  }
+
   async function generateCertificate(row: EvalRow) {
     if (!certificatesGroup) return;
     setError(null);
@@ -1881,6 +1885,10 @@ export function QiEvaluationPage() {
       setError(
         `Evaluate ${row.trainee_name} first — a certificate is issued only after evaluation.`,
       );
+      return;
+    }
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
       return;
     }
     setCertBusyId(row.id);
@@ -2087,6 +2095,11 @@ export function QiEvaluationPage() {
     const cert = certificatesByUser[row.user_id];
     if (!cert) {
       setError("Generate the certificate first.");
+      return;
+    }
+    // The result may have changed to Fail after the certificate was generated.
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
       return;
     }
     setError(null);
@@ -2576,6 +2589,8 @@ export function QiEvaluationPage() {
                   ).map((row) => {
                     const cert = certificatesByUser[row.user_id];
                     const busy = certBusyId === row.id;
+                    const failed =
+                      row.status === "evaluated" && row.passed === false;
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/80">
                         <td className="border border-slate-200 px-3 py-2.5 !text-left">
@@ -2599,7 +2614,7 @@ export function QiEvaluationPage() {
                           </div>
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
-                          {cert ? (
+                          {cert && !(failed && cert.held) ? (
                             <div>
                               {cert.held ? (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
@@ -2614,6 +2629,10 @@ export function QiEvaluationPage() {
                                 {formatDate(cert.issued_at)}
                               </div>
                             </div>
+                          ) : failed ? (
+                            <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                              Not Passed
+                            </span>
                           ) : (
                             <span className="text-xs text-slate-400">
                               Not generated
@@ -2623,7 +2642,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void generateCertificate(row)}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
@@ -2647,7 +2667,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy || !cert}
+                            disabled={busy || !cert || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void sendCertificate(row)}
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                           >
