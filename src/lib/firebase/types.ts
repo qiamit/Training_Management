@@ -574,6 +574,8 @@ export type AppNotification = {
   title: string;
   body: string;
   kind: string;
+  /** Page to open (/dashboard/...) or an outside address such as a meeting. */
+  link?: string | null;
   metadata: Record<string, unknown>;
   read_at: string | null;
   created_at: string;

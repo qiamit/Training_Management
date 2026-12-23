@@ -1767,10 +1767,12 @@ service cloud.firestore {
     }
 
     // App notifications (no arbitrary cross-user spoofing; recipients can only update read_at)
+    // Everyone sees their own notifications. Trainers may send them (question
+    // papers, certificates) but not read other people's: some hold amounts.
     match /app_notifications/{notifId} {
       allow read: if isSignedIn() && (
         isOwner(resource.data.user_id)
-        || isQiStaff()
+        || isQiOffice()
       );
       allow create: if isValidAppNotification(request.resource.data, notifId) && (
         isQiStaff()
@@ -1780,13 +1782,13 @@ service cloud.firestore {
       allow update: if isValidAppNotification(request.resource.data, notifId)
         && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at'])
         && (
-          isQiStaff()
+          isQiOffice()
           || (
             isOwner(resource.data.user_id)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at', 'updated_at'])
           )
         );
-      allow delete: if isOwner(resource.data.user_id) || isQiStaff();
+      allow delete: if isOwner(resource.data.user_id) || isQiOffice();
     }
 
     // Website enquiries hold visitors' contact details: only super admins and

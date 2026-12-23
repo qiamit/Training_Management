@@ -107,3 +107,11 @@ export const assistant = onRequest(aiOpts, handleAssistant);
 import { handleStudyMaterial } from "./handlers/studyMaterial";
 
 export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);
+
+// Database changes that people hear about in their notification bell.
+export {
+  notifyEvaluation,
+  notifyNewEnquiry,
+  notifyPayment,
+  notifyTrainingRequest,
+} from "./handlers/notificationEvents";
