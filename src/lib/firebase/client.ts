@@ -8,10 +8,12 @@ import {
   limit as firestoreLimit,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  type DocumentReference,
   type QueryConstraint,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -107,6 +109,30 @@ function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
     }
   }
   return out;
+}
+
+/**
+ * Adds a document unless someone else just did, and returns the stored one.
+ * A transaction, because a plain write that the server refuses leaves this
+ * browser believing the document does not exist.
+ */
+async function addIfMissing(
+  target: DocumentReference,
+  data: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  try {
+    return await runTransaction(firestore, async (tx) => {
+      const snap = await tx.get(target);
+      if (snap.exists()) return { id: snap.id, ...snap.data() };
+      tx.set(target, data);
+      return data;
+    });
+  } catch (err) {
+    // Added between the look and the write: the rules refuse the overwrite.
+    const snap = await getDoc(target).catch(() => null);
+    if (!snap?.exists()) throw err;
+    return { id: snap.id, ...snap.data() };
+  }
 }
 
 function primaryKeyField(table: string): string {
@@ -760,18 +786,11 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
             const docData = applyInsertDefaults(this.table, raw);
             const docId = String(docData[pk]);
             const target = doc(firestore, this.table, docId);
-            try {
-              await setDoc(target, docData);
-            } catch (err) {
-              // Someone else added the same row since it was looked up: the
-              // rules refuse to overwrite it, and it is a duplicate to ignore.
-              const added = this.upsertOptions?.ignoreDuplicates
-                ? await getDoc(target).catch(() => null)
-                : null;
-              if (!added?.exists()) throw err;
-              upserted.push({ [pk]: added.id, ...added.data() });
+            if (this.upsertOptions?.ignoreDuplicates) {
+              upserted.push(await addIfMissing(target, docData));
               continue;
             }
+            await setDoc(target, docData);
             upserted.push(docData);
           }
         }
