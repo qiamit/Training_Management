@@ -189,6 +189,13 @@ rules_version = '2';
 //   - id (immutable), org_id (immutable), skill_name, skill_key, description,
 //     skill_prompt, is_active, created_at (immutable), updated_at
 //
+// Collection: enquiries
+// Document ID: enquiryId (UUID)
+// Fields:
+//   - id, name, organization, phone, email, service, standard, delivery_mode,
+//     message, created_at (all immutable; written only by the submitEnquiry function),
+//     status ('new'|'contacted'|'closed'), handled_by, updated_at
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -249,6 +256,12 @@ service cloud.firestore {
     function isQiStaff() {
       return isActiveApproved()
         && myProfile().role in ['super_admin', 'trainer', 'employee'];
+    }
+
+    // QI staff who run the office: everyone in isQiStaff() except trainers.
+    function isQiOffice() {
+      return isActiveApproved()
+        && myProfile().role in ['super_admin', 'employee'];
     }
 
     function isOrgAdmin() {
@@ -1673,6 +1686,21 @@ service cloud.firestore {
           )
         );
       allow delete: if isOwner(resource.data.user_id) || isQiStaff();
+    }
+
+    // Website enquiries hold visitors' contact details: only super admins and
+    // QI employees read them (not trainers). The submitEnquiry Cloud Function
+    // creates them; the app may only record how one was handled.
+    match /enquiries/{enquiryId} {
+      allow read: if isQiOffice();
+      allow create: if false;
+      allow update: if isQiOffice()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'handled_by', 'updated_at'])
+        && request.resource.data.status in ['new', 'contacted', 'closed']
+        && request.resource.data.handled_by == request.auth.uid
+        && isValidDateOrTimestamp(request.resource.data.updated_at);
+      allow delete: if isSuperAdmin();
     }
 
     // Company settings (readable by authenticated users for bank details & letterhead; ai_api_key forbidden here)
