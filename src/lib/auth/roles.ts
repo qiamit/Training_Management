@@ -85,6 +85,11 @@ const qualityInternationalNav: DashboardNavItem[] = [
     icon: "inbox",
   },
   {
+    label: "Website Enquiries",
+    href: "/dashboard/quality-international/enquiries",
+    icon: "globe",
+  },
+  {
     label: "Assign Programmes",
     href: "/dashboard/quality-international/assign-programmes",
     icon: "calendar",
@@ -153,6 +158,7 @@ const qiTrainerNav: DashboardNavItem[] = [
 const QI_TRAINER_BLOCKED_PATHS = [
   "/dashboard/quality-international/training-programmes",
   "/dashboard/quality-international/training-requests",
+  "/dashboard/quality-international/enquiries",
   "/dashboard/quality-international/organizations",
   "/dashboard/quality-international/individuals",
   "/dashboard/quality-international/finance",

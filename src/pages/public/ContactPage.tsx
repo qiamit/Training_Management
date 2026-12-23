@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { InfoHint } from "@/components/info-hint";
 import {
   BRAND,
@@ -7,6 +7,7 @@ import {
   brandPhoneTel,
   brandWhatsAppUrl,
 } from "@/lib/brand";
+import { firebaseClient } from "@/lib/firebase/client";
 import { PageShell, TabPanel } from "./PageTabs";
 import { usePageTab } from "./page-tabs-hooks";
 import { SERVICES_LIST, STANDARDS_LIST } from "./site-data";
@@ -21,6 +22,15 @@ const FIELD_CLASS =
   "w-full rounded-xl border border-line bg-surface-alt px-3.5 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none";
 const LABEL_CLASS = "mb-1 block text-xs font-semibold text-ink-2";
 
+/** Random UUID; crypto.randomUUID is missing in older phone browsers. */
+function newEnquiryId() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function ContactPage() {
   const [tab, setTab] = usePageTab(CONTACT_TABS);
   const [name, setName] = useState("");
@@ -31,7 +41,12 @@ export function ContactPage() {
   const [standard, setStandard] = useState(STANDARDS_LIST[0].code);
   const [deliveryMode, setDeliveryMode] = useState("Online / Live Virtual");
   const [message, setMessage] = useState("");
-  const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">(
+    "idle",
+  );
+  const attempt = useRef<{ content: string; id: string; saved: boolean } | null>(
+    null,
+  );
 
   function buildEnquiryBody() {
     return [
@@ -50,21 +65,58 @@ export function ContactPage() {
     ].join("\n");
   }
 
-  function onEmailSubmit(e: FormEvent) {
-    e.preventDefault();
-    const subject = `QICTPL Enquiry: ${service} (${standard})`;
-    const body = buildEnquiryBody();
-    window.location.href = `mailto:${BRAND.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    setSubmittedNotice(
-      `Your email app has been opened addressed to ${BRAND.email}. You can also send this enquiry directly on WhatsApp below.`,
-    );
+  /** Saves the enquiry for QI staff; repeating it unchanged saves nothing new. */
+  async function saveEnquiry() {
+    const values = {
+      name,
+      organization,
+      phone,
+      email,
+      service,
+      standard,
+      delivery_mode: deliveryMode,
+      message,
+    };
+    const content = JSON.stringify(values);
+    if (attempt.current?.content !== content) {
+      attempt.current = { content, id: newEnquiryId(), saved: false };
+    }
+    const current = attempt.current;
+    if (!current.saved) {
+      setStatus("saving");
+      // keepalive: the save still completes if WhatsApp takes over the screen.
+      const { error } = await firebaseClient.functions.invoke("submitEnquiry", {
+        body: { id: current.id, ...values },
+        keepalive: true,
+      });
+      if (error) {
+        setStatus("failed");
+        return;
+      }
+      current.saved = true;
+    }
+    setStatus("saved");
   }
 
-  function onWhatsAppSend() {
-    const url = brandWhatsAppUrl(BRAND.phones[0], buildEnquiryBody());
-    window.open(url, "_blank", "noopener,noreferrer");
-    setSubmittedNotice("Opened WhatsApp with your pre-filled enquiry.");
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void saveEnquiry();
   }
+
+  function onWhatsAppSend(e: MouseEvent<HTMLButtonElement>) {
+    if (!e.currentTarget.form?.reportValidity()) return;
+    // Open first: browsers block a window opened after waiting for the save.
+    window.open(
+      brandWhatsAppUrl(BRAND.phones[0], buildEnquiryBody()),
+      "_blank",
+      "noopener,noreferrer",
+    );
+    if (status !== "saving") void saveEnquiry();
+  }
+
+  const emailHref = `mailto:${BRAND.email}?subject=${encodeURIComponent(
+    `QICTPL Enquiry: ${service} (${standard})`,
+  )}&body=${encodeURIComponent(buildEnquiryBody())}`;
 
   return (
     <PageShell
@@ -88,13 +140,13 @@ export function ContactPage() {
               Training or Internal Audit Enquiry
             </h2>
             <InfoHint label="About the enquiry form">
-              Share your requirements below and send directly via Email or
-              WhatsApp for a fast response from our team.
+              Share your requirements and submit: the enquiry reaches our team
+              straight away. You can also send the same details on WhatsApp.
             </InfoHint>
           </div>
 
           <form
-            onSubmit={onEmailSubmit}
+            onSubmit={onSubmit}
             className="mt-4 grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4"
           >
             <label className="block text-sm">
@@ -103,6 +155,7 @@ export function ContactPage() {
                 type="text"
                 required
                 value={name}
+                maxLength={200}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Full name"
                 className={FIELD_CLASS}
@@ -114,6 +167,7 @@ export function ContactPage() {
               <input
                 type="text"
                 value={organization}
+                maxLength={255}
                 onChange={(e) => setOrganization(e.target.value)}
                 placeholder="Lab or company name"
                 className={FIELD_CLASS}
@@ -126,6 +180,7 @@ export function ContactPage() {
                 type="tel"
                 required
                 value={phone}
+                maxLength={40}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+91 98XXXXXXXX"
                 className={FIELD_CLASS}
@@ -138,6 +193,7 @@ export function ContactPage() {
                 type="email"
                 required
                 value={email}
+                maxLength={255}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@laboratory.com"
                 className={FIELD_CLASS}
@@ -195,6 +251,7 @@ export function ContactPage() {
               <textarea
                 rows={3}
                 value={message}
+                maxLength={5000}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Tell us about your team size, lab scope, or target audit dates…"
                 className={`${FIELD_CLASS} resize-none`}
@@ -204,9 +261,10 @@ export function ContactPage() {
             <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
               <button
                 type="submit"
-                className="inline-flex min-h-10 items-center justify-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
+                disabled={status === "saving"}
+                className="disabled:opacity-60 inline-flex min-h-10 items-center justify-center rounded-full bg-accent px-5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover"
               >
-                Send via Email
+                {status === "saving" ? "Submitting…" : "Submit Enquiry"}
               </button>
               <button
                 type="button"
@@ -215,12 +273,26 @@ export function ContactPage() {
               >
                 Send on WhatsApp
               </button>
-              {submittedNotice ? (
+              {status === "saved" ? (
                 <p
                   role="status"
                   className="min-w-0 flex-1 basis-64 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700"
                 >
-                  {submittedNotice}
+                  Thank you. Your enquiry has reached our team and we will
+                  contact you soon.
+                </p>
+              ) : null}
+              {status === "failed" ? (
+                <p
+                  role="alert"
+                  className="min-w-0 flex-1 basis-64 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                >
+                  Your enquiry could not be submitted. Please try again, or send
+                  it on WhatsApp or{" "}
+                  <a href={emailHref} className="font-semibold underline">
+                    by email
+                  </a>
+                  .
                 </p>
               ) : null}
             </div>

@@ -994,7 +994,7 @@ const FUNCTION_NAME_MAP: Record<string, string> = {
 export const functionsClient = {
   async invoke<T = unknown>(
     functionName: string,
-    options?: { body?: unknown },
+    options?: { body?: unknown; keepalive?: boolean },
   ): Promise<{ data: T | null; error: DbError | null }> {
     try {
       const user = firebaseAuth.currentUser;
@@ -1009,6 +1009,7 @@ export const functionsClient = {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(options?.body ?? {}),
+        keepalive: options?.keepalive,
       });
 
       const text = await res.text();

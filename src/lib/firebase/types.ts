@@ -523,6 +523,25 @@ export type CompanyAiSkill = {
   updated_at: string;
 };
 
+export type EnquiryStatus = "new" | "contacted" | "closed";
+
+/** An enquiry sent from the website's Contact page. */
+export type Enquiry = {
+  id: string;
+  name: string;
+  organization: string | null;
+  phone: string;
+  email: string;
+  service: string | null;
+  standard: string | null;
+  delivery_mode: string | null;
+  message: string | null;
+  status: EnquiryStatus;
+  handled_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AppNotification = {
   id: string;
   user_id: string;
