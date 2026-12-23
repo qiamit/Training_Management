@@ -7,13 +7,25 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { BrandLockup } from "@/components/brand-mark";
+import { Icon } from "@/components/icon";
 import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
+import {
+  TRAINING_PARAM,
+  forgetTraining,
+  landingPathForRole,
+  portalTakesTraining,
+  recallTraining,
+  rememberTraining,
+  roleTakesTraining,
+  useTrainingLookup,
+  withTraining,
+} from "@/features/join-training/chosen-training";
 import { BRAND } from "@/lib/brand";
+import { formatDate } from "@/lib/format-date";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import {
   LOGIN_ROLES,
-  dashboardPathForRole,
   roleConfigMap,
   type LoginRole,
   type SignupField,
@@ -65,7 +77,7 @@ function authErrorMessage(message: string): string {
 
 export function LoginPage() {
   const { role: roleParam } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const {
     signIn,
@@ -103,6 +115,39 @@ export function LoginPage() {
   const [companyName, setCompanyName] = useState<string>(BRAND.shortName);
   const [contactEmail, setContactEmail] = useState<string | null>(BRAND.email);
   const isTrainerPortal = portal === "trainer";
+
+  // Training picked on the website, kept through signup and sign-in.
+  const [recalledRef, setRecalledRef] = useState(recallTraining);
+  const trainingParam = searchParams.get(TRAINING_PARAM);
+  const trainingRef =
+    portalTakesTraining(portal) && !inviteToken
+      ? trainingParam || recalledRef
+      : null;
+  const trainingLookup = useTrainingLookup(trainingRef);
+  const chosenTraining =
+    trainingLookup?.status === "found" ? trainingLookup.training : null;
+  const signedInRole = session ? profile?.role : undefined;
+
+  useEffect(() => {
+    if (signedInRole && !roleTakesTraining(signedInRole)) {
+      forgetTraining();
+    } else if (trainingRef && trainingParam) {
+      rememberTraining(trainingRef);
+    }
+  }, [signedInRole, trainingParam, trainingRef]);
+
+  function removeChosenTraining() {
+    forgetTraining();
+    setRecalledRef(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(TRAINING_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   const [resettingPassword, setResettingPassword] = useState(false);
 
@@ -175,7 +220,7 @@ export function LoginPage() {
         activePortal === "organization" &&
         profile.role === "org_employee")
     ) {
-      return <Navigate to={dashboardPathForRole(profile.role)} replace />;
+      return <Navigate to={landingPathForRole(profile.role, trainingRef)} replace />;
     }
   }
 
@@ -192,6 +237,10 @@ export function LoginPage() {
     }
   }
 
+  const continuePath = trainingRef
+    ? withTraining(`/login/${activePortal}`, trainingRef)
+    : undefined;
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -200,7 +249,11 @@ export function LoginPage() {
 
     try {
       if (mode === "login") {
-        const result = await signIn(form.email ?? "", form.password ?? "");
+        const result = await signIn(
+          form.email ?? "",
+          form.password ?? "",
+          continuePath,
+        );
         if (result.error) {
           setError(authErrorMessage(result.error));
           return;
@@ -249,7 +302,7 @@ export function LoginPage() {
           return;
         }
 
-        navigate(dashboardPathForRole(p.role));
+        navigate(landingPathForRole(p.role, trainingRef));
       } else {
         const payload: Record<string, string> = {
           ...form,
@@ -270,7 +323,7 @@ export function LoginPage() {
 
         const signupPortal: LoginRole = activePortal;
 
-        const result = await signUp(signupPortal, payload);
+        const result = await signUp(signupPortal, payload, continuePath);
         if (result.error) {
           setError(authErrorMessage(result.error));
           return;
@@ -285,7 +338,7 @@ export function LoginPage() {
               .eq("id", user.uid)
               .maybeSingle();
             if (p) {
-              navigate(dashboardPathForRole(p.role));
+              navigate(landingPathForRole(p.role, trainingRef));
               return;
             }
           }
@@ -458,6 +511,36 @@ export function LoginPage() {
                 </button>
               </div>
             )}
+            {chosenTraining ? (
+              <div className="mb-5 flex items-start justify-between gap-3 rounded-xl bg-accent/10 px-3.5 py-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-ink-2">
+                    Your Chosen Training
+                    <InfoHint label="About your chosen training">
+                      After you sign in, the request form opens with this
+                      training already filled in.
+                    </InfoHint>
+                  </p>
+                  <p className="mt-0.5 text-sm font-semibold text-ink">
+                    {chosenTraining.title}
+                  </p>
+                  {chosenTraining.date ? (
+                    <p className="mt-0.5 text-xs text-ink-2">
+                      {formatDate(chosenTraining.date)}
+                    </p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={removeChosenTraining}
+                  className="icon-button shrink-0"
+                  title="Remove"
+                  aria-label="Remove chosen training"
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            ) : null}
             <form
               onSubmit={onSubmit}
               className={`grid gap-4 ${
