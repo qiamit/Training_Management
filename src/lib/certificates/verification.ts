@@ -1,8 +1,8 @@
 import { FirebaseError } from "firebase/app";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import qrcode from "qrcode-generator";
 import { BRAND } from "@/lib/brand";
 import { firestore } from "@/lib/firebase/client";
+import { qrPath } from "@/lib/qr";
 
 /**
  * What the public check page shows for one certificate: only details already
@@ -36,18 +36,7 @@ export function certificateVerifyUrl(certificateId: string) {
 
 /** QR code as an inline SVG, so the certificate needs no outside service. */
 export function qrCodeSvg(text: string) {
-  const qr = qrcode(0, "M");
-  qr.addData(text);
-  qr.make();
-  const count = qr.getModuleCount();
-  const quiet = 4;
-  const size = count + quiet * 2;
-  let path = "";
-  for (let row = 0; row < count; row += 1) {
-    for (let col = 0; col < count; col += 1) {
-      if (qr.isDark(row, col)) path += `M${col + quiet} ${row + quiet}h1v1h-1z`;
-    }
-  }
+  const { size, path } = qrPath(text, "M");
   return `<svg viewBox="0 0 ${size} ${size}" width="112" height="112" shape-rendering="crispEdges" role="img" aria-label="QR code to verify this certificate"><rect width="${size}" height="${size}" fill="#ffffff"/><path d="${path}" fill="#0f172a"/></svg>`;
 }
 

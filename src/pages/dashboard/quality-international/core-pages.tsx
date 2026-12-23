@@ -1922,6 +1922,62 @@ export function QiAssignProgrammesPage() {
     await load();
   }
 
+  /**
+   * A course from the website that is not in the catalogue arrives without a
+   * programme. Invitations, tests and study material all need one.
+   */
+  async function setRequestProgramme(
+    row: ApprovedRequestRow,
+    programmeId: string,
+  ) {
+    if (!programmeId) return;
+    setError(null);
+    setMessage(null);
+    setRowBusyId(row.id);
+    try {
+      const { data: evaluations, error: evalErr } = await firebaseClient
+        .from("trainee_evaluations")
+        .select("id, programme_id")
+        .eq("training_request_id", row.id);
+      const results = evalErr
+        ? [{ error: evalErr }]
+        : await Promise.all(
+            ((evaluations ?? []) as Array<{
+              id: string;
+              programme_id: string | null;
+            }>)
+              .filter((e) => !e.programme_id)
+              .map((e) =>
+                firebaseClient
+                  .from("trainee_evaluations")
+                  .update({ programme_id: programmeId })
+                  .eq("id", e.id),
+              ),
+          );
+      // The request goes last: until it is saved the list still offers the
+      // choice, so a failure here can simply be tried again.
+      const failed =
+        results.find((r) => r.error)?.error ??
+        (
+          await firebaseClient
+            .from("training_requests")
+            .update({
+              programme_id: programmeId,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", row.id)
+        ).error;
+      if (failed) {
+        setError(failed.message);
+        return;
+      }
+      setMessage("Programme linked to this training.");
+      await load();
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
   async function openInviteModal(row: ApprovedRequestRow) {
     setError(null);
     setMessage(null);
@@ -3216,6 +3272,33 @@ export function QiAssignProgrammesPage() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-left font-medium text-slate-900">
                         {row.programme_title}
+                        {!row.programme_id && !isTrainerView ? (
+                          <div className="mt-1.5 flex items-center gap-1.5">
+                            <select
+                              disabled={busy}
+                              value=""
+                              onChange={(e) =>
+                                void setRequestProgramme(row, e.target.value)
+                              }
+                              aria-label={`Programme for ${row.programme_title}`}
+                              className="max-w-[200px] rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-800"
+                            >
+                              <option value="">Choose Programme</option>
+                              {programmes.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.title}
+                                </option>
+                              ))}
+                            </select>
+                            <InfoHint label="About choosing a programme">
+                              This course was requested by name and is not
+                              linked to your catalogue. Choose the programme it
+                              belongs to; invitations, tests and study material
+                              need it. If it is not listed, add it in Training
+                              Programmes first.
+                            </InfoHint>
+                          </div>
+                        ) : null}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <div className="inline-flex items-center justify-center gap-2">

@@ -104,7 +104,10 @@ service firebase.storage {
     match /payment-proofs/{userId}/{fileName} {
       allow read: if isQiStaff();
       allow get: if isSignedIn() && request.auth.uid == userId;
+      // Storage also treats replacing a file's contents as "create", so an
+      // existing file has to be refused here.
       allow create: if isSignedIn()
+        && resource == null
         && request.auth.uid == userId
         && request.resource != null
         && request.resource.size <= 5 * 1024 * 1024

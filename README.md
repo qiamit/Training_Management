@@ -133,7 +133,8 @@ src/
   pages/             Landing, login, dashboards
   components/        Shell + brand
 functions/
-  src/               12 Firebase Cloud Functions v2 (Node.js 22 + TypeScript + firebase-admin)
+  src/               Firebase Cloud Functions v2 (Node.js 22 + TypeScript + firebase-admin)
+tests/               Automatic tests (unit, and rules and flows on emulators)
 firestore.rules      Role-based Firestore security rules
 firestore.indexes.json
 storage.rules        Firebase Storage rules (org-assets, training-assets, certificates)
@@ -149,6 +150,8 @@ firebase.json        Firebase Hosting, Firestore, Storage, and Functions configu
 | `npm run build` | Type-check (`tsc -b`) and production build (`dist/`) |
 | `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
 | `npm run lint` | Lint with Oxlint |
+| `npm test` | Tests for GST, invoices, QR codes, payers and question papers |
+| `npm run test:emulators` | Tests for the database and file rules, payments and certificates, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build and deploy everything to Firebase |
 | `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |
