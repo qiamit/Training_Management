@@ -1,3 +1,5 @@
+import { UpiQr } from "./UpiQr";
+
 export type PlatformBankDetails = {
   bank_name: string | null;
   bank_account_name: string | null;
@@ -10,18 +12,6 @@ export type PlatformBankDetails = {
 
 function hasBankDetails(bank: PlatformBankDetails | null): boolean {
   return Boolean(bank?.bank_name || bank?.bank_account_number || bank?.bank_upi_id);
-}
-
-function upiQrUrl(bank: PlatformBankDetails, amountCents: number, note: string) {
-  const upi = bank.bank_upi_id?.trim();
-  if (!upi) return null;
-  const pn = encodeURIComponent(
-    bank.bank_account_name?.trim() || bank.company_name?.trim() || "Quality International",
-  );
-  const am = (amountCents / 100).toFixed(2);
-  const tn = encodeURIComponent(note.slice(0, 80) || "Training payment");
-  const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-  return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
 }
 
 /** The provider's bank account and UPI QR for the amount to pay. */
@@ -42,7 +32,7 @@ export function PayeeDetails({
       </p>
     );
   }
-  const qr = upiQrUrl(bank, amountCents, note);
+  const upiId = bank.bank_upi_id?.trim();
   return (
     <div className="grid gap-4 sm:grid-cols-2 sm:items-stretch">
       <div className="rounded-xl border border-line p-4">
@@ -69,11 +59,16 @@ export function PayeeDetails({
         </dl>
       </div>
       <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-white p-4 text-center">
-        {qr ? (
-          <img
-            src={qr}
-            alt="UPI payment QR code"
-            className="h-44 w-44 rounded-lg border border-line bg-white p-2"
+        {upiId ? (
+          <UpiQr
+            upiId={upiId}
+            payeeName={
+              bank.bank_account_name?.trim() ||
+              bank.company_name?.trim() ||
+              "Quality International"
+            }
+            amountCents={amountCents}
+            note={note}
           />
         ) : (
           <p className="max-w-[11rem] py-10 text-sm text-ink-2">
