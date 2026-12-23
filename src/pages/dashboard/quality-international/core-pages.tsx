@@ -21,8 +21,10 @@ import {
 } from "@/features/payments/payment-actions";
 import { payerGroupUserIds, paymentMethodLabel } from "@/features/payments/payer-group";
 import { RejectProofDialog } from "@/features/payments/PaymentProofQueue";
+import { TaxSummary } from "@/features/invoices/TaxSummary";
+import { UpiQr } from "@/features/payments/UpiQr";
 import { loadBillingSettings } from "@/lib/invoices/billing-settings";
-import { bpsToPercentLabel } from "@/lib/invoices/money";
+import { bpsToPercentLabel, formatInr } from "@/lib/invoices/money";
 import {
   DEFAULT_INVOICE_PREFIX,
   financialYearOf,
@@ -32,8 +34,12 @@ import {
 import {
   billingConfigFrom,
   billingConfigProblems,
+  computeInvoiceTotals,
   DEFAULT_SAC_CODE,
+  individualBuyer,
+  organizationBuyer,
   type BillingConfig,
+  type InvoiceTotals,
 } from "@/lib/invoices/snapshot";
 import { GST_STATES, isValidPan } from "@/lib/invoices/states";
 import { firebaseClient, siteUrl } from "@/lib/firebase/client";
@@ -1385,7 +1391,8 @@ export function QiAssignProgrammesPage() {
     participantIds: string[];
     participantNames: string[];
     perPersonCents: number;
-    totalCents: number;
+    /** Charges, GST and total payable, as on the payer's own page. */
+    totals: InvoiceTotals;
     bank: CompanySettings | null;
     orgAdmins: Profile[];
     isIndividual: boolean;
@@ -2615,23 +2622,27 @@ export function QiAssignProgrammesPage() {
     }
 
     const mates = participantProfiles.filter((p) => mateIds.includes(p.id));
-    const effectiveTotal = amountCents * mates.length;
-
+    // Same calculation as the payer's page, so both show one amount.
     let bank: CompanySettings | null = null;
-    const { data: platformOrg } = await firebaseClient
-      .from("organizations")
-      .select("id")
-      .eq("type", "platform")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (platformOrg?.id) {
-      const { data: settings } = await firebaseClient
-        .from("company_settings")
-        .select("*")
-        .eq("org_id", platformOrg.id)
-        .maybeSingle();
-      bank = (settings as CompanySettings | null) ?? null;
+    let totals: InvoiceTotals;
+    try {
+      const billing = await loadBillingSettings();
+      const payerOrg = orgs.find((o) => o.id === person.org_id);
+      bank = billing.settings;
+      totals = computeInvoiceTotals(
+        billing.config,
+        isIndividual
+          ? individualBuyer(person)
+          : payerOrg
+            ? organizationBuyer(payerOrg)
+            : { gstin: null, state: null },
+        amountCents * mates.length,
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not work out the amount to pay.",
+      );
+      return;
     }
 
     let recipients: Profile[] = [];
@@ -2670,7 +2681,7 @@ export function QiAssignProgrammesPage() {
         (p) => p.full_name?.trim() || p.email || "Participant",
       ),
       perPersonCents: amountCents,
-      totalCents: effectiveTotal,
+      totals,
       bank,
       orgAdmins: recipients,
       isIndividual,
@@ -2763,7 +2774,7 @@ export function QiAssignProgrammesPage() {
         body: [
           `Dear ${admin.full_name?.trim() || recipientLabel},`,
           "",
-          `Please arrange payment of ${inr(paymentLinkDraft.totalCents)} for training "${viewingParticipants.programme_title}"${
+          `Please arrange payment of ${formatInr(paymentLinkDraft.totals.totalCents)} for training "${viewingParticipants.programme_title}"${
             viewingParticipants.training_code
               ? ` (${viewingParticipants.training_code})`
               : ""
@@ -2772,10 +2783,12 @@ export function QiAssignProgrammesPage() {
             ? null
             : `Participants: ${paymentLinkDraft.participantIds.length}`,
           `Per person: ${inr(paymentLinkDraft.perPersonCents)}`,
-          `Total amount: ${inr(paymentLinkDraft.totalCents)}`,
+          paymentLinkDraft.totals.taxType === "none"
+            ? null
+            : `Training charges: ${formatInr(paymentLinkDraft.totals.taxableCents)}\nGST @ ${bpsToPercentLabel(paymentLinkDraft.totals.gstRateBps)}: ${formatInr(paymentLinkDraft.totals.taxTotalCents)}`,
+          `Total payable: ${formatInr(paymentLinkDraft.totals.totalCents)}`,
           bankLines ? `\nBank details:\n${bankLines}` : "",
           "",
-          "GST, where applicable, is added to these charges; the total payable is shown on the payment page.",
           paymentLinkDraft.isIndividual
             ? "Open Individual portal → Training Payment to pay and submit the payment proof."
             : "Open Organization portal → Training Payment to pay and submit the payment proof.",
@@ -2785,7 +2798,7 @@ export function QiAssignProgrammesPage() {
         link: payPath,
         metadata: {
           training_request_id: viewingParticipants.id,
-          amount_cents: paymentLinkDraft.totalCents,
+          amount_cents: paymentLinkDraft.totals.totalCents,
           per_person_cents: paymentLinkDraft.perPersonCents,
           participant_ids: paymentLinkDraft.participantIds,
           payment_link: paymentLink,
@@ -2824,22 +2837,6 @@ export function QiAssignProgrammesPage() {
       setPaymentLinkBusy(false);
       setPaymentBusyId(null);
     }
-  }
-
-  function paymentUpiQrUrl(draft: NonNullable<typeof paymentLinkDraft>) {
-    const upi = draft.bank?.bank_upi_id?.trim();
-    if (!upi) return null;
-    const pn = encodeURIComponent(
-      draft.bank?.bank_account_name?.trim() ||
-        draft.bank?.letterhead_company_name?.trim() ||
-        "Quality International Compliance & Training Private Limited",
-    );
-    const am = (draft.totalCents / 100).toFixed(2);
-    const tn = encodeURIComponent(
-      viewingParticipants?.programme_title?.slice(0, 80) || "Training payment",
-    );
-    const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
   }
 
   function toggleSelect(id: string) {
@@ -3766,13 +3763,11 @@ export function QiAssignProgrammesPage() {
                       {inr(paymentLinkDraft.perPersonCents)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 border-t border-slate-200 pt-2">
-                    <dt className="font-semibold text-slate-700">Total Amount</dt>
-                    <dd className="text-base font-bold text-indigo-700">
-                      {inr(paymentLinkDraft.totalCents)}
-                    </dd>
-                  </div>
                 </dl>
+                <TaxSummary
+                  totals={paymentLinkDraft.totals}
+                  className="mt-3 border-t border-slate-200 pt-3"
+                />
                 <p className="mt-3 text-xs text-slate-500">
                   {paymentLinkDraft.isIndividual
                     ? "Link will be sent to Individual:"
@@ -3791,11 +3786,17 @@ export function QiAssignProgrammesPage() {
                 <p className="text-xs font-semibold text-slate-500">
                   Payment QR
                 </p>
-                {paymentUpiQrUrl(paymentLinkDraft) ? (
-                  <img
-                    src={paymentUpiQrUrl(paymentLinkDraft) ?? undefined}
-                    alt="UPI payment QR code"
-                    className="mx-auto mt-3 h-44 w-44 rounded-lg border border-slate-200 bg-white p-2"
+                {paymentLinkDraft.bank?.bank_upi_id?.trim() ? (
+                  <UpiQr
+                    upiId={paymentLinkDraft.bank.bank_upi_id}
+                    payeeName={
+                      paymentLinkDraft.bank.bank_account_name?.trim() ||
+                      paymentLinkDraft.bank.letterhead_company_name?.trim() ||
+                      "Quality International Compliance & Training Private Limited"
+                    }
+                    amountCents={paymentLinkDraft.totals.totalCents}
+                    note={viewingParticipants?.programme_title ?? ""}
+                    className="mx-auto mt-3"
                   />
                 ) : (
                   <p className="mt-6 text-sm text-slate-500">
@@ -3882,7 +3883,7 @@ export function QiAssignProgrammesPage() {
                 type="button"
                 disabled={paymentLinkBusy}
                 onClick={() => setPaymentLinkDraft(null)}
-                className="modal-close"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -4643,7 +4644,7 @@ export function QiAssignProgrammesPage() {
               <button
                 type="button"
                 onClick={() => setShowParticipantPicker(false)}
-                className="modal-close"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
               </button>

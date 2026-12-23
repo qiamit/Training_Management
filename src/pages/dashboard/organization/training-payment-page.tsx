@@ -12,6 +12,7 @@ import {
 } from "@/features/workspace/WorkspacePreview";
 import { InvoiceViewer } from "@/features/invoices/InvoiceViewer";
 import { TaxSummary } from "@/features/invoices/TaxSummary";
+import { UpiQr } from "@/features/payments/UpiQr";
 import { PaymentProofPanel } from "@/features/payments/PaymentProofPanel";
 import {
   payerState,
@@ -362,22 +363,6 @@ export function OrgTrainingPaymentPage() {
     return row.invoice?.amount_cents ?? totalsFor(row)?.totalCents ?? row.totalCents;
   }
 
-  function paymentUpiQrUrl(row: TrainingPaymentRow) {
-    const upi = bank?.bank_upi_id?.trim();
-    if (!upi) return null;
-    const pn = encodeURIComponent(
-      bank?.bank_account_name?.trim() ||
-        bank?.company_name?.trim() ||
-        "Quality International",
-    );
-    const am = (payableFor(row) / 100).toFixed(2);
-    const tn = encodeURIComponent(
-      `${row.title}`.slice(0, 80) || "Training payment",
-    );
-    const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
-  }
-
   function openView(requestId: string) {
     setActiveRequestId(requestId);
     setError(null);
@@ -646,11 +631,16 @@ export function OrgTrainingPaymentPage() {
 
                   <div className="flex items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex flex-col items-center text-center">
-                      {paymentUpiQrUrl(activeRow) ? (
-                        <img
-                          src={paymentUpiQrUrl(activeRow) ?? undefined}
-                          alt="UPI payment QR code"
-                          className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-2"
+                      {bank?.bank_upi_id?.trim() ? (
+                        <UpiQr
+                          upiId={bank.bank_upi_id}
+                          payeeName={
+                            bank.bank_account_name?.trim() ||
+                            bank.company_name?.trim() ||
+                            "Quality International"
+                          }
+                          amountCents={payableFor(activeRow)}
+                          note={activeRow.title}
                         />
                       ) : (
                         <p className="max-w-[11rem] py-10 text-sm text-slate-500">
