@@ -3,10 +3,12 @@ import { EmptyState, PageHeader, Panel, StatCard } from "@/components/dashboard-
 import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { PaymentProofQueue } from "@/features/payments/PaymentProofQueue";
+import { triggerBlobDownload } from "@/lib/certificates/html-to-pdf";
 import { firebaseClient } from "@/lib/firebase/client";
 import type { Invoice, InvoiceStatus, Organization } from "@/lib/firebase/types";
 import { loadBillingSettings, type BillingSettings } from "@/lib/invoices/billing-settings";
 import { hasInvoiceSnapshot } from "@/lib/invoices/invoice-html";
+import { invoiceDay, invoiceWorkbook } from "@/lib/invoices/invoice-excel";
 import { formatInr, parseRupeesToPaise } from "@/lib/invoices/money";
 import { computeInvoiceTotals, organizationBuyer } from "@/lib/invoices/snapshot";
 import {
@@ -57,6 +59,9 @@ export function QiFinancePage() {
   const [tableSearch, setTableSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | InvoiceStatus>("all");
   const [orgFilter, setOrgFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const [viewing, setViewing] = useState<InvoiceRow | null>(null);
 
@@ -261,6 +266,8 @@ export function QiFinancePage() {
       if (orgFilter === "__none__" ? Boolean(r.org_id) : orgFilter && r.org_id !== orgFilter) {
         return false;
       }
+      const issuedOn = invoiceDay(r);
+      if ((from && issuedOn < from) || (to && issuedOn > to)) return false;
       if (!q) return true;
       return [r.invoice_number, r.buyer_name, r.notes, r.status, r.payment_reference]
         .filter(Boolean)
@@ -268,7 +275,23 @@ export function QiFinancePage() {
         .toLowerCase()
         .includes(q);
     });
-  }, [rows, tableSearch, statusFilter, orgFilter]);
+  }, [rows, tableSearch, statusFilter, orgFilter, from, to]);
+
+  async function downloadExcel() {
+    setError(null);
+    setExporting(true);
+    try {
+      const period = [from, to && `to-${to}`].filter(Boolean).join("-");
+      triggerBlobDownload(
+        await invoiceWorkbook(filteredRows),
+        `invoices${period ? `-${period}` : ""}.xlsx`,
+      );
+    } catch {
+      setError("Could not prepare the Excel file. Check your connection and try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const inputClass = "rounded-lg border border-line px-3 py-2 text-sm";
 
@@ -346,6 +369,45 @@ export function QiFinancePage() {
           value={live.filter((r) => r.status !== "paid").length}
         />
       </div>
+
+      {rows.length > 0 ? (
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <label className="flex-1 text-xs font-medium text-ink-2 sm:flex-none">
+            From
+            <input
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="mt-1 block w-full border px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="flex-1 text-xs font-medium text-ink-2 sm:flex-none">
+            To
+            <input
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="mt-1 block w-full border px-3 py-2 text-sm"
+            />
+          </label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void downloadExcel()}
+              disabled={exporting || filteredRows.length === 0}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+            >
+              {exporting ? "Preparing…" : "Download for Excel"}
+            </button>
+            <InfoHint label="About the Excel download">
+              Downloads the invoices in the list below, with the buyer's GSTIN
+              and CGST, SGST and IGST in separate columns. Choose the dates
+              first for one month or quarter. Draft and void invoices go on a
+              second sheet and are not counted in the totals.
+            </InfoHint>
+          </div>
+        </div>
+      ) : null}
 
       {loading ? (
         <EmptyState message="Loading invoices…" />
