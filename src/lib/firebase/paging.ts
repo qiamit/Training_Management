@@ -1,16 +1,18 @@
 import {
   collection,
+  getAggregateFromServer,
   getCountFromServer,
   getDocs,
   limit,
   orderBy,
   query,
   startAfter,
+  sum,
   where,
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { firestore } from "./config";
 
 export type PagedSource = {
@@ -45,8 +47,10 @@ function filtersOf(source: Pick<PagedSource, "where">): QueryConstraint[] {
   );
 }
 
-function prefixOf(source: PagedSource): QueryConstraint[] {
-  if (!source.prefix) return [];
+function prefixOf(
+  source: Pick<PagedSource, "prefix"> & { orderBy?: string },
+): QueryConstraint[] {
+  if (!source.prefix || !source.orderBy) return [];
   return [
     where(source.orderBy, ">=", source.prefix),
     where(source.orderBy, "<=", `${source.prefix}\uf8ff`),
@@ -67,7 +71,7 @@ function pageFrom<T>(rows: T[], pageSize: number): RowPage<T> {
   };
 }
 
-/** One page of rows, sorted by the server. */
+/** One page of rows, sorted by the server. `Infinity` reads all of them. */
 export async function fetchPage<T>(
   source: PagedSource,
   pageSize: number,
@@ -85,7 +89,7 @@ export async function fetchPage<T>(
         ...prefixOf(source),
         orderBy(source.orderBy, source.ascending ? "asc" : "desc"),
         ...(cursor ? [startAfter(cursor.doc)] : []),
-        limit(pageSize + 1),
+        ...(Number.isFinite(pageSize) ? [limit(pageSize + 1)] : []),
       ),
     );
     const shown = snap.docs.slice(0, pageSize);
@@ -111,7 +115,9 @@ export async function fetchPage<T>(
 }
 
 /** How many rows there are on all pages; null while the index is being built. */
-async function countRows(source: PagedSource): Promise<number | null> {
+export async function countRows(
+  source: Omit<PagedSource, "orderBy"> & { orderBy?: string },
+): Promise<number | null> {
   try {
     const snap = await getCountFromServer(
       query(
@@ -124,6 +130,25 @@ async function countRows(source: PagedSource): Promise<number | null> {
   } catch (err) {
     if (isIndexMissing(err)) return null;
     throw err;
+  }
+}
+
+/** Adds up a number column on the server. */
+export async function sumRows(
+  source: Pick<PagedSource, "table" | "where">,
+  column: string,
+): Promise<number> {
+  const matching = query(collection(firestore, source.table), ...filtersOf(source));
+  try {
+    const snap = await getAggregateFromServer(matching, { total: sum(column) });
+    return snap.data().total;
+  } catch (err) {
+    if (!isIndexMissing(err)) throw err;
+    const snap = await getDocs(matching);
+    return snap.docs.reduce((total, d) => {
+      const value: unknown = d.data()[column];
+      return total + (typeof value === "number" ? value : 0);
+    }, 0);
   }
 }
 
@@ -218,5 +243,62 @@ export function usePagedRows<T>(
       if (page >= 0 && page < cursors.current.length) void show(page);
     },
     reload: () => show(state.page),
+  };
+}
+
+const READ_STEP = 100;
+
+/**
+ * How many rows to read of a list that is searched and filtered in the browser:
+ * the newest ones at first, all of them once the person searches or filters.
+ */
+export function useReadLimit(narrowed: boolean) {
+  const [limitRows, setLimitRows] = useState(READ_STEP);
+  useEffect(() => {
+    if (narrowed) setLimitRows(Infinity);
+  }, [narrowed]);
+  const readMore = useCallback(() => setLimitRows((n) => n + READ_STEP), []);
+  return { limit: narrowed ? Infinity : limitRows, readMore };
+}
+
+/**
+ * Pages of rows that are already in the browser. With `hasOlder`, asks for more
+ * a page before they run out.
+ */
+export function useLocalPages<T>(
+  items: T[],
+  options: {
+    /** A change (of search or filters) goes back to the first page. */
+    resetKey?: string;
+    loading?: boolean;
+    /** Rows not read yet. */
+    hasOlder?: boolean;
+    readMore?: () => void;
+    /** All rows, when not all are read yet. */
+    total?: number | null;
+  } = {},
+  pageSize = 25,
+): PagedRows<T> {
+  const { resetKey = "", loading = false, hasOlder = false, readMore } = options;
+  const [wanted, setWanted] = useState(0);
+  useEffect(() => setWanted(0), [resetKey]);
+
+  const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+  const page = Math.min(wanted, lastPage);
+  const needsMore = hasOlder && !loading && (page + 2) * pageSize > items.length;
+  useEffect(() => {
+    if (needsMore) readMore?.();
+  }, [needsMore, readMore]);
+
+  return {
+    rows: items.slice(page * pageSize, (page + 1) * pageSize),
+    loading: page >= lastPage && (loading || hasOlder),
+    error: null,
+    page,
+    pageSize,
+    total: hasOlder ? (options.total ?? null) : items.length,
+    hasNext: page < lastPage || hasOlder,
+    goTo: setWanted,
+    reload: async () => {},
   };
 }

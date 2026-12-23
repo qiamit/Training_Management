@@ -6,6 +6,8 @@ import {
 } from "@/components/dashboard-shell";
 import { Icon } from "@/components/icon";
 import { InfoHint } from "@/components/info-hint";
+import { PeopleSearchNote } from "@/components/people-search-note";
+import { TablePager } from "@/components/table-pager";
 import { useAuth } from "@/features/auth/AuthProvider";
 import {
   ATTENDANCE_STATUSES,
@@ -24,8 +26,15 @@ import {
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
 import { triggerBlobDownload } from "@/lib/certificates/html-to-pdf";
-import { firebaseClient } from "@/lib/firebase/client";
+import { firebaseClient, firestore, inChunks } from "@/lib/firebase/client";
+import {
+  countRows,
+  fetchPage,
+  useLocalPages,
+  useReadLimit,
+} from "@/lib/firebase/paging";
 import type {
+  AppRole,
   AttendanceStatus,
   Organization,
   Profile,
@@ -33,6 +42,8 @@ import type {
   TrainingRequest,
 } from "@/lib/firebase/types";
 import { formatDate } from "@/lib/format-date";
+import { usePeopleSearch } from "@/lib/people-search";
+import { collection, getDocs, query, where } from "firebase/firestore";
 
 const progressBadges: Record<
   AttendanceProgress,
@@ -48,12 +59,8 @@ const progressBadges: Record<
 async function loadAttendance(
   requestIds: string[],
 ): Promise<TrainingAttendance[]> {
-  const chunks: string[][] = [];
-  for (let i = 0; i < requestIds.length; i += 30) {
-    chunks.push(requestIds.slice(i, i + 30));
-  }
   const results = await Promise.all(
-    chunks.map((ids) =>
+    inChunks(requestIds).map((ids) =>
       firebaseClient
         .from("training_attendance")
         .select("*")
@@ -66,99 +73,70 @@ async function loadAttendance(
   });
 }
 
+const LEARNER_ROLES: AppRole[] = ["individual", "org_admin", "org_employee"];
+const PAGE_SIZE = 15;
+
+/** A training in the list, without the names and marks of its learners. */
+type TrainingRow = Omit<AttendanceTraining, "learners" | "records"> & {
+  learnerIds: string[];
+};
+
+/** The newest trainings by training date; undated ones come last. */
 async function loadTrainings(
   trainerId: string | null,
-): Promise<AttendanceTraining[]> {
-  let query = firebaseClient.from("training_requests").select("*");
-  if (trainerId) query = query.eq("trainer_id", trainerId);
-  const { data, error } = await query.in("status", [
-    "scheduled",
-    "in_progress",
-    "completed",
-  ]);
-  if (error) throw new Error(error.message);
-  const requests = ((data ?? []) as TrainingRequest[]).filter(
-    (r) => (r.employee_ids ?? []).length > 0,
+  readLimit: number,
+): Promise<{ rows: TrainingRow[]; hasOlder: boolean }> {
+  const source = {
+    table: "training_requests",
+    where: {
+      status: ["scheduled", "in_progress", "completed"],
+      ...(trainerId ? { trainer_id: trainerId } : {}),
+    },
+  };
+  const page = await fetchPage<TrainingRequest>(
+    { ...source, orderBy: "training_date" },
+    readLimit,
   );
-  if (requests.length === 0) return [];
-
-  const records = await loadAttendance(requests.map((r) => r.id));
-  const recordsByRequest = new Map<string, TrainingAttendance[]>();
-  for (const record of records) {
-    const list = recordsByRequest.get(record.training_request_id) ?? [];
-    list.push(record);
-    recordsByRequest.set(record.training_request_id, list);
+  let requests = page.rows;
+  if (!page.next && ((await countRows(source)) ?? 0) > requests.length) {
+    // Sorting on the server leaves out trainings that never had a date.
+    const every = await fetchPage<TrainingRequest>(
+      { ...source, orderBy: "created_at" },
+      Infinity,
+    );
+    requests = every.rows;
   }
+  requests = requests.filter((r) => (r.employee_ids ?? []).length > 0);
 
-  const profileIds = [
-    ...new Set(
-      [
-        ...requests.flatMap((r) => [...r.employee_ids, r.trainer_id]),
-        ...records.map((r) => r.user_id),
-      ].filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  const programmeIds = [
-    ...new Set(
-      requests
-        .map((r) => r.programme_id)
-        .filter((id): id is string => Boolean(id)),
-    ),
+  const unique = (ids: Array<string | null>) => [
+    ...new Set(ids.filter((id): id is string => Boolean(id))),
   ];
   const [people, programmes] = await Promise.all([
     firebaseClient
       .from("profiles")
-      .select("id, full_name, email, org_id, role")
-      .in("id", profileIds),
+      .select("id, full_name, email")
+      .in("id", unique(requests.map((r) => r.trainer_id))),
     firebaseClient
       .from("training_programmes")
       .select("id, title")
-      .in("id", programmeIds),
+      .in("id", unique(requests.map((r) => r.programme_id))),
   ]);
   if (people.error) throw new Error(people.error.message);
   if (programmes.error) throw new Error(programmes.error.message);
-
-  const personById = new Map(
-    ((people.data ?? []) as Profile[]).map((p) => [p.id, p]),
+  const trainerById = new Map(
+    ((people.data ?? []) as Profile[]).map((p) => [
+      p.id,
+      p.full_name?.trim() || p.email,
+    ]),
   );
   const titleById = new Map(
     ((programmes.data ?? []) as Array<{ id: string; title: string }>).map(
       (p) => [p.id, p.title],
     ),
   );
-  const orgIds = [
-    ...new Set(
-      [...personById.values()]
-        .filter((p) => isOrgLearnerRole(p.role))
-        .map((p) => p.org_id)
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  const orgs = await firebaseClient
-    .from("organizations")
-    .select("id, name")
-    .in("id", orgIds);
-  if (orgs.error) throw new Error(orgs.error.message);
-  const orgNameById = new Map(
-    ((orgs.data ?? []) as Array<{ id: string; name: string }>).map((o) => [
-      o.id,
-      o.name,
-    ]),
-  );
-  const nameOf = (id: string) => {
-    const person = personById.get(id);
-    return person?.full_name?.trim() || person?.email || null;
-  };
-
-  return requests
-    .map((request) => {
-      const marks = recordsByRequest.get(request.id) ?? [];
-      const assigned = new Set(request.employee_ids);
-      const learnerIds = new Set([
-        ...request.employee_ids,
-        ...marks.map((m) => m.user_id),
-      ]);
-      return {
+  return {
+    rows: requests
+      .map((request) => ({
         id: request.id,
         code: request.training_code,
         title:
@@ -166,53 +144,193 @@ async function loadTrainings(
           request.title.replace(/^(Request|Assigned):\s*/i, "") ||
           "Training",
         trainingDate: dayOf(request.training_date),
-        trainerName: request.trainer_id ? nameOf(request.trainer_id) : null,
-        learners: [...learnerIds]
-          .map((id) => {
-            const person = personById.get(id);
-            return {
-              id,
-              name:
-                nameOf(id) ??
-                marks.find((m) => m.user_id === id)?.learner_name ??
-                "Learner",
-              email: person?.email ?? null,
-              organization:
-                (isOrgLearnerRole(person?.role) &&
-                  person?.org_id &&
-                  orgNameById.get(person.org_id)) ||
-                null,
-              removed: !assigned.has(id),
-            };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name)),
-        records: marks,
-      };
-    })
-    .sort((a, b) =>
-      (b.trainingDate ?? "").localeCompare(a.trainingDate ?? ""),
-    );
+        trainerName:
+          (request.trainer_id && trainerById.get(request.trainer_id)) || null,
+        learnerIds: request.employee_ids,
+      }))
+      .sort((a, b) =>
+        (b.trainingDate ?? "").localeCompare(a.trainingDate ?? ""),
+      ),
+    hasOlder: page.next !== null,
+  };
+}
+
+/** The learners of a training: those assigned now, and those with marks. */
+function withLearners(
+  row: TrainingRow,
+  records: TrainingAttendance[],
+  personById = new Map<string, Profile>(),
+  orgNameById = new Map<string, string>(),
+): AttendanceTraining {
+  const { learnerIds, ...training } = row;
+  const assigned = new Set(learnerIds);
+  return {
+    ...training,
+    learners: [...new Set([...learnerIds, ...records.map((m) => m.user_id)])]
+      .map((id) => {
+        const person = personById.get(id);
+        return {
+          id,
+          name:
+            person?.full_name?.trim() ||
+            person?.email ||
+            records.find((m) => m.user_id === id)?.learner_name ||
+            "Learner",
+          email: person?.email ?? null,
+          organization:
+            (isOrgLearnerRole(person?.role) &&
+              person?.org_id &&
+              orgNameById.get(person.org_id)) ||
+            null,
+          removed: !assigned.has(id),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    records,
+  };
+}
+
+/** Reads the marks, names and organizations of whole trainings. */
+async function loadDetails(rows: TrainingRow[]): Promise<AttendanceTraining[]> {
+  const records = await loadAttendance(rows.map((r) => r.id));
+  const recordsByRequest = new Map<string, TrainingAttendance[]>();
+  for (const record of records) {
+    const list = recordsByRequest.get(record.training_request_id) ?? [];
+    list.push(record);
+    recordsByRequest.set(record.training_request_id, list);
+  }
+  const people = await firebaseClient
+    .from("profiles")
+    .select("id, full_name, email, org_id, role")
+    .in("id", [
+      ...new Set([
+        ...rows.flatMap((r) => r.learnerIds),
+        ...records.map((r) => r.user_id),
+      ]),
+    ]);
+  if (people.error) throw new Error(people.error.message);
+  const personById = new Map(
+    ((people.data ?? []) as Profile[]).map((p) => [p.id, p]),
+  );
+  const orgIds = [...personById.values()]
+    .filter((p) => isOrgLearnerRole(p.role))
+    .map((p) => p.org_id)
+    .filter((id): id is string => Boolean(id));
+  const orgs = await firebaseClient
+    .from("organizations")
+    .select("id, name")
+    .in("id", [...new Set(orgIds)]);
+  if (orgs.error) throw new Error(orgs.error.message);
+  const orgNameById = new Map(
+    ((orgs.data ?? []) as Array<{ id: string; name: string }>).map((o) => [
+      o.id,
+      o.name,
+    ]),
+  );
+  return rows.map((row) =>
+    withLearners(
+      row,
+      recordsByRequest.get(row.id) ?? [],
+      personById,
+      orgNameById,
+    ),
+  );
+}
+
+/** Trainings with marks in the period, for trainings that last several days. */
+async function trainingsMarkedBetween(
+  from: string,
+  to: string,
+): Promise<Set<string>> {
+  const snap = await getDocs(
+    query(
+      collection(firestore, "training_attendance"),
+      ...(from ? [where("attendance_date", ">=", from)] : []),
+      ...(to ? [where("attendance_date", "<=", to)] : []),
+    ),
+  );
+  return new Set(
+    snap.docs.map((d) => d.data().training_request_id as string),
+  );
+}
+
+/** A date box gives "0002-01-01" while the year is still being typed. */
+function typedDate(value: string): string {
+  return value >= "2000" ? value : "";
 }
 
 export function QiAttendancePage() {
   const { profile, isTrainerView } = useAuth();
   const trainerId = isTrainerView ? (profile?.id ?? null) : null;
-  const [trainings, setTrainings] = useState<AttendanceTraining[] | null>(null);
+  const [trainings, setTrainings] = useState<TrainingRow[] | null>(null);
+  const [listState, setListState] = useState({ loading: true, hasOlder: false });
+  /** Marks of the trainings on screen, by training. */
+  const [marks, setMarks] = useState<Record<string, TrainingAttendance[]>>({});
   const [companyName, setCompanyName] = useState<string>(BRAND.shortName);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [markingId, setMarkingId] = useState<string | null>(null);
-  const [registerId, setRegisterId] = useState<string | null>(null);
+  const [fromInput, setFrom] = useState("");
+  const [toInput, setTo] = useState("");
+  const from = typedDate(fromInput);
+  const to = typedDate(toInput);
+  const [opened, setOpened] = useState<{
+    view: "mark" | "register";
+    training: AttendanceTraining;
+  } | null>(null);
+  /** The training or download whose details are being read. */
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const term = search.trim().toLowerCase();
+  const { limit: readLimit, readMore } = useReadLimit(
+    Boolean(term || from || to),
+  );
 
   useEffect(() => {
     let cancelled = false;
-    setTrainings(null);
+    setListState((prev) => ({ ...prev, loading: true }));
     setError(null);
-    loadTrainings(trainerId).then(
-      (list) => {
-        if (!cancelled) setTrainings(list);
+    loadTrainings(trainerId, readLimit).then(
+      ({ rows, hasOlder }) => {
+        if (cancelled) return;
+        setTrainings(rows);
+        setListState({ loading: false, hasOlder });
+      },
+      (err: Error) => {
+        if (cancelled) return;
+        setError(err.message);
+        setListState((prev) => ({ ...prev, loading: false }));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [trainerId, readLimit]);
+
+  const [orgs, setOrgs] = useState<Array<Pick<Organization, "id" | "name">>>([]);
+  const searching = term !== "";
+  useEffect(() => {
+    if (!searching) return;
+    void firebaseClient
+      .from("organizations")
+      .select("id, name")
+      .then(({ data }) => setOrgs((data ?? []) as Organization[]));
+  }, [searching]);
+  // Most searches are for a training, so everybody is searched only on request.
+  const learnerSearch = usePeopleSearch(search, {
+    roles: LEARNER_ROLES,
+    orgs,
+    quickOnly: true,
+  });
+
+  const [markedInPeriod, setMarkedInPeriod] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setMarkedInPeriod(new Set());
+    if (!from && !to) return;
+    let cancelled = false;
+    trainingsMarkedBetween(from, to).then(
+      (ids) => {
+        if (!cancelled) setMarkedInPeriod(ids);
       },
       (err: Error) => {
         if (!cancelled) setError(err.message);
@@ -221,7 +339,7 @@ export function QiAttendancePage() {
     return () => {
       cancelled = true;
     };
-  }, [trainerId]);
+  }, [from, to]);
 
   useEffect(() => {
     void firebaseClient
@@ -237,44 +355,97 @@ export function QiAttendancePage() {
   }, []);
 
   const visible = useMemo(() => {
-    const term = search.trim().toLowerCase();
+    const found = new Set(learnerSearch.people?.map((p) => p.id));
     return (trainings ?? []).filter((t) => {
       if (
         term &&
-        ![
-          t.code,
-          t.title,
-          t.trainerName ?? "",
-          ...t.learners.flatMap((l) => [l.name, l.organization ?? ""]),
-        ].some((text) => text.toLowerCase().includes(term))
+        ![t.code, t.title, t.trainerName ?? ""].some((text) =>
+          text.toLowerCase().includes(term),
+        ) &&
+        !t.learnerIds.some((id) => found.has(id))
       ) {
         return false;
       }
       if (!from && !to) return true;
-      return trainingDays(t).some(
-        (day) => (!from || day >= from) && (!to || day <= to),
+      const day = t.trainingDate;
+      return (
+        markedInPeriod.has(t.id) ||
+        (day !== null && (!from || day >= from) && (!to || day <= to))
       );
     });
-  }, [trainings, search, from, to]);
+  }, [trainings, term, learnerSearch.people, from, to, markedInPeriod]);
+  const pages = useLocalPages(
+    visible,
+    { resetKey: [search, from, to].join("|"), readMore, ...listState },
+    PAGE_SIZE,
+  );
 
-  const hasMarks = visible.some((t) => t.records.length > 0);
-  const marking = trainings?.find((t) => t.id === markingId);
-  const register = trainings?.find((t) => t.id === registerId);
+  const unread = pages.rows
+    .map((t) => t.id)
+    .filter((id) => !(id in marks))
+    .join();
+  useEffect(() => {
+    if (!unread) return;
+    const ids = unread.split(",");
+    loadAttendance(ids).then(
+      (records) =>
+        setMarks((prev) => ({
+          ...prev,
+          ...Object.fromEntries(
+            ids.map((id) => [
+              id,
+              records.filter((r) => r.training_request_id === id),
+            ]),
+          ),
+        })),
+      (err: Error) => setError(err.message),
+    );
+  }, [unread]);
+
+  async function whileBusy(name: string, work: () => Promise<void>) {
+    setBusy(name);
+    setError(null);
+    setNotice(null);
+    try {
+      await work();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const open = (row: TrainingRow, view: "mark" | "register") =>
+    whileBusy(row.id, async () => {
+      const [training] = await loadDetails([row]);
+      setOpened({ view, training });
+    });
 
   async function refreshRecords(trainingId: string) {
     const records = await loadAttendance([trainingId]);
-    setTrainings(
-      (prev) =>
-        prev?.map((t) => (t.id === trainingId ? { ...t, records } : t)) ?? null,
+    setMarks((prev) => ({ ...prev, [trainingId]: records }));
+    setOpened((prev) =>
+      prev?.training.id === trainingId
+        ? { ...prev, training: { ...prev.training, records } }
+        : prev,
     );
   }
 
-  function downloadCsv() {
-    triggerBlobDownload(
-      new Blob([attendanceCsv(visible)], { type: "text/csv;charset=utf-8" }),
-      `attendance-${todayIso()}.csv`,
-    );
-  }
+  const downloadCsv = () =>
+    whileBusy("download", async () => {
+      const rows = listState.hasOlder
+        ? (await loadTrainings(trainerId, Infinity)).rows
+        : visible;
+      const details = await loadDetails(rows);
+      if (!details.some((t) => t.records.length > 0)) {
+        setNotice("No attendance has been marked for these trainings yet.");
+        return;
+      }
+      triggerBlobDownload(
+        new Blob([attendanceCsv(details)], { type: "text/csv;charset=utf-8" }),
+        `attendance-${todayIso()}.csv`,
+      );
+    });
 
   return (
     <div>
@@ -284,17 +455,22 @@ export function QiAttendancePage() {
         actions={
           <button
             type="button"
-            onClick={downloadCsv}
-            disabled={!hasMarks}
+            onClick={() => void downloadCsv()}
+            disabled={busy !== null || listState.loading || visible.length === 0}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
           >
-            Download for Excel
+            {busy === "download" ? "Preparing…" : "Download for Excel"}
           </button>
         }
       />
       {error ? (
         <p role="alert" className="mb-3 text-sm text-red-600">
           {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="mb-3 text-sm text-ink-2">
+          {notice}
         </p>
       ) : null}
 
@@ -314,7 +490,7 @@ export function QiAttendancePage() {
             From
             <input
               type="date"
-              value={from}
+              value={fromInput}
               onChange={(e) => setFrom(e.target.value)}
               className="mt-1 block w-full border px-3 py-2 text-sm"
             />
@@ -323,11 +499,12 @@ export function QiAttendancePage() {
             To
             <input
               type="date"
-              value={to}
+              value={toInput}
               onChange={(e) => setTo(e.target.value)}
               className="mt-1 block w-full border px-3 py-2 text-sm"
             />
           </label>
+          <PeopleSearchNote search={learnerSearch} />
         </div>
       ) : null}
 
@@ -338,18 +515,23 @@ export function QiAttendancePage() {
       ) : visible.length === 0 ? (
         <EmptyState
           message={
-            trainings.length > 0
-              ? "No trainings match this search."
-              : isTrainerView
-                ? "No scheduled trainings assigned to you yet."
-                : "No scheduled trainings yet."
+            listState.loading || learnerSearch.searching
+              ? "Searching all trainings…"
+              : trainings.length > 0
+                ? "No trainings match this search."
+                : isTrainerView
+                  ? "No scheduled trainings assigned to you yet."
+                  : "No scheduled trainings yet."
           }
         />
       ) : (
         <Panel className="!p-0 overflow-hidden">
           <ul className="divide-y divide-line">
-            {visible.map((t) => {
-              const badge = progressBadges[attendanceProgress(t)];
+            {pages.rows.map((row) => {
+              const t = withLearners(row, marks[row.id] ?? []);
+              const badge = row.id in marks
+                ? progressBadges[attendanceProgress(t)]
+                : null;
               const days = markedDays(t).length;
               return (
                 <li
@@ -361,11 +543,13 @@ export function QiAttendancePage() {
                       <h2 className="text-[15px] font-semibold text-ink">
                         {t.title}
                       </h2>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
-                      >
-                        {badge.label}
-                      </span>
+                      {badge ? (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      ) : null}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-2">
                       {[
@@ -385,7 +569,8 @@ export function QiAttendancePage() {
                     {days > 0 ? (
                       <button
                         type="button"
-                        onClick={() => setRegisterId(t.id)}
+                        onClick={() => void open(row, "register")}
+                        disabled={busy !== null}
                         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                       >
                         View Register
@@ -393,33 +578,38 @@ export function QiAttendancePage() {
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => setMarkingId(t.id)}
+                      onClick={() => void open(row, "mark")}
+                      disabled={busy !== null || !badge}
                       className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
                     >
-                      {days > 0 ? "Edit Attendance" : "Mark Attendance"}
+                      {busy === t.id
+                        ? "Opening…"
+                        : days > 0
+                          ? "Edit Attendance"
+                          : "Mark Attendance"}
                     </button>
                   </div>
                 </li>
               );
             })}
           </ul>
+          <TablePager label="Trainings" list={pages} />
         </Panel>
       )}
 
-      {marking && profile ? (
+      {opened?.view === "mark" && profile ? (
         <MarkAttendanceDialog
-          key={marking.id}
-          training={marking}
+          training={opened.training}
           marker={profile}
-          onChanged={() => refreshRecords(marking.id)}
-          onClose={() => setMarkingId(null)}
+          onChanged={() => refreshRecords(opened.training.id)}
+          onClose={() => setOpened(null)}
         />
       ) : null}
-      {register ? (
+      {opened?.view === "register" ? (
         <AttendanceRegisterViewer
-          training={register}
+          training={opened.training}
           companyName={companyName}
-          onClose={() => setRegisterId(null)}
+          onClose={() => setOpened(null)}
         />
       ) : null}
     </div>

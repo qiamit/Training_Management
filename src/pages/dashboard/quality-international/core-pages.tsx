@@ -49,8 +49,18 @@ import {
 } from "@/lib/invoices/snapshot";
 import { GST_STATES, isValidPan } from "@/lib/invoices/states";
 import { firebaseClient, siteUrl } from "@/lib/firebase/client";
+import {
+  countRows,
+  fetchPage,
+  sumRows,
+  useLocalPages,
+  usePagedRows,
+  useReadLimit,
+} from "@/lib/firebase/paging";
+import { usePeopleSearch } from "@/lib/people-search";
 import { sanitizeHtml, withCacheBuster } from "@/lib/security/sanitize-html";
 import type {
+  AppRole,
   CompanyAiProvider,
   CompanyAiSkill,
   CompanySettings,
@@ -66,13 +76,49 @@ import type {
   TrainingSession,
 } from "@/lib/firebase/types";
 import { Icon } from "@/components/icon";
+import { PeopleSearchNote } from "@/components/people-search-note";
+import { TablePager } from "@/components/table-pager";
 import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
+import { linkOlderSessions } from "@/lib/trainings/link-sessions";
 import { sessionMovedToDay } from "@/lib/trainings/session-day";
+
+const LEARNER_ROLES: AppRole[] = ["individual", "org_admin", "org_employee"];
 
 type AssignCandidate = Profile & {
   org_name: string | null;
   source_label: string;
 };
+
+/** Pending training requests, for the red number next to a name. */
+async function countPendingRequests(
+  column: "org_id" | "requested_by",
+  id: string,
+): Promise<number> {
+  const count = await countRows({
+    table: "training_requests",
+    where: { [column]: id, status: "pending" },
+  });
+  return count ?? 0;
+}
+
+/** The next dated sessions, and undated ones only when there are too few. */
+async function loadUpcomingSessions(size: number): Promise<TrainingSession[]> {
+  const source = {
+    table: "training_sessions",
+    where: { status: ["scheduled", "in_progress"] },
+    orderBy: "starts_at",
+    ascending: true,
+  };
+  // Dates are stored as "2026-…"; without the prefix, rows without a date
+  // would come first.
+  const { rows: dated } = await fetchPage<TrainingSession>(
+    { ...source, prefix: "2" },
+    size,
+  );
+  if (dated.length >= size) return dated;
+  const { rows: first } = await fetchPage<TrainingSession>(source, size);
+  return [...dated, ...first.filter((s) => !s.starts_at)].slice(0, size);
+}
 
 function inr(cents: number) {
   return `₹${(cents / 100).toLocaleString("en-IN")}`;
@@ -108,9 +154,9 @@ export function QiOverviewPage() {
       enrollments,
       pending,
       reqCount,
-      paidInvoices,
-      upcomingRes,
-      reqRows,
+      paid,
+      upcomingSessions,
+      pendingRequests,
     ] = await Promise.all([
       firebaseClient
         .from("organizations")
@@ -138,26 +184,21 @@ export function QiOverviewPage() {
         .select("id", { count: "exact", head: true })
         .eq("status", "pending"),
       isTrainerView
-        ? Promise.resolve({ data: [] as Invoice[] })
-        : firebaseClient.from("invoices").select("amount_cents").eq("status", "paid"),
-      firebaseClient
-        .from("training_sessions")
-        .select("*")
-        .in("status", ["scheduled", "in_progress"])
-        .order("starts_at", { ascending: true })
-        .limit(5),
-      firebaseClient
-        .from("training_requests")
-        .select("*")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false })
-        .limit(5),
+        ? 0
+        : sumRows(
+            { table: "invoices", where: { status: "paid" } },
+            "amount_cents",
+          ),
+      loadUpcomingSessions(5),
+      fetchPage<TrainingRequest>(
+        {
+          table: "training_requests",
+          where: { status: "pending" },
+          orderBy: "created_at",
+        },
+        5,
+      ),
     ]);
-
-    const paid = ((paidInvoices.data ?? []) as Invoice[]).reduce(
-      (sum, row) => sum + (row.amount_cents ?? 0),
-      0,
-    );
 
     setStats({
       orgs: orgs.count ?? 0,
@@ -169,22 +210,19 @@ export function QiOverviewPage() {
       requests: reqCount.count ?? 0,
       revenuePaid: paid,
     });
-    setUpcoming((upcomingRes.data ?? []) as TrainingSession[]);
-    setRequests((reqRows.data ?? []) as TrainingRequest[]);
+    setUpcoming(upcomingSessions);
+    setRequests(pendingRequests.rows);
     setLastUpdated(new Date());
     setLoading(false);
   }
 
   useEffect(() => {
-    void loadOverview();
-
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRefresh = () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => {
-        void loadOverview();
-      }, 400);
-    };
+    const refresh = () =>
+      void loadOverview().catch((err: unknown) => {
+        console.error(err);
+        setLiveStatus("error");
+      });
+    refresh();
 
     let currentStatus: "connecting" | "live" | "error" = "connecting";
     const unsubscribe = firebaseClient.subscribeCollections(
@@ -197,7 +235,7 @@ export function QiOverviewPage() {
         "training_requests",
         ...(isTrainerView ? [] : ["invoices"]),
       ],
-      scheduleRefresh,
+      refresh,
       (status) => {
         currentStatus = status;
         setLiveStatus(status);
@@ -207,12 +245,11 @@ export function QiOverviewPage() {
     // Fallback poll only when realtime listener isn't live and tab is visible
     const pollId = window.setInterval(() => {
       if (currentStatus !== "live" && document.visibilityState === "visible") {
-        void loadOverview();
+        refresh();
       }
     }, 60000);
 
     return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
       window.clearInterval(pollId);
       unsubscribe();
     };
@@ -356,15 +393,18 @@ const emptyOrgForm = {
 
 export function QiOrganizationsPage() {
   const navigate = useNavigate();
-  const [rows, setRows] = useState<
-    Array<
-      Organization & {
-        member_count?: number;
-        pending_request_count?: number;
-        contact_display_name?: string | null;
+  const [rows, setRows] = useState<Organization[]>([]);
+  /** Counts and contact names of the organizations on screen. */
+  const [details, setDetails] = useState<
+    Record<
+      string,
+      {
+        member_count: number;
+        pending_request_count: number;
+        admin_name: string | null;
       }
     >
-  >([]);
+  >({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -403,12 +443,9 @@ export function QiOrganizationsPage() {
         org.contact_email,
         org.contact_phone,
         org.contact_person_name,
-        org.contact_display_name,
         org.gst_number,
         org.status,
         org.notes,
-        String(org.member_count ?? ""),
-        String(org.pending_request_count ?? ""),
         ...(org.iso_accreditations ?? []),
       ]
         .filter(Boolean)
@@ -418,68 +455,63 @@ export function QiOrganizationsPage() {
     });
   }, [rows, search]);
 
+  const pages = useLocalPages(filteredRows, { resetKey: search });
+
   async function load() {
-    const [
-      { data: orgs },
-      { data: members },
-      { data: pendingReqs },
-      { data: admins },
-    ] = await Promise.all([
-      firebaseClient
-        .from("organizations")
-        .select("*")
-        .eq("type", "tenant")
-        .order("created_at", { ascending: false }),
-      firebaseClient
-        .from("profiles")
-        .select("org_id")
-        .in("role", ["org_admin", "org_employee"]),
-      firebaseClient
-        .from("training_requests")
-        .select("org_id")
-        .eq("status", "pending")
-        .not("org_id", "is", null),
-      firebaseClient
-        .from("profiles")
-        .select("org_id, full_name")
-        .eq("role", "org_admin"),
-    ]);
-
-    const countByOrg = new Map<string, number>();
-    for (const m of members ?? []) {
-      if (!m.org_id) continue;
-      countByOrg.set(m.org_id, (countByOrg.get(m.org_id) ?? 0) + 1);
+    const { data, error: err } = await firebaseClient
+      .from("organizations")
+      .select("*")
+      .eq("type", "tenant")
+      .order("created_at", { ascending: false });
+    if (err) {
+      setError(err.message);
+      return;
     }
-
-    const pendingByOrg = new Map<string, number>();
-    for (const r of pendingReqs ?? []) {
-      if (!r.org_id) continue;
-      pendingByOrg.set(r.org_id, (pendingByOrg.get(r.org_id) ?? 0) + 1);
-    }
-
-    const adminNameByOrg = new Map<string, string>();
-    for (const a of admins ?? []) {
-      if (!a.org_id || !a.full_name) continue;
-      if (!adminNameByOrg.has(a.org_id)) {
-        adminNameByOrg.set(a.org_id, a.full_name);
-      }
-    }
-
-    setRows(
-      ((orgs ?? []) as Organization[]).map((o) => ({
-        ...o,
-        member_count: countByOrg.get(o.id) ?? 0,
-        pending_request_count: pendingByOrg.get(o.id) ?? 0,
-        contact_display_name:
-          o.contact_person_name?.trim() ||
-          adminNameByOrg.get(o.id) ||
-          null,
-      })),
-    );
+    const orgs = (data ?? []) as Organization[];
+    setRows(orgs);
     setSelectedIds((prev) =>
-      prev.filter((id) => (orgs ?? []).some((o) => o.id === id)),
+      prev.filter((id) => orgs.some((o) => o.id === id)),
     );
   }
+
+  const visibleIds = pages.rows.map((o) => o.id).join();
+  useEffect(() => {
+    let cancelled = false;
+    const countRole = (orgId: string, role: AppRole) =>
+      countRows({ table: "profiles", where: { org_id: orgId, role } });
+    for (const org of pages.rows) {
+      void (async () => {
+        const [admins, employees, pending, admin] = await Promise.all([
+          countRole(org.id, "org_admin"),
+          countRole(org.id, "org_employee"),
+          countPendingRequests("org_id", org.id),
+          org.contact_person_name?.trim()
+            ? null
+            : firebaseClient
+                .from("profiles")
+                .select("full_name, role")
+                .eq("org_id", org.id)
+                .eq("role", "org_admin"),
+        ]);
+        if (cancelled) return;
+        const adminName = (
+          (admin?.data ?? []) as Pick<Profile, "full_name">[]
+        ).find((a) => a.full_name)?.full_name;
+        setDetails((prev) => ({
+          ...prev,
+          [org.id]: {
+            member_count: (admins ?? 0) + (employees ?? 0),
+            pending_request_count: pending,
+            admin_name: adminName ?? null,
+          },
+        }));
+      })().catch((err: unknown) => console.error(err));
+    }
+    return () => {
+      cancelled = true;
+    };
+    // `rows` changes with every refresh, which should count again.
+  }, [visibleIds, rows]);
 
   useEffect(() => {
     void load();
@@ -1139,7 +1171,7 @@ export function QiOrganizationsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map((org) => (
+                {pages.rows.map((org) => (
                   <tr key={org.id} className="hover:bg-slate-50/80">
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <input
@@ -1174,12 +1206,13 @@ export function QiOrganizationsPage() {
                         onClick={() => void openOrgEmployees(org)}
                         aria-label={`View employees of ${org.name}`}
                       >
-                        {org.member_count ?? 0} View
+                        {details[org.id]?.member_count ?? "…"} View
                       </button>
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-xs text-slate-700">
                       <div className="font-semibold text-slate-900">
-                        {org.contact_display_name ||
+                        {org.contact_person_name?.trim() ||
+                          details[org.id]?.admin_name ||
                           org.contact_person_name ||
                           "—"}
                       </div>
@@ -1210,14 +1243,14 @@ export function QiOrganizationsPage() {
                         onClick={() => openOrgWorkspace(org)}
                       >
                         View Request
-                        {(org.pending_request_count ?? 0) > 0 ? (
+                        {(details[org.id]?.pending_request_count ?? 0) > 0 ? (
                           <span
                             className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white"
-                            aria-label={`${org.pending_request_count} pending requests`}
+                            aria-label={`${details[org.id].pending_request_count} pending requests`}
                           >
-                            {org.pending_request_count! > 99
+                            {details[org.id].pending_request_count > 99
                               ? "99+"
-                              : org.pending_request_count}
+                              : details[org.id].pending_request_count}
                           </span>
                         ) : null}
                       </button>
@@ -1227,6 +1260,7 @@ export function QiOrganizationsPage() {
               </tbody>
             </table>
           </div>
+          <TablePager label="Organizations" list={pages} />
         </Panel>
       )}
     </div>
@@ -1350,9 +1384,10 @@ export function QiAssignProgrammesPage() {
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [programmes, setProgrammes] = useState<TrainingProgramme[]>([]);
   const [trainers, setTrainers] = useState<Profile[]>([]);
-  const [assignCandidates, setAssignCandidates] = useState<AssignCandidate[]>(
-    [],
-  );
+  /** Everybody ticked in the picker, also when the list shows others. */
+  const [pickedPeople, setPickedPeople] = useState<
+    Record<string, AssignCandidate>
+  >({});
   const [approvedRequests, setApprovedRequests] = useState<
     ApprovedRequestRow[]
   >([]);
@@ -1443,6 +1478,18 @@ export function QiAssignProgrammesPage() {
   >("all");
   const [trainerFilter, setTrainerFilter] = useState("");
   const [orgFilter, setOrgFilter] = useState("");
+  const filtersActive =
+    tableSearch.trim() !== "" ||
+    statusFilter !== "all" ||
+    trainerFilter !== "" ||
+    orgFilter !== "";
+  const { limit: readLimit, readMore } = useReadLimit(filtersActive);
+  const [listState, setListState] = useState({
+    loading: true,
+    hasOlder: false,
+    total: null as number | null,
+  });
+  const loadTicket = useRef(0);
 
   const meetingPlatforms = [
     { value: "zoom", label: "Zoom Meeting" },
@@ -1453,24 +1500,39 @@ export function QiAssignProgrammesPage() {
   ];
 
   async function load() {
-    let requestsQuery = firebaseClient
-      .from("training_requests")
-      .select("*")
-      .eq("hidden_from_qi", false)
-      .in("status", ["approved", "hold", "scheduled", "completed"])
-      .order("updated_at", { ascending: false });
-
-    // Trainer login: only trainings assigned to this trainer
-    if (isTrainerView && qiProfile?.id) {
-      requestsQuery = requestsQuery.eq("trainer_id", qiProfile.id);
+    const ticket = ++loadTicket.current;
+    setListState((prev) => ({ ...prev, loading: true }));
+    try {
+      await loadTrainings(ticket);
+    } catch (err) {
+      if (ticket !== loadTicket.current) return;
+      setListState((prev) => ({ ...prev, loading: false }));
+      setError(
+        `The trainings could not be loaded: ${
+          err instanceof Error ? err.message : "please try again."
+        }`,
+      );
     }
+  }
 
+  async function loadTrainings(ticket: number) {
+    const source = {
+      table: "training_requests",
+      where: {
+        hidden_from_qi: false,
+        status: ["approved", "hold", "scheduled", "completed"],
+        // Trainer login: only trainings assigned to this trainer
+        ...(isTrainerView && qiProfile?.id ? { trainer_id: qiProfile.id } : {}),
+      },
+      // Not updated_at: a row would jump to the top while it is being edited.
+      orderBy: "created_at",
+    };
     const [
       { data: orgRows },
       { data: progRows },
-      { data: reqRows },
+      { rows: requests, next: older },
+      total,
       { data: trainerRows },
-      { data: peopleRows },
     ] = await Promise.all([
       firebaseClient
         .from("organizations")
@@ -1482,18 +1544,12 @@ export function QiAssignProgrammesPage() {
         .select("*")
         .eq("status", "published")
         .order("title"),
-      requestsQuery,
+      fetchPage<TrainingRequest>(source, readLimit),
+      countRows(source),
       firebaseClient
         .from("profiles")
         .select("*")
         .in("role", ["trainer", "super_admin", "employee"])
-        .eq("is_active", true)
-        .eq("approval_status", "approved")
-        .order("full_name"),
-      firebaseClient
-        .from("profiles")
-        .select("*")
-        .in("role", ["individual", "org_admin", "org_employee"])
         .eq("is_active", true)
         .eq("approval_status", "approved")
         .order("full_name"),
@@ -1502,10 +1558,6 @@ export function QiAssignProgrammesPage() {
     const orgList = (orgRows ?? []) as Organization[];
     const progList = (progRows ?? []) as TrainingProgramme[];
     const trainerList = (trainerRows ?? []) as Profile[];
-    let requests = (reqRows ?? []) as TrainingRequest[];
-    if (isTrainerView && qiProfile?.id) {
-      requests = requests.filter((r) => r.trainer_id === qiProfile.id);
-    }
     const orgNameById = new Map(orgList.map((o) => [o.id, o.name]));
     const progTitleById = new Map(progList.map((p) => [p.id, p.title]));
     const trainerNameById = new Map(
@@ -1513,20 +1565,6 @@ export function QiAssignProgrammesPage() {
         t.id,
         t.full_name?.trim() || t.email || "Trainer",
       ]),
-    );
-
-    const people = (peopleRows ?? []) as Profile[];
-    setAssignCandidates(
-      people.map((p) => {
-        const isIndividual = p.role === "individual";
-        return {
-          ...p,
-          org_name: p.org_id ? orgNameById.get(p.org_id) ?? null : null,
-          source_label: isIndividual
-            ? "Individual"
-            : orgNameById.get(p.org_id ?? "") || "Organization",
-        };
-      }),
     );
 
     const missingOrgIds = [
@@ -1628,36 +1666,24 @@ export function QiAssignProgrammesPage() {
     if (sessionIds.length > 0) {
       const { data: sessionRows } = await firebaseClient
         .from("training_sessions")
-        .select("id, training_request_id, meeting_link, meeting_platform")
+        .select("id, meeting_link, meeting_platform")
         .in("id", sessionIds);
-      const requestIdBySession = new Map(
-        requests.map((r) => [r.session_id, r.id]),
-      );
       for (const s of sessionRows ?? []) {
         sessionMeetingById.set(s.id, {
           meeting_link: s.meeting_link,
           meeting_platform: s.meeting_platform,
         });
-        // Sessions made before this field existed: without it their learners
-        // cannot open the session.
-        if (!s.training_request_id) {
-          void firebaseClient
-            .from("training_sessions")
-            .update({ training_request_id: requestIdBySession.get(s.id) })
-            .eq("id", s.id)
-            .then(({ error: linkErr }) => {
-              if (linkErr) console.error(linkErr.message);
-            });
-        }
       }
     }
 
+    // A newer refresh, or one that reads more rows, has started meanwhile.
+    if (ticket !== loadTicket.current) return;
+    setListState({ loading: false, hasOlder: older !== null, total });
     setOrgs(orgList);
     setProgrammes(progList);
     setTrainers(trainerList);
     setApprovedRequests(
-      requests
-        .map((r) => {
+      requests.map((r) => {
           const sessionMeeting = r.session_id
             ? sessionMeetingById.get(r.session_id)
             : null;
@@ -1681,11 +1707,7 @@ export function QiAssignProgrammesPage() {
             meeting_link: sessionMeeting?.meeting_link ?? null,
             meeting_platform: sessionMeeting?.meeting_platform ?? null,
           };
-        })
-        .sort(
-          (a, b) =>
-            (b.employee_ids?.length ?? 0) - (a.employee_ids?.length ?? 0),
-        ),
+        }),
     );
     setSelectedIds((prev) =>
       prev.filter((id) => requests.some((r) => r.id === id)),
@@ -1705,7 +1727,12 @@ export function QiAssignProgrammesPage() {
     return () => {
       unsubscribe();
     };
-  }, [isTrainerView, qiProfile?.id]);
+  }, [isTrainerView, qiProfile?.id, readLimit]);
+
+  useEffect(() => {
+    if (isTrainerView) return;
+    linkOlderSessions().catch((err: unknown) => console.error(err));
+  }, [isTrainerView]);
 
   function openAssignModal(prefill?: { programmeId?: string }) {
     setError(null);
@@ -1743,6 +1770,16 @@ export function QiAssignProgrammesPage() {
     setPickerDraftIds([]);
   }
 
+  function toCandidate(person: Profile): AssignCandidate {
+    const orgName = orgs.find((o) => o.id === person.org_id)?.name ?? null;
+    return {
+      ...person,
+      org_name: orgName,
+      source_label:
+        person.role === "individual" ? "Individual" : orgName || "Organization",
+    };
+  }
+
   function openParticipantPicker() {
     setPickerDraftIds(assign.participantIds);
     setParticipantSearch("");
@@ -1754,13 +1791,24 @@ export function QiAssignProgrammesPage() {
     setShowParticipantPicker(false);
   }
 
-  function togglePickerParticipant(id: string) {
+  function rememberPeople(people: AssignCandidate[]) {
+    setPickedPeople((prev) => ({
+      ...prev,
+      ...Object.fromEntries(people.map((p) => [p.id, p])),
+    }));
+  }
+
+  function togglePickerParticipant(person: AssignCandidate) {
+    const { id } = person;
+    rememberPeople([person]);
     setPickerDraftIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   }
 
-  function togglePickerSelectAll(visibleIds: string[]) {
+  function togglePickerSelectAll(people: AssignCandidate[]) {
+    rememberPeople(people);
+    const visibleIds = people.map((p) => p.id);
     const allSelected =
       visibleIds.length > 0 &&
       visibleIds.every((id) => pickerDraftIds.includes(id));
@@ -1796,9 +1844,7 @@ export function QiAssignProgrammesPage() {
     }
 
     const programme = programmes.find((p) => p.id === assign.programmeId);
-    const selectedPeople = assignCandidates.filter((p) =>
-      assign.participantIds.includes(p.id),
-    );
+    const selectedPeople = selectedAssignParticipants;
     const orgIds = [
       ...new Set(
         selectedPeople
@@ -2940,12 +2986,6 @@ export function QiAssignProgrammesPage() {
     );
   }
 
-  const filtersActive =
-    tableSearch.trim() !== "" ||
-    statusFilter !== "all" ||
-    trainerFilter !== "" ||
-    orgFilter !== "";
-
   const filteredApprovedRequests = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     return approvedRequests.filter((row) => {
@@ -3066,31 +3106,55 @@ export function QiAssignProgrammesPage() {
   }
 
   const selectedProgramme = programmes.find((p) => p.id === assign.programmeId);
-  const selectedAssignParticipants = assignCandidates.filter((p) =>
-    assign.participantIds.includes(p.id),
-  );
+  const selectedAssignParticipants = assign.participantIds
+    .map((id) => pickedPeople[id])
+    .filter(Boolean);
 
   const filteredProgrammes = programmes.filter((p) =>
     p.title.toLowerCase().includes(programmeSearch.trim().toLowerCase()),
   );
 
-  const filteredAssignCandidates = useMemo(() => {
-    const q = participantSearch.trim().toLowerCase();
-    if (!q) return assignCandidates;
-    return assignCandidates.filter((p) => {
-      const hay = [
-        p.full_name,
-        p.email,
-        p.mobile,
-        p.org_name,
-        p.source_label,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [assignCandidates, participantSearch]);
+  const pickerOpen = showAssignModal && showParticipantPicker;
+  const allLearners = usePagedRows<Profile>(
+    pickerOpen
+      ? {
+          table: "profiles",
+          where: {
+            role: LEARNER_ROLES,
+            is_active: true,
+            approval_status: "approved",
+          },
+          orderBy: "full_name",
+          ascending: true,
+        }
+      : null,
+    50,
+  );
+  const learnerSearch = usePeopleSearch(pickerOpen ? participantSearch : "", {
+    roles: LEARNER_ROLES,
+    orgs,
+    keep: (p) => p.is_active === true && p.approval_status === "approved",
+  });
+  const foundPages = useLocalPages(
+    learnerSearch.people ?? [],
+    { resetKey: participantSearch },
+    50,
+  );
+  const pickerPages = learnerSearch.people ? foundPages : allLearners;
+  const shownCandidates = pickerPages.rows.map(toCandidate);
+  /** What "Select All" ticks: everybody found, or the page on screen. */
+  const selectableCandidates = learnerSearch.people
+    ? learnerSearch.people.map(toCandidate)
+    : shownCandidates;
+  const allCandidatesPicked =
+    selectableCandidates.length > 0 &&
+    selectableCandidates.every((p) => pickerDraftIds.includes(p.id));
+
+  const trainingPages = useLocalPages(filteredApprovedRequests, {
+    resetKey: [tableSearch, statusFilter, trainerFilter, orgFilter].join("|"),
+    readMore,
+    ...listState,
+  });
 
   return (
     <div>
@@ -3247,13 +3311,21 @@ export function QiAssignProgrammesPage() {
       {approvedRequests.length === 0 ? (
         <EmptyState
           message={
-            isTrainerView
-              ? "No trainings assigned to you yet."
-              : "No assigned or completed trainings yet."
+            listState.loading
+              ? "Loading trainings…"
+              : isTrainerView
+                ? "No trainings assigned to you yet."
+                : "No assigned or completed trainings yet."
           }
         />
       ) : filteredApprovedRequests.length === 0 ? (
-        <EmptyState message="No trainings match your search or filters." />
+        <EmptyState
+          message={
+            listState.loading
+              ? "Searching all trainings…"
+              : "No trainings match your search or filters."
+          }
+        />
       ) : (
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
@@ -3298,7 +3370,7 @@ export function QiAssignProgrammesPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredApprovedRequests.map((row) => {
+                {trainingPages.rows.map((row) => {
                   const participantCount = row.employee_ids?.length ?? 0;
                   const scheduleStatus =
                     row.status === "scheduled"
@@ -3494,6 +3566,7 @@ export function QiAssignProgrammesPage() {
               </tbody>
             </table>
           </div>
+          <TablePager label="Trainings" list={trainingPages} />
         </Panel>
       )}
 
@@ -4694,25 +4767,25 @@ export function QiAssignProgrammesPage() {
               />
               <button
                 type="button"
-                className="text-xs font-semibold text-indigo-600 hover:underline"
-                onClick={() =>
-                  togglePickerSelectAll(
-                    filteredAssignCandidates.map((p) => p.id),
-                  )
-                }
+                disabled={selectableCandidates.length === 0}
+                className="text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-50"
+                onClick={() => togglePickerSelectAll(selectableCandidates)}
               >
-                {filteredAssignCandidates.length > 0 &&
-                filteredAssignCandidates.every((p) =>
-                  pickerDraftIds.includes(p.id),
-                )
-                  ? "Clear Visible"
-                  : "Select Visible"}
+                {allCandidatesPicked ? "Clear" : "Select"} All{" "}
+                {selectableCandidates.length.toLocaleString("en-IN")}
               </button>
             </div>
+            <div className="mb-3 empty:hidden">
+              <PeopleSearchNote search={learnerSearch} />
+            </div>
 
-            {filteredAssignCandidates.length === 0 ? (
+            {shownCandidates.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
-                No organizations or individuals found.
+                {pickerPages.error
+                  ? `The list could not be loaded: ${pickerPages.error}`
+                  : learnerSearch.searching || pickerPages.loading
+                    ? "Loading…"
+                    : "No organizations or individuals found."}
               </p>
             ) : (
               <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
@@ -4722,18 +4795,11 @@ export function QiAssignProgrammesPage() {
                       <th className="w-10 border border-slate-200 px-2 py-2 text-center">
                         <input
                           type="checkbox"
-                          checked={
-                            filteredAssignCandidates.length > 0 &&
-                            filteredAssignCandidates.every((p) =>
-                              pickerDraftIds.includes(p.id),
-                            )
-                          }
+                          checked={allCandidatesPicked}
                           onChange={() =>
-                            togglePickerSelectAll(
-                              filteredAssignCandidates.map((p) => p.id),
-                            )
+                            togglePickerSelectAll(selectableCandidates)
                           }
-                          aria-label="Select all visible participants"
+                          aria-label="Select all listed participants"
                         />
                       </th>
                       <th className="border border-slate-200 px-2 py-2 text-left">
@@ -4751,13 +4817,13 @@ export function QiAssignProgrammesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredAssignCandidates.map((p) => (
+                    {shownCandidates.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/80">
                         <td className="border border-slate-200 px-2 py-2 text-center">
                           <input
                             type="checkbox"
                             checked={pickerDraftIds.includes(p.id)}
-                            onChange={() => togglePickerParticipant(p.id)}
+                            onChange={() => togglePickerParticipant(p)}
                             aria-label={`Select ${p.full_name || p.email}`}
                           />
                         </td>
@@ -4779,6 +4845,7 @@ export function QiAssignProgrammesPage() {
                 </table>
               </div>
             )}
+            <TablePager label="Participants" list={pickerPages} />
 
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
@@ -4967,9 +5034,20 @@ export function QiIndividualsPage() {
     country: "",
   };
 
-  const [rows, setRows] = useState<
-    Array<Profile & { pending_request_count?: number }>
-  >([]);
+  const [search, setSearch] = useState("");
+  const everyone = usePagedRows<Profile>({
+    table: "profiles",
+    where: { role: "individual" },
+    orderBy: "created_at",
+  });
+  const learnerSearch = usePeopleSearch(search, { roles: ["individual"] });
+  const foundPages = useLocalPages(learnerSearch.people ?? [], {
+    resetKey: search,
+  });
+  const pages = learnerSearch.people ? foundPages : everyone;
+  const { rows } = pages;
+  /** Pending requests of the learners on screen. */
+  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -4984,53 +5062,28 @@ export function QiIndividualsPage() {
   >([]);
   const [loadingRequests] = useState(false);
 
-  async function load() {
-    const [{ data: people }, { data: pendingReqs }] = await Promise.all([
-      firebaseClient
-        .from("profiles")
-        .select("*")
-        .eq("role", "individual")
-        .order("created_at", { ascending: false }),
-      firebaseClient
-        .from("training_requests")
-        .select("requested_by")
-        .eq("status", "pending")
-        .not("requested_by", "is", null),
-    ]);
+  const visibleIds = rows.map((p) => p.id).join();
 
-    const pendingByUser = new Map<string, number>();
-    for (const r of pendingReqs ?? []) {
-      if (!r.requested_by) continue;
-      pendingByUser.set(
-        r.requested_by,
-        (pendingByUser.get(r.requested_by) ?? 0) + 1,
-      );
-    }
-
-    const list = ((people ?? []) as Profile[]).map((p) => ({
-      ...p,
-      pending_request_count: pendingByUser.get(p.id) ?? 0,
-    }));
-    setRows(list);
-    setSelectedIds((prev) =>
-      prev.filter((id) => list.some((p) => p.id === id)),
+  async function countPending() {
+    if (!visibleIds) return;
+    const counts = await Promise.all(
+      visibleIds
+        .split(",")
+        .map(async (id) => [id, await countPendingRequests("requested_by", id)]),
     );
+    setPendingCounts((prev) => ({ ...prev, ...Object.fromEntries(counts) }));
+  }
+
+  async function load() {
+    await Promise.all([everyone.reload(), learnerSearch.reload()]);
   }
 
   useEffect(() => {
-    void load();
-
-    const unsubscribe = firebaseClient.subscribeCollections(
-      ["training_requests"],
-      () => {
-        void load();
-      },
-    );
-
-    return () => {
-      unsubscribe();
-    };
-  }, []);
+    const count = () =>
+      void countPending().catch((err: unknown) => console.error(err));
+    count();
+    return firebaseClient.subscribeCollections(["training_requests"], count);
+  }, [visibleIds]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -5038,12 +5091,15 @@ export function QiIndividualsPage() {
     );
   }
 
+  const allShownSelected =
+    rows.length > 0 && rows.every((p) => selectedIds.includes(p.id));
+
   function toggleSelectAll() {
-    if (selectedIds.length === rows.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(rows.map((p) => p.id));
-    }
+    const shown = rows.map((p) => p.id);
+    setSelectedIds((prev) => {
+      const others = prev.filter((id) => !shown.includes(id));
+      return allShownSelected ? others : [...others, ...shown];
+    });
   }
 
   function updateForm(field: keyof typeof emptyForm, value: string) {
@@ -5597,8 +5653,30 @@ export function QiIndividualsPage() {
         </div>
       ) : null}
 
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search name, email, mobile…"
+          aria-label="Search individuals"
+          className="w-full max-w-sm rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+        <PeopleSearchNote search={learnerSearch} />
+      </div>
+
       {rows.length === 0 ? (
-        <EmptyState message="No individual learners yet." />
+        <EmptyState
+          message={
+            pages.error
+              ? `The list could not be loaded: ${pages.error}`
+              : pages.loading || learnerSearch.searching
+                ? "Loading…"
+                : learnerSearch.people
+                  ? "No individuals match your search."
+                  : "No individual learners yet."
+          }
+        />
       ) : (
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
@@ -5608,9 +5686,7 @@ export function QiIndividualsPage() {
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
                       type="checkbox"
-                      checked={
-                        rows.length > 0 && selectedIds.length === rows.length
-                      }
+                      checked={allShownSelected}
                       onChange={toggleSelectAll}
                       aria-label="Select all learners"
                       className="h-4 w-4"
@@ -5736,14 +5812,14 @@ export function QiIndividualsPage() {
                         onClick={() => void openLearnerRequests(p)}
                       >
                         View Request
-                        {(p.pending_request_count ?? 0) > 0 ? (
+                        {(pendingCounts[p.id] ?? 0) > 0 ? (
                           <span
                             className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white"
-                            aria-label={`${p.pending_request_count} pending requests`}
+                            aria-label={`${pendingCounts[p.id]} pending requests`}
                           >
-                            {p.pending_request_count! > 99
+                            {pendingCounts[p.id] > 99
                               ? "99+"
-                              : p.pending_request_count}
+                              : pendingCounts[p.id]}
                           </span>
                         ) : null}
                       </button>
@@ -5765,6 +5841,7 @@ export function QiIndividualsPage() {
               </tbody>
             </table>
           </div>
+          <TablePager label="Individuals" list={pages} />
         </Panel>
       )}
     </div>

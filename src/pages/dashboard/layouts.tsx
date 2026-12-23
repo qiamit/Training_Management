@@ -33,10 +33,10 @@ export function QiDashboardLayout() {
     let cancelled = false;
     void firebaseClient
       .from("training_participant_payments")
-      .select("id")
+      .select("id", { count: "exact", head: true })
       .eq("payment_status", "submitted")
-      .then(({ data, error }) => {
-        if (!cancelled && !error) setProofsWaiting((data ?? []).length);
+      .then(({ count, error }) => {
+        if (!cancelled && !error) setProofsWaiting(count ?? 0);
       });
     return () => {
       cancelled = true;
@@ -50,10 +50,10 @@ export function QiDashboardLayout() {
     const loadCount = () =>
       void firebaseClient
         .from("enquiries")
-        .select("id")
+        .select("id", { count: "exact", head: true })
         .eq("status", "new")
-        .then(({ data, error }) => {
-          if (!cancelled && !error) setNewEnquiries((data ?? []).length);
+        .then(({ count, error }) => {
+          if (!cancelled && !error) setNewEnquiries(count ?? 0);
         });
     loadCount();
     window.addEventListener("qi-enquiries-updated", loadCount);
