@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   signOut as firebaseSignOut,
 } from "firebase/auth";
 import {
@@ -343,7 +344,8 @@ export async function createOrgEmployeeWithSecondaryAuth(params: {
   email: string;
   password: string;
   orgId: string;
-  inviteId: string;
+  /** The invite record to mark as accepted, when one was made. */
+  inviteId?: string;
   fullName: string;
   designation: string;
   mobile: string;
@@ -388,10 +390,19 @@ export async function createOrgEmployeeWithSecondaryAuth(params: {
       created_at: now,
       updated_at: now,
     };
-    await setDoc(doc(firestore, "profiles", uid), profile);
-    await updateDoc(doc(firestore, "org_invites", params.inviteId), {
-      accepted_at: now,
-    });
+    try {
+      await setDoc(doc(firestore, "profiles", uid), profile);
+    } catch (err) {
+      // A login without a profile cannot be used, and would block this email
+      // from being added again.
+      await deleteUser(cred.user).catch(() => {});
+      throw err;
+    }
+    if (params.inviteId) {
+      await updateDoc(doc(firestore, "org_invites", params.inviteId), {
+        accepted_at: now,
+      });
+    }
     return { userId: uid };
   } finally {
     await firebaseSignOut(secondaryAuth).catch(() => {});
