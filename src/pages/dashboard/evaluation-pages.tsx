@@ -15,6 +15,12 @@ import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
+import {
+  certificateVerifyUrl,
+  loadCertificateVerification,
+  qrCodeSvg,
+  saveCertificateVerification,
+} from "@/lib/certificates/verification";
 import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { firebaseClient, firestore } from "@/lib/firebase/client";
 import type {
@@ -1179,6 +1185,8 @@ export function QiEvaluationPage() {
     issuedAt: string;
     trainingCode?: string | null;
     trainingDate?: string | null;
+    /** Left out when the public check page has no record to show. */
+    verifyUrl?: string | null;
   }) {
     const brand = letterhead;
     const primary = brand.primaryColor || "#0a3d4c";
@@ -1642,8 +1650,20 @@ export function QiEvaluationPage() {
     .signs {
       display: flex;
       justify-content: flex-end;
+      align-items: flex-end;
       margin-bottom: 18px;
     }
+    .verify {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-right: auto;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .verify svg { display: block; flex: none; }
+    .verify strong { display: block; color: var(--primary); font-size: 13px; }
     .sign {
       min-width: 220px;
       max-width: 360px;
@@ -1815,6 +1835,11 @@ export function QiEvaluationPage() {
 
         <div class="footer-block">
           <div class="signs">
+            ${
+              args.verifyUrl
+                ? `<div class="verify">${qrCodeSvg(args.verifyUrl)}<div><strong>Scan to Verify</strong>${escapeHtml(BRAND.websiteLabel)}</div></div>`
+                : ""
+            }
             <div class="sign">
               <div class="line"></div>
               ${
@@ -1861,6 +1886,8 @@ export function QiEvaluationPage() {
     setCertBusyId(row.id);
     try {
       const issuedAt = new Date().toISOString();
+      const existing = certificatesByUser[row.user_id];
+      const certId = existing?.id ?? crypto.randomUUID();
       const title = `Certificate — ${certificatesGroup.programme_title}`;
       const html = buildCertificateHtml({
         traineeName: row.trainee_name,
@@ -1872,13 +1899,12 @@ export function QiEvaluationPage() {
         issuedAt,
         trainingCode: certificatesGroup.training_code,
         trainingDate: certificatesGroup.training_date,
+        verifyUrl: certificateVerifyUrl(certId),
       });
 
-      const existing = certificatesByUser[row.user_id];
       // New certificates start on hold; an already released one stays released.
       const held = existing ? existing.held : true;
       const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
-      const certId = existing?.id ?? crypto.randomUUID();
       const previousPath = existing?.storage_path ?? null;
       // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
       // the browser serving the previously cached file to the trainee.
@@ -1896,6 +1922,16 @@ export function QiEvaluationPage() {
         setError(uploadErr.message);
         return;
       }
+
+      // Saved before the certificate row, so a printed QR code never points at
+      // a missing record. It stays unreadable until the certificate is released.
+      await saveCertificateVerification(
+        verificationRecord(row, certificatesGroup, {
+          id: certId,
+          created_at: existing?.created_at ?? issuedAt,
+          issued_at: issuedAt,
+        }),
+      );
 
       if (existing) {
         const { data, error: updErr } = await firebaseClient
@@ -1949,9 +1985,31 @@ export function QiEvaluationPage() {
           ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
           : `Certificate regenerated for ${row.trainee_name}.`,
       );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not generate the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
+  }
+
+  function verificationRecord(
+    row: EvalRow,
+    group: ProgrammeEvalGroup,
+    cert: Pick<Certificate, "id" | "created_at" | "issued_at">,
+  ) {
+    return {
+      id: cert.id,
+      trainee_name: row.trainee_name,
+      organization_name: row.trainee_org_name,
+      programme_title: group.programme_title,
+      training_code: group.training_code,
+      training_date: group.training_date,
+      passed: row.passed,
+      first_issued_at: cert.created_at,
+      issued_at: cert.issued_at,
+    };
   }
 
   async function viewCertificate(row: EvalRow) {
@@ -1961,6 +2019,12 @@ export function QiEvaluationPage() {
       return;
     }
     setError(null);
+    // Certificates released before QR codes existed have no public record, so
+    // a QR code on their preview would wrongly report "no match". One on hold
+    // gets its record when it is released at the latest.
+    const canVerify =
+      cert.held ||
+      (await loadCertificateVerification(cert.id).catch(() => null)) != null;
     const html = buildCertificateHtml({
       traineeName: row.trainee_name,
       organizationName: row.trainee_org_name,
@@ -1971,6 +2035,7 @@ export function QiEvaluationPage() {
       issuedAt: cert.issued_at,
       trainingCode: certificatesGroup?.training_code,
       trainingDate: certificatesGroup?.training_date,
+      verifyUrl: canVerify ? certificateVerifyUrl(cert.id) : null,
     });
     let openUrl: string | null = null;
     if (cert.storage_path) {
@@ -2078,6 +2143,12 @@ export function QiEvaluationPage() {
           [row.user_id]: { ...cert, held: false },
         }));
       }
+      // Certificates generated before QR codes existed have no public record.
+      if (certificatesGroup && !(await loadCertificateVerification(cert.id))) {
+        await saveCertificateVerification(
+          verificationRecord(row, certificatesGroup, cert),
+        );
+      }
       const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
@@ -2106,6 +2177,10 @@ export function QiEvaluationPage() {
         return;
       }
       setMessage(`Certificate notification sent to ${row.trainee_name}.`);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not send the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
