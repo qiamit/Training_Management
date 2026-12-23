@@ -7,7 +7,7 @@ import {
   setPersistence,
   type Auth,
 } from "firebase/auth";
-import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
+import { connectFirestoreEmulator, initializeFirestore, type Firestore } from "firebase/firestore";
 import { connectStorageEmulator, getStorage, type FirebaseStorage } from "firebase/storage";
 import { getFunctions, type Functions } from "firebase/functions";
 
@@ -42,7 +42,12 @@ if (typeof window !== "undefined") {
     /* fallback to default persistence */
   });
 }
-export const firestore: Firestore = getFirestore(firebaseApp);
+// Optional fields are often undefined inside lists (a written question has no
+// options, a written answer no selected option). Without this setting Firestore
+// refuses the whole save.
+export const firestore: Firestore = initializeFirestore(firebaseApp, {
+  ignoreUndefinedProperties: true,
+});
 export const firebaseStorage: FirebaseStorage = getStorage(firebaseApp);
 
 /**
