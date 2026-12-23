@@ -65,6 +65,29 @@ test("the trainer hears only once the training is scheduled", () => {
   assert.deepEqual(swapped.map((p) => p.audience.id), ["t2"]);
 });
 
+test("invited learners hear of a new date, others wait for their invitation", () => {
+  const scheduled = request({
+    status: "scheduled",
+    trainer_id: "t1",
+    training_date: "2026-12-28",
+    employee_ids: ["admin", "w1", "w2"],
+  });
+  const learnerPlans = (before, after) =>
+    plansForTrainingRequest("r", before, after, "ev").filter((p) => p.audience.to === "learners");
+  const moved = { ...scheduled, training_date: "2026-12-30" };
+  assert.deepEqual(learnerPlans(scheduled, moved), []);
+
+  const sent = { invitation_sent_at: "2026-12-24T06:00:00.000Z" };
+  const [plan] = learnerPlans({ ...scheduled, ...sent }, { ...moved, ...sent });
+  // The requester is told separately, so is not told twice.
+  assert.deepEqual(plan.audience.ids, ["w1", "w2"]);
+  assert.match(plan.body, /now on 30 Dec 2026/);
+  assert.equal(plan.link("org_employee"), "/dashboard/individual/assigned-trainings");
+  assert.deepEqual(learnerPlans({ ...scheduled, ...sent }, { ...scheduled, ...sent, trainer_id: "t2" }), []);
+  const [resumed] = learnerPlans({ ...moved, ...sent, status: "hold" }, { ...moved, ...sent });
+  assert.equal(resumed.title, "Training scheduled: ISO 17025");
+});
+
 test("one payment for many learners is one notification, without amounts", () => {
   const row = (user_id, payment_status) => ({
     training_request_id: "r",

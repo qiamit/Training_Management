@@ -42,6 +42,14 @@ async function findPeople(audience: Audience): Promise<Person[]> {
     );
     return person && audience.roles.includes(person.role) ? [person] : [];
   }
+  if (audience.to === "learners") {
+    const rows = await Promise.all(
+      [...new Set(audience.ids)].map(async (id) =>
+        activePerson(id, (await readRow("profiles", id)) ?? undefined),
+      ),
+    );
+    return rows.filter((p): p is Person => p !== null);
+  }
   const learner = await readRow("profiles", audience.learnerId);
   if (!learner) return [];
   if (learner.role !== "org_admin" && learner.role !== "org_employee") {

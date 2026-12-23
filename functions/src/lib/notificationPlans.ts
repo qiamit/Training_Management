@@ -14,6 +14,8 @@ export type Audience =
   | { to: "office"; except?: string | null }
   /** One person, only while they hold one of these roles. */
   | { to: "person"; id: string; roles: readonly string[] }
+  /** The learners of a training, whichever portal they use. */
+  | { to: "learners"; ids: readonly string[] }
   /** Whoever pays for this learner: the learner, or their organization's admins. */
   | { to: "payer"; learnerId: string };
 
@@ -140,6 +142,25 @@ export function plansForTrainingRequest(
       kind: "training_scheduled",
       title: `${dateChanged ? "Training date changed" : "Training scheduled"}: ${name}`,
       body: date ? `The training is on ${date}.` : "Open Assigned Trainings for details.",
+      link: (role) => `${portal(role)}/assigned-trainings`,
+      metadata,
+    });
+  }
+  // Invited learners hold an invitation with the old date, so they hear of a
+  // new one too, also when it was moved while on hold. Before they are invited,
+  // the invitation itself brings them the date.
+  const learners = (Array.isArray(after.employee_ids) ? after.employee_ids : []).filter(
+    (id): id is string => typeof id === "string" && id !== "" && id !== requester,
+  );
+  const dayMoved = before !== null && before.training_date !== after.training_date;
+  const backFromHold = before !== null && before.status === "hold";
+  if (learners.length && (dayMoved || backFromHold) && text(before?.invitation_sent_at)) {
+    plans.push({
+      audience: { to: "learners", ids: learners },
+      key: `moved_${eventId}`,
+      kind: "training_scheduled",
+      title: `${dayMoved ? "Training date changed" : "Training scheduled"}: ${name}`,
+      body: `${date ? `The training is now on ${date}. ` : ""}Open Assigned Trainings for the time and meeting link.`,
       link: (role) => `${portal(role)}/assigned-trainings`,
       metadata,
     });
