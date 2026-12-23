@@ -1,4 +1,5 @@
 import { onRequest } from "firebase-functions/v2/https";
+import { messageDeliverySecrets } from "./lib/messageDelivery";
 import { handleCreateIndividual } from "./handlers/createIndividual";
 import { handleCreateOrganization } from "./handlers/createOrganization";
 import { handleCreateTrainer } from "./handlers/createTrainer";
@@ -57,7 +58,7 @@ export const submitEnquiry = onRequest(
   handleSubmitEnquiry,
 );
 export const sendTrainingInvitation = onRequest(
-  defaultOpts,
+  { ...defaultOpts, secrets: messageDeliverySecrets },
   handleSendTrainingInvitation,
 );
 

@@ -13,6 +13,12 @@ import { InfoHint } from "@/components/info-hint";
 import { ApiAccessCard } from "@/features/api-access/ApiAccessCard";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { externalMeetingHref } from "@/lib/meetings/links";
+import { InvitationResultsDialog } from "@/features/invitations/InvitationResultsDialog";
+import {
+  anyInvitationSent,
+  sendInvitations,
+  type InvitationOutcome,
+} from "@/features/invitations/send-invitations";
 import {
   loadPayerGroup,
   openPaymentProof,
@@ -1403,6 +1409,10 @@ export function QiAssignProgrammesPage() {
     trainingTime: "10:00",
   });
   const [showInviteDraft, setShowInviteDraft] = useState(false);
+  const [inviteOutcome, setInviteOutcome] = useState<{
+    programmeTitle: string;
+    outcome: InvitationOutcome;
+  } | null>(null);
   const [inviteDraftAi, setInviteDraftAi] = useState({
     tone: "professional",
     messageType: "invitation",
@@ -2223,7 +2233,6 @@ export function QiAssignProgrammesPage() {
           status: "scheduled",
           training_date: inviteForm.trainingDate,
           session_id: sessionId,
-          invitation_sent_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .eq("id", inviteRow.id);
@@ -2232,61 +2241,49 @@ export function QiAssignProgrammesPage() {
         return;
       }
 
-      const { data: emailResult, error: emailFnError } =
-        await firebaseClient.functions.invoke<{
-          ok?: boolean;
-          emailsSent?: number;
-          whatsappSent?: number;
-          appNotificationsCreated?: number;
-          emailConfigured?: boolean;
-          whatsappConfigured?: boolean;
-          whatsappLinks?: string[];
-          error?: string;
-        }>("send-training-invitation", {
-          body: {
-            sessionId,
-            trainingRequestId: inviteRow.id,
-            participantIds: inviteSelectedIds,
-            programmeTitle: inviteRow.programme_title,
-            meetingPlatform: inviteForm.platform,
-            meetingLink,
-            meetingPassword: inviteForm.meetingPassword.trim() || undefined,
-            startsAt: startsAtIso,
-            trainerName,
-            emailSubject: inviteDraftCustom?.subject,
-            emailHtmlTemplate: inviteDraftCustom?.htmlBody,
-          },
-        });
+      const outcome = await sendInvitations(
+        inviteSelectedIds.map((id) => {
+          const person = inviteParticipants.find((p) => p.id === id);
+          return { id, name: person?.full_name || person?.email || "Trainee" };
+        }),
+        {
+          sessionId: sessionId!,
+          trainingRequestId: inviteRow.id,
+          programmeTitle: inviteRow.programme_title,
+          meetingPlatform: inviteForm.platform,
+          meetingLink,
+          meetingPassword: inviteForm.meetingPassword.trim() || undefined,
+          startsAt: startsAtIso,
+          trainerName,
+          emailSubject: inviteDraftCustom?.subject,
+          emailHtmlTemplate: inviteDraftCustom?.htmlBody,
+        },
+      );
 
-      if (emailFnError) {
-        setMessage(
-          `Invitation saved for ${inviteSelectedIds.length} trainee(s) in Assigned Trainings. Delivery error: ${emailFnError.message}`,
+      if (!anyInvitationSent(outcome) && outcome.error) {
+        // Keep the form open so Send can be pressed again on the same session.
+        setInviteRow({ ...inviteRow, session_id: sessionId });
+        setError(
+          `The training is scheduled, but no invitation was confirmed as sent: ${outcome.error}`,
         );
-      } else if (emailResult?.error) {
-        setMessage(
-          `Invitation saved for ${inviteSelectedIds.length} trainee(s). Delivery: ${emailResult.error}`,
-        );
-      } else {
-        const emailPart = emailResult?.emailConfigured
-          ? `Email: ${emailResult.emailsSent ?? 0}`
-          : "Email: configure RESEND_API_KEY";
-        const appPart = `App: ${emailResult?.appNotificationsCreated ?? inviteSelectedIds.length}`;
-        const waPart = emailResult?.whatsappConfigured
-          ? `WhatsApp: ${emailResult.whatsappSent ?? 0}`
-          : `WhatsApp drafts: ${emailResult?.whatsappLinks?.length ?? 0}`;
-        setMessage(
-          `Invitation sent to ${inviteSelectedIds.length} trainee(s). ${emailPart}; ${waPart}; ${appPart}.`,
-        );
-
-        if (
-          !emailResult?.whatsappConfigured &&
-          emailResult?.whatsappLinks?.length
-        ) {
-          for (const wa of emailResult.whatsappLinks.slice(0, 8)) {
-            window.open(wa, "_blank", "noopener,noreferrer");
-          }
-        }
+        await load();
+        return;
       }
+
+      if (anyInvitationSent(outcome)) {
+        const { error: sentAtError } = await firebaseClient
+          .from("training_requests")
+          .update({
+            invitation_sent_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", inviteRow.id);
+        if (sentAtError) setError(sentAtError.message);
+      }
+      setInviteOutcome({
+        programmeTitle: inviteRow.programme_title,
+        outcome,
+      });
 
       setShowInviteDraft(false);
       setInviteRow(null);
@@ -4121,6 +4118,14 @@ export function QiAssignProgrammesPage() {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {inviteOutcome ? (
+        <InvitationResultsDialog
+          programmeTitle={inviteOutcome.programmeTitle}
+          outcome={inviteOutcome.outcome}
+          onClose={() => setInviteOutcome(null)}
+        />
       ) : null}
 
       {inviteRow && showInviteDraft
