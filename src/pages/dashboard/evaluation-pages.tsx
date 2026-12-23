@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   EmptyState,
   PageHeader,
@@ -11,6 +12,11 @@ import {
 } from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
+import {
+  flattenQuestionsFromAsset,
+  sameQuestions,
+  usesGeneralQuestions,
+} from "@/lib/evaluations/question-paper";
 import {
   printCertificateHtml,
   withCertificatePrintStyles,
@@ -33,10 +39,10 @@ import type {
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
   TrainingParticipantPayment,
-  TrainingProgramme,
   TrainingRequest,
 } from "@/lib/firebase/types";
 import { Icon } from "@/components/icon";
+import { InfoHint } from "@/components/info-hint";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type CertificateLetterhead = {
@@ -159,105 +165,6 @@ async function withAnswerKeys<T extends TraineeEvaluation>(
       }
     }),
   );
-}
-
-function flattenQuestionsFromAsset(contentJson: unknown): TraineeEvaluationQuestion[] {
-  if (!contentJson || typeof contentJson !== "object") return [];
-  const root = contentJson as {
-    sections?: Array<{
-      questions?: Array<{
-        number?: number;
-        text?: string;
-        marks?: number;
-        type?: string;
-        options?: string[];
-        correctOptionIndex?: number;
-      }>;
-    }>;
-    questions?: TraineeEvaluationQuestion[];
-  };
-  if (Array.isArray(root.questions) && root.questions.length) {
-    return root.questions.map((q, i) => ({
-      id: q.id || `q-${i + 1}`,
-      text: q.text,
-      marks: q.marks ?? 1,
-      type: q.type === "mcq" || (q.options?.length ?? 0) > 0 ? "mcq" : "text",
-      options: q.options,
-      correctOptionIndex: q.correctOptionIndex,
-    }));
-  }
-  const out: TraineeEvaluationQuestion[] = [];
-  let n = 1;
-  for (const section of root.sections ?? []) {
-    for (const q of section.questions ?? []) {
-      if (!q.text?.trim()) continue;
-      const options = Array.isArray(q.options) ? q.options.map(String) : [];
-      out.push({
-        id: `q-${n}`,
-        text: q.text.trim(),
-        marks: Number(q.marks ?? 1) || 1,
-        type: options.length >= 2 ? "mcq" : "text",
-        options: options.length >= 2 ? options : undefined,
-        correctOptionIndex:
-          typeof q.correctOptionIndex === "number"
-            ? q.correctOptionIndex
-            : undefined,
-      });
-      n += 1;
-    }
-  }
-  return out;
-}
-
-function fallbackQuestions(programmeTitle: string): TraineeEvaluationQuestion[] {
-  const topic = programmeTitle || "this training";
-  return [
-    {
-      id: "q-1",
-      text: `What is the primary objective of ${topic}?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "Compliance and competence improvement",
-        "Marketing only",
-        "Hardware purchase",
-        "None of the above",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-2",
-      text: `Which practice best supports effective application of ${topic}?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "Documenting procedures and following them",
-        "Ignoring records",
-        "Skipping review",
-        "Avoiding training refreshers",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-3",
-      text: `Who is responsible for applying learnings from ${topic} at work?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "The trainee and their team",
-        "Only external auditors",
-        "Only IT department",
-        "Nobody",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-4",
-      text: `In one sentence, describe one key takeaway from ${topic}.`,
-      marks: 4,
-      type: "text",
-    },
-  ];
 }
 
 function statusLabel(status: TraineeEvaluation["status"]) {
@@ -521,6 +428,7 @@ export function QiEvaluationPage() {
   const [sendPaperId, setSendPaperId] = useState("");
   const [sendInstructions, setSendInstructions] = useState("");
   const [loadingSendPapers, setLoadingSendPapers] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [evalForm, setEvalForm] = useState({
     passed: "true",
     notes: "",
@@ -529,6 +437,14 @@ export function QiEvaluationPage() {
     Record<string, { awardedMarks: string; feedback: string }>
   >({});
   const [aiEvaluating, setAiEvaluating] = useState(false);
+
+  const selectedSendPaper = sendPapers.find((p) => p.id === sendPaperId);
+  const sendPaperUnreadable =
+    selectedSendPaper != null &&
+    flattenQuestionsFromAsset(selectedSendPaper.content_json).length === 0;
+  const anySendPaperUsable = sendPapers.some(
+    (p) => flattenQuestionsFromAsset(p.content_json).length > 0,
+  );
 
   const groups = useMemo(() => {
     const map = new Map<string, ProgrammeEvalGroup>();
@@ -864,36 +780,28 @@ export function QiEvaluationPage() {
     }
   }
 
+  /** Reads the paper afresh; throws when it cannot be loaded. */
   async function loadQuestionsFromPaper(
-    programmeId: string | null,
+    programmeId: string,
     paperAssetId: string,
   ) {
-    if (!programmeId || !paperAssetId) {
-      return fallbackQuestions("Training");
-    }
-    const { data: asset } = await firebaseClient
+    const { data: asset, error: loadErr } = await firebaseClient
       .from("programme_training_assets")
       .select("content_json, file_name")
       .eq("id", paperAssetId)
       .eq("programme_id", programmeId)
       .eq("category", "question_paper")
       .maybeSingle();
-    const json = (asset as { content_json?: unknown } | null)?.content_json;
-    const fromAsset = flattenQuestionsFromAsset(json);
-    if (fromAsset.length) return fromAsset;
-    const { data: prog } = await firebaseClient
-      .from("training_programmes")
-      .select("title")
-      .eq("id", programmeId)
-      .maybeSingle();
-    return fallbackQuestions(
-      (prog as TrainingProgramme | null)?.title || "Training",
+    if (loadErr) throw new Error(loadErr.message);
+    return flattenQuestionsFromAsset(
+      (asset as { content_json?: unknown } | null)?.content_json,
     );
   }
 
   async function openSendLinkModal(row: EvalRow) {
     setError(null);
     setMessage(null);
+    setSendError(null);
     setSendLinkRow(row);
     setSendInstructions("");
     setSendPaperId("");
@@ -918,30 +826,43 @@ export function QiEvaluationPage() {
       }
       const papers = (data ?? []) as ProgrammeTrainingAsset[];
       setSendPapers(papers);
-      setSendPaperId(papers[0]?.id ?? "");
+      const firstUsable = papers.find(
+        (p) => flattenQuestionsFromAsset(p.content_json).length > 0,
+      );
+      setSendPaperId((firstUsable ?? papers[0])?.id ?? "");
     } finally {
       setLoadingSendPapers(false);
     }
   }
 
   async function confirmSendQuestionLink() {
-    if (!sendLinkRow) return;
+    if (!sendLinkRow?.programme_id) return;
     if (!sendPaperId) {
-      setError("Select a question paper for this training programme.");
+      setSendError("Select a question paper for this training programme.");
       return;
     }
     const row = sendLinkRow;
+    const programmeId = sendLinkRow.programme_id;
     const instructions = sendInstructions.trim();
-    setError(null);
+    setSendError(null);
     setMessage(null);
     setBusyId(row.id);
     try {
-      const questions = await loadQuestionsFromPaper(
-        row.programme_id,
-        sendPaperId,
-      );
+      let questions: TraineeEvaluationQuestion[];
+      try {
+        questions = await loadQuestionsFromPaper(programmeId, sendPaperId);
+      } catch {
+        setSendError(
+          "The question paper could not be loaded, so nothing was sent. Check your connection and try again.",
+        );
+        return;
+      }
+      // Never send a test without the paper's own questions: the trainee could
+      // pass and earn a certificate on something unrelated to the training.
       if (!questions.length) {
-        setError("Selected question paper has no usable questions.");
+        setSendError(
+          "No questions could be read from this paper, so nothing was sent.",
+        );
         return;
       }
       const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
@@ -952,7 +873,7 @@ export function QiEvaluationPage() {
       try {
         await saveAnswerKeys(row.id, row.training_request_id, keys);
       } catch (keyErr) {
-        setError(
+        setSendError(
           keyErr instanceof Error
             ? keyErr.message
             : "Could not save the answer key.",
@@ -964,13 +885,18 @@ export function QiEvaluationPage() {
         .update({
           questions: publicQuestions,
           max_score: maxScore,
+          // Answers are matched by question number, so answers to a different
+          // paper must not carry over to this one.
+          ...(sameQuestions(row.questions, publicQuestions)
+            ? {}
+            : { answers: null, submitted_at: null }),
           status: "link_sent",
           link_sent_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .eq("id", row.id);
       if (updErr) {
-        setError(updErr.message);
+        setSendError(updErr.message);
         return;
       }
 
@@ -2912,6 +2838,18 @@ export function QiEvaluationPage() {
                               {formatDateTime(row.link_sent_at)}
                             </div>
                           ) : null}
+                          {usesGeneralQuestions(row.questions) ? (
+                            <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                              General Questions
+                              <InfoHint label="About general questions">
+                                This test was sent with 4 general questions
+                                because its question paper could not be read. It
+                                did not test this training. Before it is
+                                evaluated, use Resend Link to send a real
+                                question paper.
+                              </InfoHint>
+                            </div>
+                          ) : null}
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           {received ? (
@@ -3018,7 +2956,10 @@ export function QiEvaluationPage() {
                   <select
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900"
                     value={sendPaperId}
-                    onChange={(e) => setSendPaperId(e.target.value)}
+                    onChange={(e) => {
+                      setSendPaperId(e.target.value);
+                      setSendError(null);
+                    }}
                   >
                     <option value="">Select question paper</option>
                     {sendPapers.map((paper) => (
@@ -3027,15 +2968,47 @@ export function QiEvaluationPage() {
                         {paper.created_at
                           ? ` · ${formatDate(paper.created_at)}`
                           : ""}
+                        {flattenQuestionsFromAsset(paper.content_json).length
+                          ? ""
+                          : " · No readable questions"}
                       </option>
                     ))}
                   </select>
                 </label>
-                {sendPapers.length === 0 ? (
-                  <p className="text-xs text-amber-700">
-                    No question paper found for this training. Generate one in
-                    Training Questions Paper first.
-                  </p>
+                {sendPapers.length === 0 || sendPaperUnreadable ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                  >
+                    <p className="flex items-center gap-2 font-semibold">
+                      {sendPapers.length === 0
+                        ? "No Question Paper Yet"
+                        : "This Paper Cannot Be Sent"}
+                      <InfoHint label="Which papers can be sent">
+                        The online test needs questions saved in the app. Papers
+                        generated with AI in Training Questions Paper have them.
+                        An uploaded PDF, Word file or link does not.
+                      </InfoHint>
+                    </p>
+                    <p className="mt-1">
+                      {sendPapers.length === 0
+                        ? "This training has no question paper."
+                        : "The app cannot read any questions from it."}{" "}
+                      {anySendPaperUsable
+                        ? "Select another paper from the list."
+                        : isTrainerView
+                          ? "Ask an admin to generate a paper with AI in Training Questions Paper."
+                          : "Generate a paper with AI in Training Questions Paper, then send that one."}
+                    </p>
+                    {!anySendPaperUsable && !isTrainerView ? (
+                      <Link
+                        to={`/dashboard/quality-international/training-programmes?matter=${encodeURIComponent(sendLinkRow.programme_id ?? "")}&matterTab=question_paper`}
+                        className="mt-2 inline-block font-semibold text-indigo-700 underline"
+                      >
+                        Open Training Questions Paper
+                      </Link>
+                    ) : null}
+                  </div>
                 ) : null}
                 <label className="text-xs font-semibold text-slate-600">
                   Instructions (Optional)
@@ -3050,6 +3023,11 @@ export function QiEvaluationPage() {
               </div>
             )}
 
+            {sendError ? (
+              <p role="alert" className="mt-3 text-sm text-red-600">
+                {sendError}
+              </p>
+            ) : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
@@ -3070,7 +3048,8 @@ export function QiEvaluationPage() {
                 disabled={
                   busyId === sendLinkRow.id ||
                   loadingSendPapers ||
-                  !sendPaperId
+                  !sendPaperId ||
+                  sendPaperUnreadable
                 }
                 onClick={() => void confirmSendQuestionLink()}
               >
@@ -3120,6 +3099,15 @@ export function QiEvaluationPage() {
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
             <div className="mx-auto w-full max-w-4xl space-y-4">
+              {usesGeneralQuestions(evaluateRow.questions) ? (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                >
+                  These are general questions, not this training's question
+                  paper, so the result does not show what was learned.
+                </p>
+              ) : null}
               {(evaluateRow.questions ?? []).map((q, idx) => {
                 const ans = (evaluateRow.answers ?? []).find(
                   (a) => a.questionId === q.id,
