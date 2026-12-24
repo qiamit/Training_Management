@@ -145,6 +145,48 @@ key at the AI provider, paste it in the app, and delete the old one there.
 
 On the emulators the keys are kept in the emulator's own database instead.
 
+## 2-step login
+
+QI staff turn it on for their own account in Company Setting, 2-Step Login: scan
+a QR code with an authenticator app, enter the code it shows. From then on
+Firebase itself asks for a code after the password, on every page and API.
+
+Set up once per project. The first step moves the project to "Firebase
+Authentication with Identity Platform", which has 50,000 people a month free for
+email sign-in:
+
+1. Firebase Console, Authentication, Settings: **Upgrade to Identity Platform**.
+2. Switch on authenticator apps, and refuse passwords under 8 characters also
+   on Firebase's own reset page:
+
+```bash
+PROJECT=training-management-8b88e
+curl -X PATCH -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+  "https://identitytoolkit.googleapis.com/admin/v2/projects/$PROJECT/config?updateMask=mfa,passwordPolicyConfig" \
+  -d '{
+    "mfa": { "state": "ENABLED", "providerConfigs": [
+      { "state": "ENABLED", "totpProviderConfig": { "adjacentIntervals": 1 } } ] },
+    "passwordPolicyConfig": { "passwordPolicyEnforcementState": "ENFORCE",
+      "forceUpgradeOnSignin": false,
+      "passwordPolicyVersions": [
+        { "customStrengthOptions": { "minPasswordLength": 8 } } ] }
+  }'
+```
+
+Accounts with an older, shorter password can still sign in.
+
+**Lost phone:** type the setup key into the app on the new phone. Without the
+key, a project owner removes the second step, after making sure who is asking
+(`USER_ID` is in Firebase Console, Authentication, Users):
+
+```bash
+curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+  "https://identitytoolkit.googleapis.com/v1/projects/$PROJECT/accounts:update" \
+  -d '{ "localId": "USER_ID", "mfa": {} }'
+```
+
 ## Email and WhatsApp invitations
 
 `sendTrainingInvitation` uses four secrets. Firebase will not deploy the

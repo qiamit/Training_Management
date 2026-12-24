@@ -12,6 +12,7 @@ import {
 import { InfoHint } from "@/components/info-hint";
 import { ApiAccessCard } from "@/features/api-access/ApiAccessCard";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { TwoStepLoginCard } from "@/features/auth/TwoStepLoginCard";
 import { externalMeetingHref } from "@/lib/meetings/links";
 import { InvitationResultsDialog } from "@/features/invitations/InvitationResultsDialog";
 import {
@@ -5857,6 +5858,7 @@ export function QiCompanySettingsPage() {
     | "bank"
     | "invoice"
     | "reminders"
+    | "two-step"
     | "theme";
 
   const emptySettings = (orgId: string): CompanySettings => ({
@@ -5898,7 +5900,7 @@ export function QiCompanySettingsPage() {
     updated_at: new Date().toISOString(),
   });
 
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const isSuperAdmin = profile?.role === "super_admin";
   const [org, setOrg] = useState<Organization | null>(null);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
@@ -6013,6 +6015,7 @@ export function QiCompanySettingsPage() {
         ] as const)
       : []),
     { id: "reminders", label: "Reminders" },
+    { id: "two-step", label: "2-Step Login" },
     { id: "theme", label: "Theme Setting" },
   ];
 
@@ -8006,6 +8009,8 @@ export function QiCompanySettingsPage() {
           );
         })()
       ) : null}
+
+      {activeTab === "two-step" && user ? <TwoStepLoginCard user={user} /> : null}
 
       {activeTab === "reminders" ? (
         <Panel className="max-w-xl">
