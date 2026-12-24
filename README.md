@@ -75,6 +75,11 @@ npm run deploy:hosting
 
 `firebase.json` rewrites all Hosting routes to `/index.html` for SPA routing.
 
+The database and the Cloud Functions are both in Mumbai (`asia-south1`). The
+functions' region is set in `functions/src/region.ts`, the one the website calls
+in `VITE_FIREBASE_FUNCTIONS_REGION` (default in `src/lib/firebase/config.ts`):
+change them together. A database's location can never be changed.
+
 ## Email and WhatsApp invitations
 
 `sendTrainingInvitation` uses four secrets. Firebase will not deploy the

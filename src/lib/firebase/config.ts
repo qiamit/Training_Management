@@ -62,7 +62,7 @@ if (usingEmulators) {
 }
 
 export const firebaseFunctionsRegion =
-  import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || "us-central1";
+  import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || "asia-south1";
 
 export const firebaseFunctions: Functions = getFunctions(
   firebaseApp,
