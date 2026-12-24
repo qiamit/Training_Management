@@ -230,6 +230,7 @@ done
    reached, the functions stop until the next month; the website, sign-in and
    database go on. It counts the price before Google's discounts, so it can stop
    the functions while they are still free: raise it when the 80% email comes.
+   Each function also runs in at most 3 copies (`functions/src/index.ts`).
    There is no such cap for the database, files and website: the budget emails
    are the warning there.
 

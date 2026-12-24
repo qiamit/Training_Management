@@ -30,7 +30,9 @@ const defaultOpts = {
   cors: ALLOWED_CORS_ORIGINS,
   timeoutSeconds: 120,
   memory: "512MiB" as const,
-  maxInstances: 10,
+  // Each copy takes 80 requests at once. More copies only make a flood of
+  // requests cost more (README, "Staying free").
+  maxInstances: 3,
 };
 
 const aiOpts = {
@@ -38,7 +40,7 @@ const aiOpts = {
   cors: ALLOWED_CORS_ORIGINS,
   timeoutSeconds: 300,
   memory: "1GiB" as const,
-  maxInstances: 10,
+  maxInstances: 3,
 };
 
 export const createIndividual = onRequest(defaultOpts, handleCreateIndividual);
