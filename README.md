@@ -117,6 +117,34 @@ minutes. Without step 3 the function sends the file itself: that works, but many
 learners opening large files together would fill it up. AI slides always go
 through the function, which removes the trainer notes.
 
+## AI provider keys
+
+A super admin pastes the key of an AI provider in Company Setting, AI Setting.
+The `apiKeys` function puts it in Google Secret Manager, as a version of the
+secret `ai-provider-keys`, and the database keeps only the version's number and
+the last four characters. The key is not shown again, and database backups do
+not hold it.
+
+Set up once per project, **before** the first deploy that uses the secret:
+
+```bash
+PROJECT=training-management-8b88e
+ACCOUNT=1039820052211-compute@developer.gserviceaccount.com   # runs the functions
+
+gcloud secrets create ai-provider-keys --project=$PROJECT \
+  --replication-policy=user-managed --locations=asia-south1
+for ROLE in secretAccessor secretVersionManager; do
+  gcloud secrets add-iam-policy-binding ai-provider-keys --project=$PROJECT \
+    --member="serviceAccount:$ACCOUNT" --role=roles/secretmanager.$ROLE
+done
+```
+
+A key saved before this was in the database. It keeps working, and the first use
+of AI after the deploy moves it. Backups from before still hold it: make a new
+key at the AI provider, paste it in the app, and delete the old one there.
+
+On the emulators the keys are kept in the emulator's own database instead.
+
 ## Email and WhatsApp invitations
 
 `sendTrainingInvitation` uses four secrets. Firebase will not deploy the

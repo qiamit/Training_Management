@@ -203,10 +203,13 @@ rules_version = '2';
 //     reminders_enabled (reminders are sent only when true), created_at (immutable), updated_at
 //
 // Collection: company_ai_providers
-// Document ID: docId (UUID) — super_admin only (contains API keys)
+// Document ID: docId (UUID) — super_admin only
 // Fields:
 //   - id (immutable), org_id (immutable), display_name, provider, model_name,
-//     api_key, is_active, created_at (immutable), updated_at
+//     is_active, created_at (immutable), updated_at
+//   - key_version, key_hint: written only by the apiKeys function. The key itself
+//     is in Secret Manager (functions/src/lib/aiKeys.ts)
+//   - api_key: where the key used to be. No longer written; moved on first use
 //
 // Collection: company_ai_skills
 // Document ID: docId (UUID) — readable by QI staff, writable by super_admin
@@ -1189,7 +1192,7 @@ service cloud.firestore {
         ])
         && hasRequiredFields(data, ['org_id', 'created_at'])
         && data.org_id == settingId
-        // Prevent storing secrets in signed-in-readable company_settings; keys live in company_ai_providers
+        // Prevent storing secrets in signed-in-readable company_settings; keys live in Secret Manager
         && isBlankOrAbsent(data, 'ai_api_key')
         // Only the fields printed on invoices and payment pages are checked one
         // by one: checking all ~40 exceeds Firestore's 1000-expression limit.
@@ -1211,15 +1214,14 @@ service cloud.firestore {
     function isValidCompanyAiProvider(data, docId) {
       return hasOnlyAllowedFields(data, [
           'id', 'org_id', 'display_name', 'provider', 'model_name',
-          'api_key', 'is_active', 'created_at', 'updated_at'
+          'api_key', 'key_version', 'key_hint', 'is_active', 'created_at', 'updated_at'
         ])
-        && hasRequiredFields(data, ['id', 'org_id', 'display_name', 'provider', 'model_name', 'api_key', 'is_active', 'created_at'])
+        && hasRequiredFields(data, ['id', 'org_id', 'display_name', 'provider', 'model_name', 'is_active', 'created_at'])
         && data.id == docId
         && isNonEmptyString(data.org_id, 128)
         && isNonEmptyString(data.display_name, 255)
         && isNonEmptyString(data.provider, 64)
         && isNonEmptyString(data.model_name, 128)
-        && isNonEmptyString(data.api_key, 2048)
         && data.is_active is bool
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
@@ -1931,13 +1933,15 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Company AI providers (contains API keys — super_admin only)
+    // Company AI providers (super_admin only; the key fields are the server's)
     match /company_ai_providers/{docId} {
       allow read: if isSuperAdmin();
-      allow create: if isSuperAdmin() && isValidCompanyAiProvider(request.resource.data, docId);
+      allow create: if isSuperAdmin()
+        && isValidCompanyAiProvider(request.resource.data, docId)
+        && !request.resource.data.keys().hasAny(['api_key', 'key_version', 'key_hint']);
       allow update: if isSuperAdmin()
         && isValidCompanyAiProvider(request.resource.data, docId)
-        && areImmutableFieldsUnchanged(['id', 'org_id', 'created_at']);
+        && areImmutableFieldsUnchanged(['id', 'org_id', 'created_at', 'api_key', 'key_version', 'key_hint']);
       allow delete: if isSuperAdmin();
     }
 

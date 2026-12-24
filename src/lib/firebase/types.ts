@@ -535,7 +535,12 @@ export type CompanyAiProvider = {
   display_name: string;
   provider: string;
   model_name: string;
-  api_key: string;
+  /** Set by the server when a key is saved; the key itself never comes back. */
+  key_version?: string;
+  /** The key's last four characters. */
+  key_hint?: string;
+  /** Rows from before the keys were in Secret Manager, until AI is next used. */
+  api_key?: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;

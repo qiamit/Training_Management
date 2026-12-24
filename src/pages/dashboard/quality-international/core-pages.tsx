@@ -48,7 +48,7 @@ import {
   type InvoiceTotals,
 } from "@/lib/invoices/snapshot";
 import { GST_STATES, isValidPan } from "@/lib/invoices/states";
-import { firebaseClient, siteUrl } from "@/lib/firebase/client";
+import { firebaseClient, functionsClient, siteUrl } from "@/lib/firebase/client";
 import {
   countRows,
   fetchPage,
@@ -5918,9 +5918,6 @@ export function QiCompanySettingsPage() {
     null,
   );
   const [savingAiProvider, setSavingAiProvider] = useState(false);
-  const [visibleAiProviderKeys, setVisibleAiProviderKeys] = useState<
-    Record<string, boolean>
-  >({});
   const emptyAiProviderForm = {
     displayName: "",
     provider: "openai",
@@ -5984,6 +5981,10 @@ export function QiCompanySettingsPage() {
   function normalizeAiProvider(value: string | null | undefined) {
     if (value === "google") return "gemini";
     return value || "openai";
+  }
+
+  function hasAiKey(row: CompanyAiProvider) {
+    return Boolean(row.key_version || row.api_key);
   }
 
   function providerLabel(value: string) {
@@ -6296,6 +6297,14 @@ export function QiCompanySettingsPage() {
     await firebaseClient.from("company_settings").upsert(next, { onConflict: "org_id" });
   }
 
+  /** Returns what went wrong, or null. The key goes to the server and is not read back. */
+  async function saveAiProviderKey(id: string, key: string): Promise<string | null> {
+    const { error: keyError } = await functionsClient.invoke("apiKeys", {
+      body: { action: "save_ai_key", id, key },
+    });
+    return keyError ? `The API key was not saved: ${keyError.message}` : null;
+  }
+
   function openAddAiProvider() {
     setError(null);
     setEditingAiProviderId(null);
@@ -6310,7 +6319,7 @@ export function QiCompanySettingsPage() {
       displayName: row.display_name,
       provider: normalizeAiProvider(row.provider),
       modelName: row.model_name,
-      apiKey: row.api_key,
+      apiKey: "",
     });
     setShowAiProviderModal(true);
   }
@@ -6344,8 +6353,18 @@ export function QiCompanySettingsPage() {
       setError("Model name is required.");
       return;
     }
-    if (!aiProviderForm.apiKey.trim()) {
+    const key = aiProviderForm.apiKey.trim();
+    const editing = aiProviders.find((p) => p.id === editingAiProviderId);
+    if (!key && !(editing && hasAiKey(editing))) {
       setError("API key is required.");
+      return;
+    }
+    if (
+      !key &&
+      editing &&
+      normalizeAiProvider(editing.provider) !== normalizeAiProvider(aiProviderForm.provider)
+    ) {
+      setError("Paste the new provider's API key.");
       return;
     }
     setSavingAiProvider(true);
@@ -6354,11 +6373,17 @@ export function QiCompanySettingsPage() {
       display_name: aiProviderForm.displayName.trim(),
       provider: normalizeAiProvider(aiProviderForm.provider),
       model_name: aiProviderForm.modelName.trim(),
-      api_key: aiProviderForm.apiKey.trim(),
       updated_at: new Date().toISOString(),
     };
 
     if (editingAiProviderId) {
+      // The key first: if it is refused, nothing has changed yet.
+      const keyError = key ? await saveAiProviderKey(editingAiProviderId, key) : null;
+      if (keyError) {
+        setSavingAiProvider(false);
+        setError(keyError);
+        return;
+      }
       const { data, error: updateError } = await firebaseClient
         .from("company_ai_providers")
         .update(payload)
@@ -6394,12 +6419,27 @@ export function QiCompanySettingsPage() {
       })
       .select("*")
       .single();
-    setSavingAiProvider(false);
     if (insertError || !data) {
+      setSavingAiProvider(false);
       setError(insertError?.message ?? "Failed to add AI provider.");
       return;
     }
-    const row = data as CompanyAiProvider;
+    const added = data as CompanyAiProvider;
+    const keyError = await saveAiProviderKey(added.id, key);
+    if (keyError) {
+      await firebaseClient.from("company_ai_providers").delete().eq("id", added.id);
+      setSavingAiProvider(false);
+      setError(keyError);
+      return;
+    }
+    // The server has written the key's last characters into the row.
+    const { data: saved } = await firebaseClient
+      .from("company_ai_providers")
+      .select("*")
+      .eq("id", added.id)
+      .single();
+    setSavingAiProvider(false);
+    const row = (saved ?? added) as CompanyAiProvider;
     setAiProviders((prev) => [row, ...prev]);
     if (makeActive) {
       await syncActiveProviderToSettings(row);
@@ -6475,6 +6515,13 @@ export function QiCompanySettingsPage() {
     if (!ok) return;
     setError(null);
     setMessage(null);
+    const { error: keyError } = await functionsClient.invoke("apiKeys", {
+      body: { action: "remove_ai_key", id },
+    });
+    if (keyError) {
+      setError(`The AI provider was not deleted: ${keyError.message}`);
+      return;
+    }
     const { error: deleteError } = await firebaseClient
       .from("company_ai_providers")
       .delete()
@@ -6923,37 +6970,12 @@ export function QiCompanySettingsPage() {
                           {row.model_name}
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
-                          {visibleAiProviderKeys[row.id] ? (
-                            <div className="inline-flex max-w-full items-center justify-center gap-2">
-                              <span className="truncate font-mono text-xs text-slate-700">
-                                {row.api_key}
-                              </span>
-                              <button
-                                type="button"
-                                className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                onClick={() =>
-                                  setVisibleAiProviderKeys((prev) => ({
-                                    ...prev,
-                                    [row.id]: false,
-                                  }))
-                                }
-                              >
-                                Hide
-                              </button>
-                            </div>
+                          {hasAiKey(row) ? (
+                            <span className="font-mono text-xs text-slate-700">
+                              ••••{row.key_hint}
+                            </span>
                           ) : (
-                            <button
-                              type="button"
-                              className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                              onClick={() =>
-                                setVisibleAiProviderKeys((prev) => ({
-                                  ...prev,
-                                  [row.id]: true,
-                                }))
-                              }
-                            >
-                              View
-                            </button>
+                            <span className="text-xs text-slate-500">Not Saved</span>
                           )}
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
@@ -7153,7 +7175,13 @@ export function QiCompanySettingsPage() {
                 )}
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                API Key *
+                <span className="inline-flex items-center gap-1.5">
+                  {editingAiProviderId ? "New API Key" : "API Key *"}
+                  <InfoHint label="About the API key">
+                    The key is kept in Google Secret Manager and is never shown again. To replace
+                    it, paste a new one here.
+                  </InfoHint>
+                </span>
                 <input
                   type="password"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -7164,7 +7192,9 @@ export function QiCompanySettingsPage() {
                       apiKey: e.target.value,
                     })
                   }
-                  placeholder="Paste API key"
+                  placeholder={
+                    editingAiProviderId ? "Leave empty to keep the saved key" : "Paste API key"
+                  }
                   autoComplete="off"
                 />
               </label>
