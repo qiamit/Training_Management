@@ -100,7 +100,7 @@ gcloud storage buckets create gs://$BUCKET --project=$PROJECT --location=asia-so
   --uniform-bucket-level-access --public-access-prevention
 curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" -d '{}' \
-  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/$BUCKET:addFirebase"
+  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/${BUCKET}:addFirebase"
 
 # 2. Let the website read files with fetch (certificates, slides, study material)
 gcloud storage buckets update gs://$BUCKET --cors-file=storage.cors.json
@@ -116,6 +116,34 @@ checking their trainings. It opens one file, straight from storage, for five
 minutes. Without step 3 the function sends the file itself: that works, but many
 learners opening large files together would fill it up. AI slides always go
 through the function, which removes the trainer notes.
+
+## AI provider keys
+
+A super admin pastes the key of an AI provider in Company Setting, AI Setting.
+The `apiKeys` function puts it in Google Secret Manager, as a version of the
+secret `ai-provider-keys`, and the database keeps only the version's number and
+the last four characters. The key is not shown again, and database backups do
+not hold it.
+
+Set up once per project, **before** the first deploy that uses the secret:
+
+```bash
+PROJECT=training-management-8b88e
+ACCOUNT=1039820052211-compute@developer.gserviceaccount.com   # runs the functions
+
+gcloud secrets create ai-provider-keys --project=$PROJECT \
+  --replication-policy=user-managed --locations=asia-south1
+for ROLE in secretAccessor secretVersionManager; do
+  gcloud secrets add-iam-policy-binding ai-provider-keys --project=$PROJECT \
+    --member="serviceAccount:$ACCOUNT" --role=roles/secretmanager.$ROLE
+done
+```
+
+A key saved before this was in the database. It keeps working, and the first use
+of AI after the deploy moves it. Backups from before still hold it: make a new
+key at the AI provider, paste it in the app, and delete the old one there.
+
+On the emulators the keys are kept in the emulator's own database instead.
 
 ## Email and WhatsApp invitations
 
@@ -180,6 +208,15 @@ after the question paper). The days are at the top of
 - The deploy creates one Cloud Scheduler job (Blaze plan, which Cloud Functions
   already need; Google includes three jobs free per billing account).
 
+## AI evaluation of a whole training
+
+In Evaluation of Trainee, Evaluate All with AI adds one document per answer
+sheet to `ai_evaluations`. The `evaluateQueuedAnswers` function marks five
+sheets at a time and writes the proposed marks into the same document, so the
+page can be closed. Trainees cannot read that collection: a result counts only
+once staff save it, one by one or with Save AI Marks. A sheet with a question
+the AI skipped has to be opened and marked by a person.
+
 ## Notification bell
 
 Every signed-in page has a bell with the person's own notifications, stored one
@@ -218,7 +255,7 @@ firebase.json        Firebase Hosting, Firestore, Storage, and Functions configu
 | `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
 | `npm run lint` | Lint with Oxlint |
 | `npm test` | Tests for GST, invoices, QR codes, payers, question papers and opening study material |
-| `npm run test:emulators` | Tests for the database and file rules, payments, certificates, reminders and study material, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
+| `npm run test:emulators` | Tests for the database and file rules, payments, certificates, reminders, study material and AI marks, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build and deploy everything to Firebase |
 | `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |

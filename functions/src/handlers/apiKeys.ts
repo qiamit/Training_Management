@@ -18,6 +18,7 @@ import {
   normalizeScopes,
 } from "../mcp/keys";
 import { ID_PATTERN } from "../mcp/validate";
+import { removeAiKey, saveAiKey } from "../lib/aiKeys";
 
 const MAX_ACTIVE_KEYS = 25;
 const NAME_PATTERN = /^[\p{L}\p{N} ._()&/-]{1,80}$/u;
@@ -27,6 +28,7 @@ type Body = {
   name?: unknown;
   scopes?: unknown;
   id?: unknown;
+  key?: unknown;
 };
 
 /** Never includes key_hash (or the key, which is not stored at all). */
@@ -47,6 +49,10 @@ function publicKey(id: string, row: FirebaseFirestore.DocumentData) {
 /**
  * Manage agent API keys. Firebase ID token required; caller must be an
  * approved, active super admin. Body: { action: "create" | "list" | "revoke" }.
+ *
+ * Also saves and removes the key of an AI provider ("save_ai_key",
+ * "remove_ai_key", with the provider's id). That is here and not in a function
+ * of its own because of the CPU limit in notificationEvents.ts.
  */
 export async function handleApiKeys(req: Request, res: Response): Promise<void> {
   if (handlePreflightOrMethod(req, res)) return;
@@ -149,6 +155,33 @@ export async function handleApiKeys(req: Request, res: Response): Promise<void> 
       }
       const after = await ref.get();
       sendJson(req, res, { record: publicKey(id, after.data() ?? {}) });
+      return;
+    }
+
+    if (body.action === "save_ai_key" || body.action === "remove_ai_key") {
+      const id = typeof body.id === "string" ? body.id : "";
+      if (!ID_PATTERN.test(id)) {
+        sendJson(req, res, { error: "A valid AI provider id is required." }, 400);
+        return;
+      }
+      if (body.action === "remove_ai_key") {
+        await removeAiKey(id);
+        logger.info("AI key removed", { providerId: id, by: uid });
+        sendJson(req, res, { removed: true });
+        return;
+      }
+      const key = typeof body.key === "string" ? body.key.trim() : "";
+      if (!key || key.length > 2048 || /\s/.test(key)) {
+        sendJson(req, res, { error: "Paste the API key without spaces." }, 400);
+        return;
+      }
+      const hint = await saveAiKey(id, key);
+      if (hint === null) {
+        sendJson(req, res, { error: "AI provider not found." }, 404);
+        return;
+      }
+      logger.info("AI key saved", { providerId: id, by: uid });
+      sendJson(req, res, { key_hint: hint });
       return;
     }
 

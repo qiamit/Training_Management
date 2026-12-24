@@ -141,3 +141,6 @@ export {
   notifyPayment,
   notifyTrainingRequest,
 } from "./handlers/notificationEvents";
+
+// AI marks for whole trainings, without a browser that has to stay open.
+export { evaluateQueuedAnswers } from "./handlers/aiEvaluationQueue";

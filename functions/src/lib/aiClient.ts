@@ -1,5 +1,6 @@
 import * as logger from "firebase-functions/logger";
 import type { createAdminClient } from "../firebaseAdmin";
+import { readAiKey, saveAiKey } from "./aiKeys";
 import { callAnthropic, DEFAULT_ANTHROPIC_MODEL } from "./anthropicClient";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
@@ -37,7 +38,7 @@ export async function resolvePlatformAiConfig(
       .maybeSingle(),
     admin
       .from("company_ai_providers")
-      .select("provider, model_name, api_key")
+      .select("id, provider, model_name, key_version, api_key")
       .eq("org_id", platformOrg.id)
       .eq("is_active", true)
       .maybeSingle(),
@@ -61,9 +62,7 @@ export async function resolvePlatformAiConfig(
       settings.ai_model ||
       (isAnthropic ? DEFAULT_ANTHROPIC_MODEL : "gpt-4o-mini"),
   ).trim();
-  const apiKey = String(
-    activeProvider?.api_key || settings.ai_api_key || "",
-  ).trim();
+  const apiKey = (await providerKey(activeProvider)) || String(settings.ai_api_key ?? "").trim();
 
   if (!apiKey) {
     return {
@@ -82,6 +81,21 @@ export async function resolvePlatformAiConfig(
       platformOrgId: String(platformOrg.id),
     },
   };
+}
+
+async function providerKey(row: Record<string, unknown> | null): Promise<string> {
+  if (!row) return "";
+  if (row.key_version) return (await readAiKey(String(row.key_version))).trim();
+  // Saved before the keys were in Secret Manager: use it, and move it there.
+  const key = String(row.api_key ?? "").trim();
+  if (key) {
+    await saveAiKey(String(row.id), String(row.api_key), { fromRow: true }).catch((err) =>
+      logger.error("The AI key could not be moved to Secret Manager", {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+  return key;
 }
 
 function chatCompletionsEndpoint(provider: string): string {
