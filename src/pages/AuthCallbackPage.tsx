@@ -1,10 +1,24 @@
+import { HomeLink, StatusScreen } from "@/components/status-screen";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { applyActionCode, onAuthStateChanged } from "firebase/auth";
 import { firebaseAuth } from "@/lib/firebase/client";
 
+/** Path of a link back into this website; anything else is ignored. */
+function ownPath(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const target = new URL(url);
+    if (target.origin !== window.location.origin) return null;
+    return `${target.pathname}${target.search}`;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
+  const continuePath = ownPath(searchParams.get("continueUrl"));
   const [status, setStatus] = useState("Confirming your email…");
 
   useEffect(() => {
@@ -36,11 +50,17 @@ export function AuthCallbackPage() {
   }, [searchParams]);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-100 px-4 text-center">
-      <p className="text-sm text-slate-700">{status}</p>
-      <Link to="/" className="text-sm font-semibold text-indigo-600 underline">
-        Go to home
-      </Link>
-    </div>
+    <StatusScreen message={status}>
+      {continuePath ? (
+        <Link
+          to={continuePath}
+          className="rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
+        >
+          Continue to Sign In
+        </Link>
+      ) : (
+        <HomeLink />
+      )}
+    </StatusScreen>
   );
 }

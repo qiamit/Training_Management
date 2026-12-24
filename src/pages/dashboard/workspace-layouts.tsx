@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useParams } from "react-router-dom";
-import { DashboardShell } from "@/components/dashboard-shell";
+import { DashboardShell, type DashboardNavItem } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import {
   WorkspacePreviewProvider,
@@ -10,54 +11,55 @@ import { roleLabels } from "@/lib/auth/roles";
 import { firebaseClient } from "@/lib/firebase/client";
 import type { Organization, Profile } from "@/lib/firebase/types";
 
-function orgWorkspaceNav(orgId: string) {
+function orgWorkspaceNav(orgId: string): DashboardNavItem[] {
   const base = `/dashboard/quality-international/org-workspace/${orgId}`;
   return [
-    { label: "Dashboard", href: base, icon: "DB" },
-    { label: "Training Plan", href: `${base}/training-plan`, icon: "TP" },
-    { label: "Programme Request", href: `${base}/programme-request`, icon: "PR" },
+    { label: "Dashboard", href: base, icon: "overview" },
+    { label: "Training Plan", href: `${base}/training-plan`, icon: "plan" },
+    { label: "Programme Request", href: `${base}/programme-request`, icon: "request" },
     {
       label: "Assigned Trainings",
       href: `${base}/assigned-trainings`,
-      icon: "AT",
+      icon: "play",
     },
     {
       label: "Training Payment",
       href: `${base}/training-payment`,
-      icon: "PY",
+      icon: "card",
     },
     {
       label: "Organization Employees",
       href: `${base}/employees`,
-      icon: "EM",
+      icon: "people",
       userMenu: true,
     },
     {
       label: "Organization Details",
       href: `${base}/details`,
-      icon: "OR",
+      icon: "building",
       userMenu: true,
     },
   ];
 }
 
-function individualWorkspaceNav(userId: string) {
+function individualWorkspaceNav(userId: string): DashboardNavItem[] {
   const base = `/dashboard/quality-international/individual-workspace/${userId}`;
   return [
-    { label: "Dashboard", href: base, icon: "DB" },
-    { label: "Training Plan", href: `${base}/training-plan`, icon: "TP" },
-    { label: "Programme Request", href: `${base}/programme-request`, icon: "PR" },
+    { label: "Dashboard", href: base, icon: "overview" },
+    { label: "Training Plan", href: `${base}/training-plan`, icon: "plan" },
+    { label: "Programme Request", href: `${base}/programme-request`, icon: "request" },
     {
       label: "Assigned Trainings",
       href: `${base}/assigned-trainings`,
-      icon: "AT",
+      icon: "play",
     },
+    { label: "Study Material", href: `${base}/study-material`, icon: "book" },
     {
       label: "Completed Trainings",
       href: `${base}/completed-trainings`,
-      icon: "CT",
+      icon: "completed",
     },
-    { label: "My Profile", href: `${base}/profile`, icon: "PF" },
+    { label: "My Profile", href: `${base}/profile`, icon: "person" },
   ];
 }
 
@@ -71,16 +73,18 @@ function PreviewBanner({
   backLabel: string;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent/10 px-4 py-3">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-          QI preview — view only
-        </p>
+        <div className="flex items-center gap-2">
+          <p className="text-xs font-semibold text-indigo-600">
+            QI Preview — View Only
+          </p>
+          <InfoHint label="About QI preview">
+            Super Administrator, QI Staff &amp; Trainer can view this dashboard
+            but cannot edit or delete.
+          </InfoHint>
+        </div>
         <p className="text-sm font-semibold text-indigo-950">{label}</p>
-        <p className="mt-0.5 text-xs text-indigo-800/80">
-          Super Administrator, QI Staff &amp; Trainer can view this dashboard
-          but cannot edit or delete.
-        </p>
       </div>
       <Link
         to={backTo}
@@ -158,7 +162,6 @@ export function QiOrgWorkspaceLayout() {
     <WorkspacePreviewProvider value={preview}>
       <DashboardShell
         portalLabel="Organization"
-        portalAccent="emerald"
         userEmail={profile.email ?? user?.email ?? ""}
         userName={profile.full_name}
         userRoleLabel={roleLabels[profile.role]}
@@ -174,7 +177,7 @@ export function QiOrgWorkspaceLayout() {
         <PreviewBanner
           label={org.name}
           backTo={preview.backTo}
-          backLabel="← Back to Organizations"
+          backLabel="Back to Organizations"
         />
         <Outlet />
       </DashboardShell>
@@ -252,14 +255,13 @@ export function QiIndividualWorkspaceLayout() {
     <WorkspacePreviewProvider value={preview}>
       <DashboardShell
         portalLabel="Individual"
-        portalAccent="amber"
         userEmail={profile.email ?? user?.email ?? ""}
         userName={profile.full_name}
         userRoleLabel={roleLabels[profile.role]}
         brand={{
           name: learnerName,
           logoUrl: null,
-          subtitle: "Individual preview",
+          subtitle: "Individual Preview",
           markMode: "person",
         }}
         workspaceTitle={learnerName}
@@ -268,7 +270,7 @@ export function QiIndividualWorkspaceLayout() {
         <PreviewBanner
           label={learnerName}
           backTo={preview.backTo}
-          backLabel="← Back to Individuals"
+          backLabel="Back to Individuals"
         />
         <Outlet />
       </DashboardShell>

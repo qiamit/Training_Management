@@ -1,4 +1,5 @@
 import { onRequest } from "firebase-functions/v2/https";
+import { messageDeliverySecrets } from "./lib/messageDelivery";
 import { handleCreateIndividual } from "./handlers/createIndividual";
 import { handleCreateOrganization } from "./handlers/createOrganization";
 import { handleCreateTrainer } from "./handlers/createTrainer";
@@ -8,8 +9,10 @@ import { handleEvaluateTraineeAnswers } from "./handlers/evaluateTraineeAnswers"
 import { handleGenerateAnswerSheet } from "./handlers/generateAnswerSheet";
 import { handleGeneratePresentation } from "./handlers/generatePresentation";
 import { handleGenerateQuestionPaper } from "./handlers/generateQuestionPaper";
+import { handleListUpcomingTrainings } from "./handlers/listUpcomingTrainings";
 import { handleRateTrainingEffectiveness } from "./handlers/rateTrainingEffectiveness";
 import { handleSendTrainingInvitation } from "./handlers/sendTrainingInvitation";
+import { handleSubmitEnquiry } from "./handlers/submitEnquiry";
 
 const ALLOWED_CORS_ORIGINS = [
   "https://qictpl.com",
@@ -44,8 +47,18 @@ export const createOrganization = onRequest(
 );
 export const createTrainer = onRequest(defaultOpts, handleCreateTrainer);
 export const deleteTrainer = onRequest(defaultOpts, handleDeleteTrainer);
-export const sendTrainingInvitation = onRequest(
+// Public (no sign-in): sanitized list for the website's Trainings page.
+export const listUpcomingTrainings = onRequest(
   defaultOpts,
+  handleListUpcomingTrainings,
+);
+// Public (no sign-in): saves an enquiry from the website's Contact page.
+export const submitEnquiry = onRequest(
+  { ...defaultOpts, timeoutSeconds: 30, memory: "256MiB", maxInstances: 2 },
+  handleSubmitEnquiry,
+);
+export const sendTrainingInvitation = onRequest(
+  { ...defaultOpts, secrets: messageDeliverySecrets },
   handleSendTrainingInvitation,
 );
 
@@ -73,3 +86,54 @@ export const rateTrainingEffectiveness = onRequest(
   aiOpts,
   handleRateTrainingEffectiveness,
 );
+
+// --- Agent access: API keys, MCP server and REST tool API -------------------
+// (imports kept with the block so it stays one self-contained addition)
+import { handleApi } from "./handlers/api";
+import { handleApiKeys } from "./handlers/apiKeys";
+import { handleMcp } from "./handlers/mcp";
+
+export const apiKeys = onRequest(defaultOpts, handleApiKeys);
+export const mcp = onRequest(defaultOpts, handleMcp);
+export const api = onRequest(defaultOpts, handleApi);
+
+// In-app Claude assistant for super admins (reads via the tools above;
+// changes are only proposed and need the user's confirmation in the app).
+import { handleAssistant } from "./handlers/assistant";
+
+export const assistant = onRequest(aiOpts, handleAssistant);
+
+// Signed-in learners: the shared files of their own trainings.
+import { handleStudyMaterial } from "./handlers/studyMaterial";
+
+export const studyMaterial = onRequest(defaultOpts, handleStudyMaterial);
+
+// Every morning: reminders for trainings, open payments and unfinished tests.
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { readDeliveryConfig } from "./lib/messageDelivery";
+import { runReminders } from "./handlers/sendReminders";
+
+export const sendReminders = onSchedule(
+  {
+    region: "us-central1",
+    schedule: "0 9 * * *",
+    timeZone: "Asia/Kolkata",
+    timeoutSeconds: 300,
+    memory: "512MiB",
+    maxInstances: 1,
+    // A failed run is tried again; reminders already sent are not repeated.
+    retryCount: 3,
+    secrets: messageDeliverySecrets,
+  },
+  async () => {
+    await runReminders(new Date(), readDeliveryConfig().email);
+  },
+);
+
+// Database changes that people hear about in their notification bell.
+export {
+  notifyEvaluation,
+  notifyNewEnquiry,
+  notifyPayment,
+  notifyTrainingRequest,
+} from "./handlers/notificationEvents";

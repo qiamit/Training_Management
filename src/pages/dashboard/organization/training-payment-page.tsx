@@ -10,14 +10,34 @@ import {
   useWorkspaceReadOnly,
   useWorkspaceScopedProfile as useAuth,
 } from "@/features/workspace/WorkspacePreview";
+import { InvoiceViewer } from "@/features/invoices/InvoiceViewer";
+import { TaxSummary } from "@/features/invoices/TaxSummary";
+import { UpiQr } from "@/features/payments/UpiQr";
+import { PaymentProofPanel } from "@/features/payments/PaymentProofPanel";
+import {
+  payerState,
+  payerStateClass,
+  payerStateLabel,
+  type PayerState,
+} from "@/features/payments/payer-group";
 import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Invoice,
+  Organization,
   Profile,
   TrainingParticipantPayment,
   TrainingParticipantPaymentStatus,
   TrainingRequest,
 } from "@/lib/firebase/types";
+import { loadBillingSettings } from "@/lib/invoices/billing-settings";
+import {
+  computeInvoiceTotals,
+  organizationBuyer,
+  type BillingConfig,
+  type InvoiceTotals,
+} from "@/lib/invoices/snapshot";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type BankDetails = {
   bank_name: string | null;
@@ -44,11 +64,11 @@ type TrainingPaymentRow = {
   status: string;
   participants: PaymentParticipant[];
   perPersonCents: number;
+  /** Sum of the charges that are not waived, before tax. */
   totalCents: number;
-  overallStatus: TrainingParticipantPaymentStatus | "mixed";
+  payerState: PayerState;
   linkSentAt: string | null;
-  invoiceNumber: string | null;
-  invoiceId: string | null;
+  invoice: Invoice | null;
 };
 
 function inr(cents: number) {
@@ -59,47 +79,36 @@ function inr(cents: number) {
   }).format(cents / 100);
 }
 
-function statusLabel(status: TrainingParticipantPaymentStatus | "mixed") {
+function statusLabel(status: TrainingParticipantPaymentStatus) {
   switch (status) {
     case "pending":
       return "Pending";
     case "link_sent":
-      return "Link sent";
+      return "Awaiting payment";
+    case "submitted":
+      return "Proof submitted";
     case "paid":
       return "Paid";
     case "waived":
       return "Waived";
-    case "mixed":
-      return "Mixed";
     default:
       return status;
   }
 }
 
-function statusClass(status: TrainingParticipantPaymentStatus | "mixed") {
+function statusClass(status: TrainingParticipantPaymentStatus) {
   switch (status) {
     case "paid":
       return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    case "submitted":
+      return "bg-sky-50 text-sky-800 border-sky-200";
     case "link_sent":
       return "bg-amber-50 text-amber-800 border-amber-200";
     case "waived":
       return "bg-slate-100 text-slate-600 border-slate-200";
-    case "mixed":
-      return "bg-indigo-50 text-indigo-700 border-indigo-200";
     default:
       return "bg-slate-50 text-slate-600 border-slate-200";
   }
-}
-
-function overallPaymentStatus(
-  payments: TrainingParticipantPayment[],
-): TrainingParticipantPaymentStatus | "mixed" {
-  if (payments.length === 0) return "pending";
-  const statuses = new Set(payments.map((p) => p.payment_status));
-  if (statuses.size === 1) {
-    return payments[0].payment_status;
-  }
-  return "mixed";
 }
 
 export function OrgTrainingPaymentPage() {
@@ -116,12 +125,10 @@ export function OrgTrainingPaymentPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
-  const [modalMode, setModalMode] = useState<"view" | "update">("view");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [updateStatus, setUpdateStatus] =
-    useState<TrainingParticipantPaymentStatus>("pending");
-  const [updateNotes, setUpdateNotes] = useState("");
+  const [billing, setBilling] = useState<BillingConfig | null>(null);
+  const [ownOrg, setOwnOrg] = useState<Organization | null>(null);
+  const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
 
   const load = useCallback(async () => {
     if (!profile?.org_id) {
@@ -131,7 +138,12 @@ export function OrgTrainingPaymentPage() {
     setLoading(true);
     setError(null);
     try {
-      const [{ data: requests, error: reqErr }, { data: bankRows, error: bankErr }] =
+      const [
+        { data: requests, error: reqErr },
+        { data: bankRows, error: bankErr },
+        billingSettings,
+        { data: orgRow },
+      ] =
         await Promise.all([
           firebaseClient
             .from("training_requests")
@@ -140,9 +152,17 @@ export function OrgTrainingPaymentPage() {
             .in("status", ["approved", "hold", "scheduled", "completed"])
             .order("updated_at", { ascending: false }),
           firebaseClient.rpc("get_platform_bank_details"),
+          loadBillingSettings(),
+          firebaseClient
+            .from("organizations")
+            .select("*")
+            .eq("id", profile.org_id)
+            .maybeSingle(),
         ]);
       if (reqErr) throw new Error(reqErr.message);
       if (bankErr) throw new Error(bankErr.message);
+      setBilling(billingSettings.config);
+      setOwnOrg((orgRow as Organization | null) ?? null);
 
       const bankList = (bankRows ?? []) as BankDetails[];
       setBank(bankList[0] ?? null);
@@ -180,9 +200,11 @@ export function OrgTrainingPaymentPage() {
             : Promise.resolve({
                 data: [] as Array<{ id: string; title: string }>,
               }),
+          // org_id must stay the first filter: it is the one the security
+          // rules can prove for an organization admin's list query.
           firebaseClient
             .from("invoices")
-            .select("id, invoice_number, training_request_id, amount_cents, status")
+            .select("*")
             .eq("org_id", profile.org_id)
             .in("training_request_id", requestIds),
         ]);
@@ -197,19 +219,12 @@ export function OrgTrainingPaymentPage() {
         paymentsByRequest.set(pay.training_request_id, list);
       }
 
-      const invoiceByRequest = new Map<
-        string,
-        Pick<Invoice, "id" | "invoice_number">
-      >();
-      for (const inv of (invoices ?? []) as Array<
-        Pick<Invoice, "id" | "invoice_number" | "training_request_id">
-      >) {
-        if (inv.training_request_id) {
-          invoiceByRequest.set(inv.training_request_id, {
-            id: inv.id,
-            invoice_number: inv.invoice_number,
-          });
-        }
+      // Latest invoice that is not void, per training.
+      const invoiceByRequest = new Map<string, Invoice>();
+      for (const inv of ((invoices ?? []) as Invoice[])
+        .filter((i) => i.status !== "void" && i.training_request_id)
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+        invoiceByRequest.set(inv.training_request_id!, inv);
       }
 
       const userIds = [...new Set(paymentList.map((p) => p.user_id))];
@@ -246,7 +261,9 @@ export function OrgTrainingPaymentPage() {
         });
         const amounts = pays.map((p) => p.amount_cents);
         const perPersonCents = amounts[0] ?? 0;
-        const totalCents = amounts.reduce((sum, n) => sum + n, 0);
+        const totalCents = pays
+          .filter((p) => p.payment_status !== "waived")
+          .reduce((sum, p) => sum + p.amount_cents, 0);
         const linkSentAt =
           pays
             .map((p) => p.payment_link_sent_at)
@@ -267,10 +284,9 @@ export function OrgTrainingPaymentPage() {
           participants,
           perPersonCents,
           totalCents,
-          overallStatus: overallPaymentStatus(pays),
+          payerState: payerState(pays),
           linkSentAt,
-          invoiceNumber: invoice?.invoice_number ?? null,
-          invoiceId: invoice?.id ?? null,
+          invoice: invoice ?? null,
         });
       }
 
@@ -296,9 +312,6 @@ export function OrgTrainingPaymentPage() {
     if (!trainingId || !pay) return;
     if (rows.some((r) => r.requestId === trainingId)) {
       setActiveRequestId(trainingId);
-      setModalMode(canUpdate ? "update" : "view");
-      setUpdateStatus("paid");
-      setUpdateNotes("");
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -309,7 +322,7 @@ export function OrgTrainingPaymentPage() {
         { replace: true },
       );
     }
-  }, [rows, searchParams, setSearchParams, canUpdate]);
+  }, [rows, searchParams, setSearchParams]);
 
   const activeRow = useMemo(
     () => rows.find((r) => r.requestId === activeRequestId) ?? null,
@@ -335,79 +348,23 @@ export function OrgTrainingPaymentPage() {
     Boolean(bank?.bank_account_number) ||
     Boolean(bank?.bank_upi_id);
 
-  function paymentUpiQrUrl(row: TrainingPaymentRow) {
-    const upi = bank?.bank_upi_id?.trim();
-    if (!upi) return null;
-    const pn = encodeURIComponent(
-      bank?.bank_account_name?.trim() ||
-        bank?.company_name?.trim() ||
-        "Quality International",
+  /** Charges + GST for a training, as the invoice will show them. */
+  function totalsFor(row: TrainingPaymentRow): InvoiceTotals | null {
+    if (!billing) return null;
+    return computeInvoiceTotals(
+      billing,
+      ownOrg ? organizationBuyer(ownOrg) : { gstin: null, state: null },
+      row.totalCents,
     );
-    const am = (row.totalCents / 100).toFixed(2);
-    const tn = encodeURIComponent(
-      `${row.title}`.slice(0, 80) || "Training payment",
-    );
-    const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
   }
 
-  async function applyPaymentUpdate(scope: "all" | string) {
-    if (!activeRow || !canUpdate) return;
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const targets =
-        scope === "all"
-          ? activeRow.participants
-          : activeRow.participants.filter((p) => p.userId === scope);
-      if (targets.length === 0) throw new Error("No participants selected.");
-
-      const now = new Date().toISOString();
-      const notes = updateNotes.trim() || null;
-      const updateResults = await Promise.all(
-        targets.map((target) =>
-          firebaseClient
-            .from("training_participant_payments")
-            .update({
-              payment_status: updateStatus,
-              notes,
-              updated_at: now,
-            })
-            .eq("id", target.payment.id),
-        ),
-      );
-      const firstErr = updateResults.find((r) => r.error)?.error;
-      if (firstErr) throw new Error(firstErr.message);
-
-      setMessage(
-        scope === "all"
-          ? `Payment status updated to "${statusLabel(updateStatus)}" for ${targets.length} participant(s).`
-          : `Payment status updated to "${statusLabel(updateStatus)}".`,
-      );
-      await load();
-      setActiveRequestId(null);
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Could not update payment status.",
-      );
-    } finally {
-      setBusy(false);
-    }
+  /** What the organization has to transfer: the invoice once issued, else the estimate. */
+  function payableFor(row: TrainingPaymentRow): number {
+    return row.invoice?.amount_cents ?? totalsFor(row)?.totalCents ?? row.totalCents;
   }
 
   function openView(requestId: string) {
     setActiveRequestId(requestId);
-    setModalMode("view");
-    setError(null);
-    setMessage(null);
-  }
-
-  function openUpdate(requestId: string) {
-    setActiveRequestId(requestId);
-    setModalMode("update");
-    setUpdateStatus("paid");
-    setUpdateNotes("");
     setError(null);
     setMessage(null);
   }
@@ -427,7 +384,7 @@ export function OrgTrainingPaymentPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -453,13 +410,13 @@ export function OrgTrainingPaymentPage() {
                     Persons
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-right">
-                    Per person
+                    Per Person
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-right">
-                    Total
+                    Total Payable
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
-                    Payment status
+                    Payment Status
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
                     Action
@@ -486,7 +443,7 @@ export function OrgTrainingPaymentPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       {row.trainingDate
-                        ? new Date(row.trainingDate).toLocaleDateString("en-IN")
+                        ? formatDate(row.trainingDate)
                         : "—"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
@@ -496,36 +453,43 @@ export function OrgTrainingPaymentPage() {
                       {inr(row.perPersonCents)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-right font-semibold text-slate-900">
-                      {inr(row.totalCents)}
+                      {inr(payableFor(row))}
+                      {payableFor(row) !== row.totalCents ? (
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          incl. GST
+                        </span>
+                      ) : null}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <div className="inline-flex flex-col items-center gap-1">
                         <span
-                          className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${statusClass(row.overallStatus)}`}
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${payerStateClass(row.payerState)}`}
                         >
-                          {statusLabel(row.overallStatus)}
+                          {payerStateLabel(row.payerState)}
                         </span>
-                        {row.invoiceNumber ? (
-                          <span
-                            className="max-w-[160px] truncate font-mono text-[10px] font-semibold text-indigo-700"
-                            title={row.invoiceNumber}
+                        {row.invoice ? (
+                          <button
+                            type="button"
+                            onClick={() => setViewInvoice(row.invoice)}
+                            className="max-w-[170px] truncate font-mono text-[10px] font-semibold text-indigo-700 underline"
+                            title={`View invoice ${row.invoice.invoice_number}`}
                           >
-                            {row.invoiceNumber}
-                          </span>
+                            {row.invoice.invoice_number}
+                          </button>
                         ) : null}
                       </div>
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <button
                         type="button"
-                        onClick={() =>
-                          canUpdate
-                            ? openUpdate(row.requestId)
-                            : openView(row.requestId)
-                        }
+                        onClick={() => openView(row.requestId)}
                         className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                       >
-                        {canUpdate ? "View / Update Payment" : "View"}
+                        {canUpdate &&
+                        (row.payerState === "awaiting" ||
+                          row.payerState === "rejected")
+                          ? "Pay / Submit Proof"
+                          : "View"}
                       </button>
                     </td>
                   </tr>
@@ -555,27 +519,26 @@ export function OrgTrainingPaymentPage() {
                 <p className="mt-0.5 text-xs text-slate-500">
                   {activeRow.trainingCode}
                   {activeRow.linkSentAt
-                    ? ` · Link sent ${new Date(activeRow.linkSentAt).toLocaleString("en-IN")}`
+                    ? ` · Link sent ${formatDateTime(activeRow.linkSentAt)}`
                     : ""}
-                  {activeRow.invoiceNumber
-                    ? ` · Invoice ${activeRow.invoiceNumber}`
+                  {activeRow.invoice
+                    ? ` · Invoice ${activeRow.invoice.invoice_number}`
                     : ""}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveRequestId(null)}
-                disabled={busy}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
             <div className="space-y-4 px-5 py-4">
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="border-b border-slate-200 px-3 py-2 text-left">
                         Name
@@ -584,7 +547,7 @@ export function OrgTrainingPaymentPage() {
                         Email
                       </th>
                       <th className="border-b border-slate-200 px-3 py-2 text-center">
-                        Amount
+                        Charges (Before Tax)
                       </th>
                       <th className="border-b border-slate-200 px-3 py-2 text-center">
                         Status
@@ -668,11 +631,16 @@ export function OrgTrainingPaymentPage() {
 
                   <div className="flex items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex flex-col items-center text-center">
-                      {paymentUpiQrUrl(activeRow) ? (
-                        <img
-                          src={paymentUpiQrUrl(activeRow) ?? undefined}
-                          alt="UPI payment QR code"
-                          className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-2"
+                      {bank?.bank_upi_id?.trim() ? (
+                        <UpiQr
+                          upiId={bank.bank_upi_id}
+                          payeeName={
+                            bank.bank_account_name?.trim() ||
+                            bank.company_name?.trim() ||
+                            "Quality International"
+                          }
+                          amountCents={payableFor(activeRow)}
+                          note={activeRow.title}
                         />
                       ) : (
                         <p className="max-w-[11rem] py-10 text-sm text-slate-500">
@@ -685,12 +653,9 @@ export function OrgTrainingPaymentPage() {
                         </p>
                       ) : null}
                       <p className="mt-1 text-xs text-slate-500">
-                        Amount: {inr(activeRow.totalCents)}
+                        Amount: {inr(payableFor(activeRow))}
                       </p>
                     </div>
-                    <h3 className="shrink-0 self-center text-sm font-semibold tracking-wide text-slate-900 [writing-mode:vertical-rl]">
-                      Payment QR
-                    </h3>
                   </div>
                 </div>
               ) : (
@@ -699,79 +664,64 @@ export function OrgTrainingPaymentPage() {
                 </p>
               )}
 
-              {canUpdate && modalMode === "view" ? (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setModalMode("update")}
-                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
-                  >
-                    Update Payment
-                  </button>
-                </div>
-              ) : null}
-
-              {canUpdate && modalMode === "update" ? (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Update Payment
-                  </h3>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(140px,180px)_1fr]">
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-medium text-slate-600">
-                        Status
-                      </span>
-                      <select
-                        value={updateStatus}
-                        onChange={(e) =>
-                          setUpdateStatus(
-                            e.target.value as TrainingParticipantPaymentStatus,
-                          )
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                        disabled={busy}
+              {(() => {
+                const totals = totalsFor(activeRow);
+                return (
+                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    {activeRow.invoice ? (
+                      <p className="text-sm text-slate-700">
+                        Invoice{" "}
+                        <span className="font-mono font-semibold">
+                          {activeRow.invoice.invoice_number}
+                        </span>{" "}
+                        · Total {inr(activeRow.invoice.amount_cents)}
+                      </p>
+                    ) : totals ? (
+                      <div className="w-full max-w-sm">
+                        <TaxSummary totals={totals} />
+                        {totals.placeOfSupplyAssumed ? (
+                          <p className="mt-2 text-xs text-slate-500">
+                            Add your organization's state / GSTIN in
+                            Organization Details so the correct GST (CGST/SGST
+                            or IGST) appears on your invoice.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {activeRow.invoice ? (
+                      <button
+                        type="button"
+                        onClick={() => setViewInvoice(activeRow.invoice)}
+                        className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
                       >
-                        <option value="pending">Pending verification</option>
-                        <option value="link_sent">Payment initiated / Link received</option>
-                      </select>
-                    </label>
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-medium text-slate-600">
-                        Notes / UTR
-                      </span>
-                      <input
-                        type="text"
-                        value={updateNotes}
-                        onChange={(e) => setUpdateNotes(e.target.value)}
-                        placeholder="e.g. UTR / transaction reference"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                        disabled={busy}
-                      />
-                    </label>
+                        View / Download Invoice
+                      </button>
+                    ) : null}
                   </div>
-                  <div className="mt-4 flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setActiveRequestId(null)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void applyPaymentUpdate("all")}
-                      className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-                    >
-                      {busy ? "Saving…" : "Update for All Participants"}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+                );
+              })()}
+
+              <PaymentProofPanel
+                payments={activeRow.participants.map((p) => p.payment)}
+                payableCents={payableFor(activeRow)}
+                canSubmit={canUpdate}
+                uploaderId={profile?.id ?? null}
+                onSubmitted={async (text) => {
+                  setMessage(text);
+                  await load();
+                }}
+              />
             </div>
           </div>
         </div>
+      ) : null}
+
+      {viewInvoice ? (
+        <InvoiceViewer
+          invoice={viewInvoice}
+          fallback={{ supplierName: bank?.company_name, buyerName: ownOrg?.name }}
+          onClose={() => setViewInvoice(null)}
+        />
       ) : null}
     </div>
   );

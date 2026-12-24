@@ -1,5 +1,6 @@
 import * as logger from "firebase-functions/logger";
 import type { createAdminClient } from "../firebaseAdmin";
+import { callAnthropic, DEFAULT_ANTHROPIC_MODEL } from "./anthropicClient";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -54,8 +55,11 @@ export async function resolvePlatformAiConfig(
   )
     .toLowerCase()
     .trim();
+  const isAnthropic = provider === "anthropic" || provider === "claude";
   const model = String(
-    activeProvider?.model_name || settings.ai_model || "gpt-4o-mini",
+    activeProvider?.model_name ||
+      settings.ai_model ||
+      (isAnthropic ? DEFAULT_ANTHROPIC_MODEL : "gpt-4o-mini"),
   ).trim();
   const apiKey = String(
     activeProvider?.api_key || settings.ai_api_key || "",
@@ -126,10 +130,16 @@ export async function generateAiJson(args: {
   userPrompt: string;
   temperature?: number;
 }): Promise<string> {
-  if (args.provider === "anthropic" || args.provider === "cohere") {
+  if (args.provider === "cohere") {
     throw new Error(
-      `${args.provider} is not supported yet. Use OpenAI, Gemini, DeepSeek, Groq, or Mistral.`,
+      "cohere is not supported yet. Use Anthropic, OpenAI, Gemini, DeepSeek, Groq, or Mistral.",
     );
+  }
+  if (args.provider === "anthropic" || args.provider === "claude") {
+    if (args.model && !MODEL_NAME_RE.test(args.model)) {
+      throw new Error("Invalid Anthropic model name configured.");
+    }
+    return callAnthropic(args);
   }
   if (args.provider === "gemini" || args.provider === "google") {
     return callGemini(args);

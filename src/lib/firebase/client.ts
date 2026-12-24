@@ -8,10 +8,12 @@ import {
   limit as firestoreLimit,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  type DocumentReference,
   type QueryConstraint,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -109,6 +111,30 @@ function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Adds a document unless someone else just did, and returns the stored one.
+ * A transaction, because a plain write that the server refuses leaves this
+ * browser believing the document does not exist.
+ */
+async function addIfMissing(
+  target: DocumentReference,
+  data: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  try {
+    return await runTransaction(firestore, async (tx) => {
+      const snap = await tx.get(target);
+      if (snap.exists()) return { id: snap.id, ...snap.data() };
+      tx.set(target, data);
+      return data;
+    });
+  } catch (err) {
+    // Added between the look and the write: the rules refuse the overwrite.
+    const snap = await getDoc(target).catch(() => null);
+    if (!snap?.exists()) throw err;
+    return { id: snap.id, ...snap.data() };
+  }
+}
+
 function primaryKeyField(table: string): string {
   return table === "company_settings" ? "org_id" : "id";
 }
@@ -190,6 +216,7 @@ function applyInsertDefaults(
       if (!next.submitted_at) next.submitted_at = now;
       break;
     case "certificates":
+    case "certificate_holds":
       if (!next.issued_at) next.issued_at = now;
       break;
     case "invoices":
@@ -758,7 +785,12 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           } else {
             const docData = applyInsertDefaults(this.table, raw);
             const docId = String(docData[pk]);
-            await setDoc(doc(firestore, this.table, docId), docData);
+            const target = doc(firestore, this.table, docId);
+            if (this.upsertOptions?.ignoreDuplicates) {
+              upserted.push(await addIfMissing(target, docData));
+              continue;
+            }
+            await setDoc(target, docData);
             upserted.push(docData);
           }
         }
@@ -993,7 +1025,7 @@ const FUNCTION_NAME_MAP: Record<string, string> = {
 export const functionsClient = {
   async invoke<T = unknown>(
     functionName: string,
-    options?: { body?: unknown },
+    options?: { body?: unknown; keepalive?: boolean },
   ): Promise<{ data: T | null; error: DbError | null }> {
     try {
       const user = firebaseAuth.currentUser;
@@ -1008,6 +1040,7 @@ export const functionsClient = {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(options?.body ?? {}),
+        keepalive: options?.keepalive,
       });
 
       const text = await res.text();
@@ -1037,21 +1070,18 @@ export const functionsClient = {
       return {
         data: null,
         error: {
+          // A network/CORS failure surfaces as the browser's bare "Failed to
+          // fetch"; say what it means. The usual cause is that this server
+          // function has not been deployed yet.
           message:
-            err instanceof Error
-              ? err.message
-              : `Could not reach Cloud Function "${functionName}".`,
+            err instanceof TypeError || !(err instanceof Error)
+              ? `Could not reach the server function "${functionName}". It may not be deployed yet, or you are offline.`
+              : err.message,
         },
       };
     }
   },
 };
-
-function titleCaseStatus(raw: string): string {
-  return raw
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 async function executeRpc<T = unknown>(
   name: string,
@@ -1146,102 +1176,13 @@ async function executeRpc<T = unknown>(
     }
 
     if (name === "list_upcoming_trainings") {
-      const [reqSnap, progSnap, sessSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(firestore, "training_requests"),
-            where("status", "in", ["scheduled", "approved", "in_progress"]),
-            where("trainer_id", "!=", null),
-          ),
-        ),
-        getDocs(
-          query(
-            collection(firestore, "training_programmes"),
-            where("status", "==", "published"),
-          ),
-        ),
-        getDocs(
-          query(
-            collection(firestore, "training_sessions"),
-            where("status", "in", ["scheduled", "in_progress"]),
-          ),
-        ),
-      ]);
-
-      const progMap = new Map<string, Record<string, unknown>>();
-      progSnap.forEach((d) => progMap.set(d.id, d.data()));
-      const sessMap = new Map<string, Record<string, unknown>>();
-      sessSnap.forEach((d) => sessMap.set(d.id, d.data()));
-
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const excluded = new Set(["cancelled", "rejected", "draft", "pending"]);
-      const activeStatuses = new Set([
-        "scheduled",
-        "approved",
-        "hold",
-        "in_progress",
-      ]);
-
-      const items: Array<{
-        training_code: string;
-        title: string;
-        programme_title: string | null;
-        training_date: string | null;
-        status: string;
-        mode: string;
-        _created_at: string;
-      }> = [];
-
-      reqSnap.forEach((d) => {
-        const tr = d.data();
-        if (!tr.trainer_id) return;
-        const stLower = String(tr.status ?? "").toLowerCase();
-        if (excluded.has(stLower)) return;
-        const effDate = (tr.training_date || tr.preferred_date || null) as
-          | string
-          | null;
-        if (
-          !activeStatuses.has(stLower) &&
-          (!effDate || effDate < todayStr)
-        ) {
-          return;
-        }
-        const prog = tr.programme_id
-          ? progMap.get(String(tr.programme_id))
-          : undefined;
-        const sess = tr.session_id
-          ? sessMap.get(String(tr.session_id))
-          : undefined;
-        const trTitle = typeof tr.title === "string" ? tr.title.trim() : "";
-        const progTitle =
-          typeof prog?.title === "string" ? prog.title : null;
-        const modeRaw = typeof sess?.mode === "string" ? sess.mode.trim() : "";
-
-        items.push({
-          training_code: String(tr.training_code ?? ""),
-          title: trTitle || progTitle || "Assigned training",
-          programme_title: progTitle,
-          training_date: effDate,
-          status: titleCaseStatus(String(tr.status ?? "")),
-          mode: modeRaw || "online",
-          _created_at: String(tr.created_at ?? ""),
-        });
-      });
-
-      items.sort((a, b) => {
-        if (a.training_date && b.training_date) {
-          const cmp = a.training_date.localeCompare(b.training_date);
-          if (cmp !== 0) return cmp;
-        } else if (a.training_date) {
-          return -1;
-        } else if (b.training_date) {
-          return 1;
-        }
-        return b._created_at.localeCompare(a._created_at);
-      });
-
-      const out = items.slice(0, 50).map(({ _created_at: _, ...rest }) => rest);
-      return { data: out as T, error: null };
+      // Served by a Cloud Function: the website must not read training
+      // requests directly (they hold participant and organization details).
+      const { data, error } = await functionsClient.invoke<{
+        items?: unknown[];
+      }>("listUpcomingTrainings");
+      if (error) return { data: null as T, error };
+      return { data: (data?.items ?? []) as T, error: null };
     }
 
     return {

@@ -11,6 +11,7 @@ import {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
@@ -18,7 +19,12 @@ import {
 } from "firebase/auth";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import { bootstrapSuperAdminEmails } from "@/lib/firebase/config";
-import { provisionUserProfile } from "@/lib/firebase/auth-provisioning";
+import {
+  clearPendingSignup,
+  loadPendingSignup,
+  provisionUserProfile,
+  savePendingSignup,
+} from "@/lib/firebase/auth-provisioning";
 import type { AppRole, Profile } from "@/lib/firebase/types";
 import {
   effectiveQiMode,
@@ -44,10 +50,12 @@ type AuthContextValue = {
   signIn: (
     email: string,
     password: string,
+    continuePath?: string,
   ) => Promise<{ error?: string; profile?: Profile | null }>;
   signUp: (
     portal: LoginRole,
     form: Record<string, string>,
+    continuePath?: string,
   ) => Promise<{ error?: string; message?: string }>;
   resetPassword: (email: string) => Promise<{ error?: string; message?: string }>;
   signOut: () => Promise<void>;
@@ -55,6 +63,31 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * Sends the verification link. `continuePath` is where its "Continue" button
+ * leads, so the person comes back to the right sign-in page even when they
+ * open the email on another device.
+ */
+async function sendVerificationLink(
+  user: User,
+  continuePath?: string,
+): Promise<void> {
+  if (continuePath) {
+    try {
+      await sendEmailVerification(user, {
+        url: `${window.location.origin}${continuePath}`,
+      });
+      return;
+    } catch (err) {
+      // This web address is not on Firebase's authorized list: the plain link
+      // still verifies the email, it just has no way back.
+      const code = (err as { code?: string }).code ?? "";
+      if (!code.includes("continue-uri")) throw err;
+    }
+  }
+  await sendEmailVerification(user);
+}
 
 async function fetchProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await firebaseClient
@@ -190,10 +223,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, continuePath?: string) => {
       try {
-        await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
-        const loadedProfile = await refreshProfile();
+        const cred = await signInWithEmailAndPassword(
+          firebaseAuth,
+          email.trim(),
+          password,
+        );
+        let loadedProfile = await refreshProfile();
+
+        // First sign-in after signup: the profile is created only once the
+        // email is verified.
+        if (!loadedProfile) {
+          const pending = await loadPendingSignup(cred.user.uid);
+          if (pending) {
+            await cred.user.reload();
+            if (!cred.user.emailVerified) {
+              await sendVerificationLink(cred.user, continuePath).catch(() => {});
+              await firebaseSignOut(firebaseAuth);
+              return {
+                error:
+                  "Please verify your email first. We have sent the verification link again — open it, then sign in.",
+              };
+            }
+            // The security rules read email_verified from the ID token.
+            await cred.user.getIdToken(true);
+            provisioningUidRef.current = cred.user.uid;
+            try {
+              loadedProfile = await provisionUserProfile(
+                cred.user.uid,
+                cred.user.email ?? email.trim(),
+                pending,
+              );
+            } finally {
+              provisioningUidRef.current = null;
+            }
+            await clearPendingSignup(cred.user.uid);
+            setProfile(loadedProfile);
+          }
+        }
         return { profile: loadedProfile };
       } catch (err) {
         return {
@@ -226,7 +294,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(
-    async (portal: LoginRole, form: Record<string, string>) => {
+    async (
+      portal: LoginRole,
+      form: Record<string, string>,
+      continuePath?: string,
+    ) => {
       const email = form.email?.trim();
       const password = form.password;
       if (!email || !password) {
@@ -248,11 +320,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email,
           password,
         );
+        // No profile yet: park the details, send the verification link and
+        // sign out. The account is provisioned on the first verified sign-in.
         provisioningUidRef.current = cred.user.uid;
-
-        let createdProfile: Profile;
         try {
-          createdProfile = await provisionUserProfile(cred.user.uid, email, {
+          await savePendingSignup(cred.user.uid, {
             portal,
             full_name: form.fullName ?? "",
             designation: form.designation ?? "",
@@ -270,24 +342,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             address: form.address ?? "",
             pin_code: form.pinCode ?? "",
             state: form.state ?? "",
+          }).catch(async (saveErr) => {
+            // Without the parked details the account could never be finished
+            // (sign-up says "email in use", sign-in finds nothing), so remove
+            // the half-created login and let the person simply try again.
+            await cred.user.delete().catch(() => {});
+            throw saveErr;
           });
+          await sendVerificationLink(cred.user, continuePath);
         } finally {
           provisioningUidRef.current = null;
-        }
-
-        setProfile(createdProfile);
-        setLoading(false);
-
-        if (createdProfile.approval_status === "pending") {
           await firebaseSignOut(firebaseAuth);
           setProfile(null);
-          return {
-            message:
-              "Account created. Your account is pending approval by a super admin.",
-          };
+          setLoading(false);
         }
 
-        return { message: "Account created. You are signed in." };
+        return {
+          message: `Account created. We sent a verification link to ${email}. Open it, then sign in here to finish setting up your account.`,
+        };
       } catch (err) {
         provisioningUidRef.current = null;
         return {

@@ -1,3 +1,4 @@
+import { Icon } from "@/components/icon";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
@@ -15,6 +16,14 @@ const NAV_LINKS = [
   { to: "/standards", label: "Standards" },
   { to: "/trainings", label: "Trainings" },
   { to: "/portals", label: "Portals" },
+  { to: "/contact", label: "Contact" },
+];
+
+const FOOTER_LINKS = [
+  { to: "/about", label: "About" },
+  { to: "/services", label: "Services" },
+  { to: "/trainings", label: "Trainings" },
+  { to: "/portals?tab=faq", label: "FAQ" },
   { to: "/contact", label: "Contact" },
 ];
 
@@ -52,48 +61,48 @@ export function PublicLayout() {
   }, []);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#06101c] text-[#c2d4e8]">
+    <div className="flex min-h-dvh flex-col bg-white text-ink-2 [@media(min-width:1024px)_and_(min-height:700px)]:h-dvh [@media(min-width:1024px)_and_(min-height:700px)]:overflow-hidden">
       {/* Top Info Strip */}
-      <div className="hidden border-b border-[#d4a857]/15 bg-[#040b14] text-xs text-[#9bb1c9] md:block">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-2">
+      <div className="hidden border-b border-line bg-white text-xs text-ink-2 md:block">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-1.5">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <a
               href={`mailto:${BRAND.email}`}
-              className="transition hover:text-[#f0d49a]"
+              className="transition hover:text-accent"
             >
               {BRAND.email}
             </a>
-            <span className="text-white/20">|</span>
+            <span className="text-ink-3">|</span>
             {BRAND.contactPeople.map((person, idx) => (
               <span key={person.phone} className="inline-flex items-center gap-1.5">
-                {idx > 0 ? <span className="mr-1.5 text-white/20">·</span> : null}
+                {idx > 0 ? <span className="mr-1.5 text-ink-3">·</span> : null}
                 <a
                   href={`tel:${brandPhoneTel(person.phone)}`}
-                  className="transition hover:text-[#f0d49a]"
+                  className="transition hover:text-accent"
                 >
                   {person.name}: +91 {person.phone}
                 </a>
               </span>
             ))}
           </div>
-          <div className="flex items-center gap-3 text-[11px] font-medium text-[#d4a857]/90">
+          <div className="flex items-center gap-3 text-[11px] font-medium text-accent">
             <span>ISO/IEC 17025 · ISO/IEC 17043 · ISO 15189 · NABL</span>
           </div>
         </div>
       </div>
 
       {/* Main Sticky Header */}
-      <header className="sticky top-0 z-40 border-b border-[#d4a857]/20 bg-[#06101c]/95 shadow-[0_8px_30px_rgba(0,0,0,0.28)] backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 border-b border-line bg-bar backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8 lg:py-2.5">
           <Link to="/" className="group flex min-w-0 items-center gap-3">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1f5f8b] to-[#0f2b46] text-sm font-extrabold tracking-wide text-[#f0d49a] ring-1 ring-[#d4a857]/45 shadow-md">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-sm font-bold tracking-wide text-white">
               {BRAND.initials}
             </span>
             <span className="min-w-0">
-              <span className="block truncate bg-gradient-to-r from-[#f0d49a] via-[#f7e3b8] to-[#8ac2ea] bg-clip-text text-sm font-bold leading-tight tracking-tight text-transparent sm:text-base lg:text-lg">
+              <span className="block text-sm font-bold leading-tight tracking-tight text-ink sm:text-base lg:text-lg">
                 {BRAND.shortName}
               </span>
-              <span className="hidden truncate text-[11px] font-medium text-[#9bb1c9] sm:block">
+              <span className="hidden truncate text-[11px] font-medium text-ink-2 sm:block">
                 Compliance &amp; Training Private Limited ({BRAND.tradingAs})
               </span>
             </span>
@@ -112,8 +121,8 @@ export function PublicLayout() {
                 className={({ isActive }) =>
                   `rounded-lg px-3 py-2 text-sm font-semibold transition ${
                     isActive
-                      ? "bg-[#d4a857]/15 text-[#f0d49a] ring-1 ring-[#d4a857]/35"
-                      : "text-[#b8cce0] hover:bg-white/[0.05] hover:text-[#f0d49a]"
+                      ? "bg-black/5 text-ink"
+                      : "text-ink-2 hover:bg-black/5 hover:text-accent"
                   }`
                 }
               >
@@ -130,7 +139,7 @@ export function PublicLayout() {
                 aria-expanded={loginOpen}
                 aria-haspopup="menu"
                 onClick={() => setLoginOpen((open) => !open)}
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1f5f8b] px-3.5 py-2 text-sm font-bold text-white shadow-[0_8px_24px_rgba(31,95,139,0.32)] transition hover:bg-[#2874a8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4a857]"
+                className="inline-flex min-h-10 items-center gap-2 rounded-full bg-accent px-3.5 py-2 text-sm font-bold text-white shadow-card transition hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 Portal Login
                 <svg
@@ -150,9 +159,9 @@ export function PublicLayout() {
               {loginOpen ? (
                 <div
                   role="menu"
-                  className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-[#d4a857]/25 bg-[#0f1c2e] shadow-2xl shadow-black/55"
+                  className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-line bg-white shadow-2xl shadow-black/10"
                 >
-                  <p className="border-b border-white/10 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#d4a857]">
+                  <p className="border-b border-line px-4 py-2.5 text-[11px] font-semibold text-accent">
                     Choose Portal
                   </p>
                   {LOGIN_OPTIONS.map((option) => (
@@ -161,19 +170,19 @@ export function PublicLayout() {
                       role="menuitem"
                       to={`/login/${option.role}`}
                       onClick={() => setLoginOpen(false)}
-                      className="flex items-center gap-3 border-b border-white/[0.05] px-4 py-3.5 transition last:border-b-0 hover:bg-white/[0.05]"
+                      className="flex items-center gap-3 border-b border-line px-4 py-3.5 transition last:border-b-0 hover:bg-black/5"
                     >
                       <span
-                        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold tracking-wide ring-1 ${option.markClass}`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"
                         aria-hidden="true"
                       >
-                        {option.mark}
+                        <Icon name={option.icon} className="h-[22px] w-[22px]" />
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-[#f0d49a]">
+                        <span className="block text-sm font-semibold text-ink">
                           {option.label}
                         </span>
-                        <span className="mt-0.5 block text-xs leading-5 text-[#b7c4d4]">
+                        <span className="mt-0.5 block text-xs leading-5 text-ink-2">
                           {option.hint}
                         </span>
                       </span>
@@ -188,7 +197,7 @@ export function PublicLayout() {
               aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
               aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen((open) => !open)}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/[0.05] text-[#f0d49a] transition hover:bg-white/10 lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-black/5 text-ink transition hover:bg-black/5 lg:hidden"
             >
               {mobileMenuOpen ? (
                 <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
@@ -207,7 +216,7 @@ export function PublicLayout() {
         {mobileMenuOpen ? (
           <nav
             aria-label="Mobile navigation"
-            className="border-t border-white/10 bg-[#0a1626] px-4 py-3 lg:hidden"
+            className="border-t border-line bg-surface-alt px-4 py-3 lg:hidden"
           >
             <div className="grid gap-1">
               {NAV_LINKS.map((item) => (
@@ -219,8 +228,8 @@ export function PublicLayout() {
                   className={({ isActive }) =>
                     `rounded-lg px-3.5 py-2.5 text-sm font-semibold transition ${
                       isActive
-                        ? "bg-[#d4a857]/15 text-[#f0d49a] ring-1 ring-[#d4a857]/35"
-                        : "text-[#c2d4e8] hover:bg-white/[0.05] hover:text-[#f0d49a]"
+                        ? "bg-black/5 text-ink"
+                        : "text-ink-2 hover:bg-black/5 hover:text-accent"
                     }`
                   }
                 >
@@ -233,26 +242,71 @@ export function PublicLayout() {
       </header>
 
       {/* Main Page Content */}
-      <main className="flex-1">
+      <main className="flex-1 [@media(min-width:1024px)_and_(min-height:700px)]:flex [@media(min-width:1024px)_and_(min-height:700px)]:min-h-0 [@media(min-width:1024px)_and_(min-height:700px)]:flex-col [@media(min-width:1024px)_and_(min-height:700px)]:overflow-hidden">
         <Outlet />
       </main>
 
-      {/* Executive Multi-Column Footer */}
-      <footer className="border-t border-[#d4a857]/20 bg-[#040b14] text-[#9bb1c9]">
+      {/* Slim single-row footer (desktop fit layout) */}
+      <footer className="hidden border-t border-line bg-white text-xs text-ink-3 [@media(min-width:1024px)_and_(min-height:700px)]:block">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-8 py-2">
+          <p className="min-w-0 truncate">
+            © {new Date().getFullYear()} {BRAND.legalName}
+          </p>
+          <nav
+            aria-label="Footer navigation"
+            className="flex shrink-0 items-center gap-4 font-medium text-ink-2"
+          >
+            {FOOTER_LINKS.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="transition hover:text-accent"
+              >
+                {item.label}
+              </Link>
+            ))}
+            <a
+              href={brandMapsUrl()}
+              target="_blank"
+              rel="noreferrer"
+              className="transition hover:text-accent"
+            >
+              Map
+            </a>
+          </nav>
+          <p className="flex shrink-0 items-center gap-4 text-ink-2">
+            <a
+              href={`tel:${brandPhoneTel(BRAND.phones[0])}`}
+              className="transition hover:text-accent"
+            >
+              +91 {BRAND.phones[0]}
+            </a>
+            <a
+              href={`mailto:${BRAND.email}`}
+              className="transition hover:text-accent"
+            >
+              {BRAND.email}
+            </a>
+          </p>
+        </div>
+      </footer>
+
+      {/* Full multi-column footer (mobile / scrolling layout) */}
+      <footer className="border-t border-line bg-white text-ink-2 [@media(min-width:1024px)_and_(min-height:700px)]:hidden">
         <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <div className="space-y-3">
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#1f5f8b] text-xs font-extrabold text-[#f0d49a] ring-1 ring-[#d4a857]/40">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-xs font-bold text-white">
                 {BRAND.initials}
               </span>
-              <span className="text-sm font-bold text-[#f0d49a]">
+              <span className="text-sm font-bold text-ink">
                 {BRAND.shortName}
               </span>
             </div>
-            <p className="text-xs font-semibold text-[#cfe0f2]">
+            <p className="text-xs font-semibold text-ink-2">
               {BRAND.legalName}
             </p>
-            <p className="text-xs leading-6 text-[#8da5bf]">
+            <p className="text-xs leading-6 text-ink-3">
               {BRAND.footerLine} Specialized training, internal audits,
               measurement uncertainty workshops, and digital competence records
               for accredited laboratories &amp; industrial QC plants.
@@ -260,7 +314,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#d4a857]">
+            <h3 className="text-xs font-bold text-accent">
               Website
             </h3>
             <ul className="mt-3 space-y-2 text-sm">
@@ -268,7 +322,7 @@ export function PublicLayout() {
                 <li key={item.to}>
                   <Link
                     to={item.to}
-                    className="transition hover:text-[#f0d49a]"
+                    className="transition hover:text-accent"
                   >
                     {item.label}
                   </Link>
@@ -278,7 +332,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#d4a857]">
+            <h3 className="text-xs font-bold text-accent">
               Portal Access
             </h3>
             <ul className="mt-3 space-y-2 text-sm">
@@ -286,7 +340,7 @@ export function PublicLayout() {
                 <li key={opt.role}>
                   <Link
                     to={`/login/${opt.role}`}
-                    className="transition hover:text-[#f0d49a]"
+                    className="transition hover:text-accent"
                   >
                     {opt.label}
                   </Link>
@@ -296,7 +350,7 @@ export function PublicLayout() {
           </div>
 
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#d4a857]">
+            <h3 className="text-xs font-bold text-accent">
               Registered Office
             </h3>
             <div className="mt-3 space-y-1 text-xs leading-6">
@@ -308,7 +362,7 @@ export function PublicLayout() {
               <p>
                 <a
                   href={`mailto:${BRAND.email}`}
-                  className="font-semibold text-[#cfe0f2] hover:text-[#f0d49a]"
+                  className="font-semibold text-ink-2 hover:text-accent"
                 >
                   {BRAND.email}
                 </a>
@@ -318,7 +372,7 @@ export function PublicLayout() {
                   <a
                     key={c.phone}
                     href={`tel:${brandPhoneTel(c.phone)}`}
-                    className="hover:text-[#f0d49a]"
+                    className="hover:text-accent"
                   >
                     {c.name}: {c.phone}
                   </a>
@@ -329,9 +383,9 @@ export function PublicLayout() {
                   href={brandMapsUrl()}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[#8ac2ea] hover:text-[#f0d49a]"
+                  className="text-accent hover:text-accent"
                 >
-                  Google Maps →
+                  Google Maps
                 </a>
                 <a
                   href={brandWhatsAppUrl(
@@ -340,17 +394,17 @@ export function PublicLayout() {
                   )}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-emerald-400 hover:text-emerald-300"
+                  className="text-emerald-700 hover:text-emerald-700"
                 >
-                  WhatsApp →
+                  WhatsApp
                 </a>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="border-t border-white/10">
-          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-xs text-[#7c94ae] sm:flex-row sm:px-6 lg:px-8">
+        <div className="border-t border-line">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-xs text-ink-3 sm:flex-row sm:px-6 lg:px-8">
             <p>
               © {new Date().getFullYear()} {BRAND.legalName}. All rights reserved.
             </p>

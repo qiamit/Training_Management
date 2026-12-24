@@ -1,12 +1,17 @@
+import { industryLabel, titleCase } from "@/lib/auth/roles";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   EmptyState,
   PageHeader,
   Panel,
   StatCard,
+  SummaryList,
 } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
+import { ImportEmployeesDialog } from "@/features/employees/ImportEmployeesDialog";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
-import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
+import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceNavBase, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import {
   externalMeetingHref,
   meetingPlatformLabel,
@@ -24,6 +29,19 @@ import type {
   TrainingRequest,
   TrainingSession,
 } from "@/lib/firebase/types";
+import {
+  CUSTOM_PROGRAMME,
+  EMPTY_REQUEST_FORM,
+  isAlreadyAssigned,
+  isAlreadyRequested,
+  requestFields,
+  requestFormFor,
+  requestFormFrom,
+  requestTitle,
+  useArrivingTraining,
+} from "@/features/join-training/chosen-training";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type EmployeeTrainingTab =
   | "ongoing"
@@ -62,14 +80,18 @@ const ACCREDITATION_OPTIONS = [
 
 export function OrgOverviewPage() {
   const { profile } = useAuth();
+  const base = useWorkspaceNavBase() ?? "/dashboard/organization";
   const [org, setOrg] = useState<Organization | null>(null);
   const [employeeCount, setEmployeeCount] = useState(0);
-  const [sessionCount, setSessionCount] = useState(0);
+  const [sessions, setSessions] = useState<TrainingSession[]>([]);
+  const [requests, setRequests] = useState<TrainingRequest[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!profile?.org_id) return;
+    let cancelled = false;
     void (async () => {
-      const [orgRes, empRes, sessRes] = await Promise.all([
+      const [orgRes, empRes, sessRes, reqRes] = await Promise.all([
         firebaseClient
           .from("organizations")
           .select("*")
@@ -81,21 +103,83 @@ export function OrgOverviewPage() {
           .eq("org_id", profile.org_id!),
         firebaseClient
           .from("training_sessions")
-          .select("id", { count: "exact", head: true })
-          .eq("org_id", profile.org_id!),
+          .select("*")
+          .eq("org_id", profile.org_id!)
+          .order("starts_at", { ascending: true }),
+        firebaseClient
+          .from("training_requests")
+          .select("*")
+          .eq("org_id", profile.org_id!)
+          .order("created_at", { ascending: false }),
       ]);
+      if (cancelled) return;
       setOrg(orgRes.data);
       setEmployeeCount(empRes.count ?? 0);
-      setSessionCount(sessRes.count ?? 0);
+      setSessions((sessRes.data ?? []) as TrainingSession[]);
+      setRequests((reqRes.data ?? []) as TrainingRequest[]);
+      setLoading(false);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [profile?.org_id]);
+
+  const upcoming = sessions.filter((s) =>
+    ["scheduled", "in_progress"].includes(s.status),
+  );
 
   return (
     <div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <StatCard label="Members" value={employeeCount} />
-        <StatCard label="Sessions" value={sessionCount} />
-        <StatCard label="Industry" value={org?.industry ?? "—"} />
+      <PageHeader title="Dashboard" />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Members"
+          value={loading ? "…" : employeeCount}
+          icon="people"
+          href={`${base}/employees`}
+        />
+        <StatCard
+          label="Sessions"
+          value={loading ? "…" : sessions.length}
+          icon="play"
+          href={`${base}/assigned-trainings`}
+        />
+        <StatCard
+          label="Training Requests"
+          value={loading ? "…" : requests.length}
+          icon="plan"
+          href={`${base}/training-plan`}
+        />
+        <StatCard
+          label="Industry"
+          value={loading ? "…" : industryLabel(org?.industry)}
+          icon="building"
+          href={`${base}/details`}
+        />
+      </div>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <SummaryList
+          title="Upcoming Sessions"
+          href={`${base}/assigned-trainings`}
+          loading={loading}
+          empty="No upcoming sessions."
+          rows={upcoming.slice(0, 5).map((s) => ({
+            id: s.id,
+            title: s.title,
+            detail: formatDateTime(s.starts_at, "Date to be decided"),
+          }))}
+        />
+        <SummaryList
+          title="Recent Training Requests"
+          href={`${base}/training-plan`}
+          loading={loading}
+          empty="No training requests yet."
+          rows={requests.slice(0, 5).map((r) => ({
+            id: r.id,
+            title: r.title,
+            detail: titleCase(r.status),
+          }))}
+        />
       </div>
     </div>
   );
@@ -106,6 +190,7 @@ export function OrgEmployeesPage() {
   const readOnly = useWorkspaceReadOnly();
   const [employees, setEmployees] = useState<Profile[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Profile | null>(null);
   const [trainingsEmployee, setTrainingsEmployee] = useState<Profile | null>(
     null,
@@ -574,21 +659,42 @@ export function OrgEmployeesPage() {
         title="Employees"
         actions={
           readOnly ? undefined : (
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setShowForm(true);
-              }}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
-            >
-              Add Employee
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMessage(null);
+                  setShowImport(true);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+              >
+                Add from Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setShowForm(true);
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white"
+              >
+                Add Employee
+              </button>
+            </div>
           )
         }
       />
 
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+
+      {showImport && profile?.org_id ? (
+        <ImportEmployeesDialog
+          orgId={profile.org_id}
+          employees={employees}
+          onAdded={load}
+          onClose={() => setShowImport(false)}
+        />
+      ) : null}
 
       {showForm ? (
         <div
@@ -625,9 +731,9 @@ export function OrgEmployeesPage() {
                   setError(null);
                   setShowForm(false);
                 }}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -753,7 +859,7 @@ export function OrgEmployeesPage() {
                 onClick={() => void saveEdit()}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
               >
-                {submitting ? "Saving…" : "Save changes"}
+                {submitting ? "Saving…" : "Save Changes"}
               </button>
               <button
                 type="button"
@@ -790,14 +896,14 @@ export function OrgEmployeesPage() {
               <button
                 type="button"
                 onClick={() => setTrainingsEmployee(null)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
             <div className="shrink-0 border-b border-slate-200 px-4 py-3 sm:px-6">
-              <div className="flex flex-wrap gap-2">
+              <div className="segmented">
                 {(
                   [
                     {
@@ -836,11 +942,7 @@ export function OrgEmployeesPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setTrainingsModalTab(tab.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                      trainingsModalTab === tab.id
-                        ? "bg-emerald-600 text-white"
-                        : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
+                    aria-pressed={trainingsModalTab === tab.id}
                   >
                     {tab.label} ({tab.count})
                   </button>
@@ -856,7 +958,7 @@ export function OrgEmployeesPage() {
                   <EmptyState message="No certificates issued for this employee yet." />
                 ) : (
                   <table className="w-full border-collapse text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <thead className="bg-slate-50 text-xs text-slate-500">
                       <tr>
                         <th className="border border-slate-200 px-3 py-2.5 text-left">
                           Title
@@ -876,7 +978,7 @@ export function OrgEmployeesPage() {
                             {c.title}
                           </td>
                           <td className="border border-slate-200 px-3 py-2.5 text-center">
-                            {new Date(c.issued_at).toLocaleDateString("en-IN")}
+                            {formatDate(c.issued_at)}
                           </td>
                           <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-500">
                             {c.storage_path ?? "Metadata only"}
@@ -911,7 +1013,7 @@ export function OrgEmployeesPage() {
                   }
                   return (
                     <table className="w-full border-collapse text-sm">
-                      <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                      <thead className="bg-slate-50 text-xs text-slate-500">
                         <tr>
                           <th className="border border-slate-200 px-3 py-2.5 text-left">
                             Programme
@@ -920,10 +1022,10 @@ export function OrgEmployeesPage() {
                             Status
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
-                            Link sent
+                            Link Sent
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
-                            Answer submitted
+                            Answer Submitted
                           </th>
                           <th className="border border-slate-200 px-3 py-2.5 text-center">
                             Score
@@ -941,16 +1043,12 @@ export function OrgEmployeesPage() {
                             </td>
                             <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-600">
                               {row.link_sent_at
-                                ? new Date(row.link_sent_at).toLocaleString(
-                                    "en-IN",
-                                  )
+                                ? formatDateTime(row.link_sent_at)
                                 : "—"}
                             </td>
                             <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-600">
                               {row.submitted_at
-                                ? new Date(row.submitted_at).toLocaleString(
-                                    "en-IN",
-                                  )
+                                ? formatDateTime(row.submitted_at)
                                 : "—"}
                             </td>
                             <td className="border border-slate-200 px-3 py-2.5 text-center">
@@ -993,7 +1091,7 @@ export function OrgEmployeesPage() {
                   }
                   return (
                     <table className="w-full border-collapse text-sm">
-                      <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                      <thead className="bg-slate-50 text-xs text-slate-500">
                         <tr>
                           <th className="border border-slate-200 px-3 py-2.5 text-left">
                             Training
@@ -1023,9 +1121,7 @@ export function OrgEmployeesPage() {
                             </td>
                             <td className="border border-slate-200 px-3 py-2.5 text-center">
                               {t.starts_at
-                                ? new Date(t.starts_at).toLocaleDateString(
-                                    "en-IN",
-                                  )
+                                ? formatDate(t.starts_at)
                                 : "—"}
                             </td>
                           </tr>
@@ -1041,7 +1137,7 @@ export function OrgEmployeesPage() {
       ) : null}
 
       <h2 className="mb-2 text-sm font-semibold text-slate-800">
-        Active members
+        Active Members
       </h2>
       {employees.length === 0 ? (
         <EmptyState message="No members yet. Click Add Employee to create one." />
@@ -1049,7 +1145,7 @@ export function OrgEmployeesPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -1114,7 +1210,7 @@ export function OrgEmployeesPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           e.role === "org_admin"
                             ? "bg-indigo-50 text-indigo-700"
                             : "bg-slate-100 text-slate-600"
@@ -1143,9 +1239,9 @@ export function OrgEmployeesPage() {
                             onClick={() => openEdit(e)}
                             title="Edit"
                             aria-label="Edit employee"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-base leading-none hover:bg-slate-50"
+                            className="icon-button"
                           >
-                            ✏️
+                            <Icon name="pencil" />
                           </button>
                         ) : null}
                         <button
@@ -1153,9 +1249,9 @@ export function OrgEmployeesPage() {
                           onClick={() => void openAssignedTrainings(e)}
                           title="Assigned Trainings"
                           aria-label="Assigned trainings"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-base leading-none hover:bg-emerald-500"
+                          className="icon-button"
                         >
-                          📚
+                          <Icon name="book" />
                         </button>
                       </div>
                     </td>
@@ -1410,7 +1506,7 @@ export function OrgDetailsPage() {
     <div>
       <PageHeader title="Organization" />
 
-      <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="segmented mb-4">
         <button
           type="button"
           onClick={() => {
@@ -1418,11 +1514,7 @@ export function OrgDetailsPage() {
             setMessage(null);
             setError(null);
           }}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-            activeTab === "details"
-              ? "bg-emerald-600 text-white"
-              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          }`}
+          aria-pressed={activeTab === "details"}
         >
           Organization Details
         </button>
@@ -1433,11 +1525,7 @@ export function OrgDetailsPage() {
             setMessage(null);
             setError(null);
           }}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-            activeTab === "accreditations"
-              ? "bg-emerald-600 text-white"
-              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          }`}
+          aria-pressed={activeTab === "accreditations"}
         >
           Organization Accreditations
         </button>
@@ -1474,12 +1562,14 @@ export function OrgDetailsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
-                Organization Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                PNG or JPG, shown in the sidebar and top bar.
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-slate-900">
+                  Organization Logo
+                </p>
+                <InfoHint label="About the organization logo">
+                  PNG or JPG, shown in the sidebar and top bar.
+                </InfoHint>
+              </div>
               <label
                 className={`mt-2 inline-flex rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 ${
                   canManage
@@ -1487,7 +1577,7 @@ export function OrgDetailsPage() {
                     : "cursor-not-allowed opacity-50"
                 }`}
               >
-                {uploadingLogo ? "Uploading…" : "Upload logo"}
+                {uploadingLogo ? "Uploading…" : "Upload Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -1555,7 +1645,7 @@ export function OrgDetailsPage() {
               Type of Industry
               <input
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={org.industry ?? ""}
+                value={industryLabel(org.industry, "")}
                 onChange={(e) => setOrg({ ...org, industry: e.target.value })}
               />
             </label>
@@ -1618,7 +1708,7 @@ export function OrgDetailsPage() {
             disabled={!canManage}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white sm:col-span-2 sm:w-fit disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Save changes
+            Save Changes
           </button>
         </Panel>
         </fieldset>
@@ -1646,7 +1736,7 @@ export function OrgDetailsPage() {
             <Panel className="!p-0 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-center text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5">
                         <input
@@ -1699,7 +1789,7 @@ export function OrgDetailsPage() {
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-slate-700">
                           {row.validity_date
-                            ? new Date(row.validity_date).toLocaleDateString()
+                            ? formatDate(row.validity_date)
                             : "—"}
                         </td>
                         <td className="max-w-xs truncate border border-slate-200 px-3 py-2.5 text-slate-700">
@@ -1717,9 +1807,9 @@ export function OrgDetailsPage() {
                                   : "Only Organization Admin can edit"
                               }
                               aria-label="Edit accreditation"
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-base leading-none hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+                              className="icon-button disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
                             >
-                              ✏️
+                              <Icon name="pencil" />
                             </button>
                             <button
                               type="button"
@@ -1731,9 +1821,9 @@ export function OrgDetailsPage() {
                                   : "Only Organization Admin can delete"
                               }
                               aria-label="Delete accreditation"
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-base leading-none hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-rose-50"
+                              className="icon-button icon-button-danger disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-rose-50"
                             >
-                              🗑️
+                              <Icon name="trash" />
                             </button>
                           </div>
                         </td>
@@ -1772,9 +1862,9 @@ export function OrgDetailsPage() {
                       resetAccForm();
                       setShowAccModal(false);
                     }}
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                    className="modal-close"
                    title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
                 </div>
                 {error ? (
@@ -1888,10 +1978,11 @@ export function OrgTrainingPlanPage() {
   const [showEmployeePicker, setShowEmployeePicker] = useState(false);
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [reqForm, setReqForm] = useState({
-    programme_id: "",
-    preferred_date: "",
-  });
+  const [reqForm, setReqForm] = useState(EMPTY_REQUEST_FORM);
+  const [planLoaded, setPlanLoaded] = useState(false);
+  const navigate = useNavigate();
+  const { lookup: arriving, clear: clearArriving } =
+    useArrivingTraining(!readOnly);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
@@ -1937,6 +2028,7 @@ export function OrgTrainingPlanPage() {
     setSelectedRequestIds((prev) =>
       prev.filter((id) => (reqs.data ?? []).some((r) => r.id === id)),
     );
+    setPlanLoaded(true);
   }
 
   useEffect(() => {
@@ -1945,9 +2037,37 @@ export function OrgTrainingPlanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.org_id]);
 
-  function programmeTitle(programmeId: string | null) {
-    if (!programmeId) return "—";
-    return programmes.find((p) => p.id === programmeId)?.title ?? "—";
+  // Coming from "Join Training" on the website: open the form filled in.
+  useEffect(() => {
+    if (!planLoaded || !arriving) return;
+    if (arriving.status !== "found") {
+      setError(
+        arriving.status === "gone"
+          ? "The training you chose is no longer open. Please request another one."
+          : "The training you chose could not be loaded. Please select it with Request Training.",
+      );
+      clearArriving();
+      return;
+    }
+    const chosen = arriving.training;
+    if (isAlreadyAssigned(chosen, requests)) {
+      navigate("/dashboard/organization/assigned-trainings", { replace: true });
+      return;
+    }
+    if (isAlreadyRequested(chosen, requests)) {
+      setMessage(`You have already requested ${chosen.title}.`);
+      clearArriving();
+      return;
+    }
+    setReqForm(requestFormFor(chosen, programmes));
+    setShowEmployeePicker(true);
+    setShowRequestModal(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planLoaded, arriving]);
+
+  function programmeTitle(request: TrainingRequest) {
+    if (!request.programme_id) return requestTitle(request) || "—";
+    return programmes.find((p) => p.id === request.programme_id)?.title ?? "—";
   }
 
   function toggleRequestSelect(id: string) {
@@ -1999,7 +2119,8 @@ export function OrgTrainingPlanPage() {
   }
 
   function resetRequestForm() {
-    setReqForm({ programme_id: "", preferred_date: "" });
+    setReqForm(EMPTY_REQUEST_FORM);
+    clearArriving();
     setSelectedEmployeeIds([]);
     setShowEmployeePicker(false);
     setEditingRequestId(null);
@@ -2011,10 +2132,7 @@ export function OrgTrainingPlanPage() {
     setError(null);
     setMessage(null);
     setEditingRequestId(request.id);
-    setReqForm({
-      programme_id: request.programme_id ?? "",
-      preferred_date: request.preferred_date ?? "",
-    });
+    setReqForm(requestFormFrom(request));
     setSelectedEmployeeIds(request.employee_ids ?? []);
     setShowEmployeePicker(true);
     setShowRequestModal(true);
@@ -2023,7 +2141,7 @@ export function OrgTrainingPlanPage() {
   async function deleteRequest(request: TrainingRequest) {
     if (readOnly) return;
     const ok = window.confirm(
-      `Delete training request for "${programmeTitle(request.programme_id)}"?`,
+      `Delete training request for "${programmeTitle(request)}"?`,
     );
     if (!ok) return;
     setMessage(null);
@@ -2073,11 +2191,16 @@ export function OrgTrainingPlanPage() {
       return;
     }
 
-    const programme = programmes.find((p) => p.id === reqForm.programme_id);
     const selectedNames = employees
       .filter((e) => selectedEmployeeIds.includes(e.id))
       .map((e) => e.full_name || e.email || e.employee_code)
       .join(", ");
+
+    const fields = requestFields(
+      reqForm,
+      programmes,
+      `Employees requested: ${selectedNames}`,
+    );
 
     setSubmitting(true);
     try {
@@ -2085,10 +2208,7 @@ export function OrgTrainingPlanPage() {
         const { error: err } = await firebaseClient
           .from("training_requests")
           .update({
-            programme_id: reqForm.programme_id,
-            title: `Request: ${programme?.title ?? "Training"}`,
-            message: `Employees requested: ${selectedNames}`,
-            preferred_date: reqForm.preferred_date,
+            ...fields,
             employee_ids: selectedEmployeeIds,
           })
           .eq("id", editingRequestId);
@@ -2100,10 +2220,7 @@ export function OrgTrainingPlanPage() {
       } else {
         const { error: err } = await firebaseClient.from("training_requests").insert({
           org_id: profile.org_id,
-          programme_id: reqForm.programme_id,
-          title: `Request: ${programme?.title ?? "Training"}`,
-          message: `Employees requested: ${selectedNames}`,
-          preferred_date: reqForm.preferred_date,
+          ...fields,
           requested_by: profile.id,
           employee_ids: selectedEmployeeIds,
           status: "pending",
@@ -2177,9 +2294,9 @@ export function OrgTrainingPlanPage() {
                   resetRequestForm();
                   setShowRequestModal(false);
                 }}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -2200,10 +2317,16 @@ export function OrgTrainingPlanPage() {
                       setReqForm((f) => ({
                         ...f,
                         programme_id: e.target.value,
+                        website_note: "",
                       }))
                     }
                   >
                     <option value="">Select programme</option>
+                    {reqForm.custom_title ? (
+                      <option value={CUSTOM_PROGRAMME}>
+                        {reqForm.custom_title}
+                      </option>
+                    ) : null}
                     {programmes.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.title}
@@ -2249,8 +2372,8 @@ export function OrgTrainingPlanPage() {
                     ) : (
                       <>
                         <div className="mb-2 flex items-center justify-between">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                            Organization members (Admin + Employees)
+                          <p className="text-xs font-semibold text-slate-500">
+                            Organization Members (Admin + Employees)
                           </p>
                           <button
                             type="button"
@@ -2258,13 +2381,13 @@ export function OrgTrainingPlanPage() {
                             className="text-xs font-semibold text-emerald-700"
                           >
                             {selectedEmployeeIds.length === employees.length
-                              ? "Clear all"
-                              : "Select all"}
+                              ? "Clear All"
+                              : "Select All"}
                           </button>
                         </div>
                         <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white">
                           <table className="w-full text-left text-sm">
-                            <thead className="sticky top-0 bg-slate-100 text-xs uppercase tracking-wide text-slate-500">
+                            <thead className="sticky top-0 bg-slate-100 text-xs text-slate-500">
                               <tr>
                                 <th className="w-10 px-3 py-2 font-semibold">
                                   <span className="sr-only">Select</span>
@@ -2373,7 +2496,7 @@ export function OrgTrainingPlanPage() {
         <Panel className="mb-6 !p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-center text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5">
                     <input
@@ -2415,16 +2538,16 @@ export function OrgTrainingPlanPage() {
                         type="checkbox"
                         checked={selectedRequestIds.includes(r.id)}
                         onChange={() => toggleRequestSelect(r.id)}
-                        aria-label={`Select ${programmeTitle(r.programme_id)}`}
+                        aria-label={`Select ${programmeTitle(r)}`}
                         className="h-4 w-4"
                       />
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-left font-medium text-slate-900">
-                      {programmeTitle(r.programme_id)}
+                      {programmeTitle(r)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-slate-700">
                       {r.preferred_date
-                        ? new Date(r.preferred_date).toLocaleDateString()
+                        ? formatDate(r.preferred_date)
                         : "—"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5">
@@ -2440,7 +2563,7 @@ export function OrgTrainingPlanPage() {
                       {statusBadge(r.status)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-slate-500">
-                      {new Date(r.created_at).toLocaleString()}
+                      {formatDateTime(r.created_at)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5">
                       {readOnly ? (
@@ -2452,18 +2575,18 @@ export function OrgTrainingPlanPage() {
                             onClick={() => openEditRequest(r)}
                             title="Edit"
                             aria-label="Edit request"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-base leading-none hover:bg-slate-50"
+                            className="icon-button"
                           >
-                            ✏️
+                            <Icon name="pencil" />
                           </button>
                           <button
                             type="button"
                             onClick={() => void deleteRequest(r)}
                             title="Delete"
                             aria-label="Delete request"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-base leading-none hover:bg-rose-100"
+                            className="icon-button icon-button-danger"
                           >
-                            🗑️
+                            <Icon name="trash" />
                           </button>
                         </div>
                       )}
@@ -2493,15 +2616,15 @@ export function OrgTrainingPlanPage() {
                   Requested Employees
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  {programmeTitle(viewingRequest.programme_id)}
+                  {programmeTitle(viewingRequest)}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setViewingRequest(null)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             {loadingRequestEmployees ? (
@@ -2513,7 +2636,7 @@ export function OrgTrainingPlanPage() {
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-center text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="px-3 py-2.5">Employee ID</th>
                       <th className="px-3 py-2.5">Name</th>
@@ -2701,7 +2824,7 @@ export function OrgAssignedTrainingsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -2751,7 +2874,7 @@ export function OrgAssignedTrainingsPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       {s.starts_at
-                        ? new Date(s.starts_at).toLocaleString("en-IN")
+                        ? formatDateTime(s.starts_at)
                         : "TBD"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
@@ -3037,9 +3160,9 @@ export function OrgProgrammeRequestPage() {
                   resetProgrammeForm();
                   setShowProgrammeModal(false);
                 }}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="modal-close"
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             {programmeError ? (
@@ -3169,7 +3292,7 @@ export function OrgProgrammeRequestPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -3254,9 +3377,9 @@ export function OrgProgrammeRequestPage() {
                                 : "View only — editing disabled"
                             }
                             aria-label="Edit programme"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-base leading-none hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                            className="icon-button disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            ✏️
+                            <Icon name="pencil" />
                           </button>
                           <button
                             type="button"
@@ -3268,9 +3391,9 @@ export function OrgProgrammeRequestPage() {
                                 : "View only — deleting disabled"
                             }
                             aria-label="Delete programme"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-base leading-none hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                            className="icon-button icon-button-danger disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            🗑️
+                            <Icon name="trash" />
                           </button>
                         </div>
                       </td>

@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   signOut as firebaseSignOut,
 } from "firebase/auth";
 import {
@@ -11,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  deleteDoc,
 } from "firebase/firestore";
 import {
   bootstrapSuperAdminEmails,
@@ -107,6 +109,40 @@ export type SignupMetadata = {
   department?: string;
 };
 
+/**
+ * Signup details are parked here until the new user verifies their email.
+ * The profile (and, for an organization, the tenant) is only created on the
+ * first sign-in after verification — see AuthProvider.signIn.
+ */
+export async function savePendingSignup(
+  uid: string,
+  meta: SignupMetadata,
+): Promise<void> {
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(meta)) {
+    if (typeof value === "string" && value.trim()) {
+      clean[key] = value.trim().slice(0, 500);
+    }
+  }
+  await setDoc(doc(firestore, "pending_signups", uid), {
+    ...clean,
+    created_at: nowIso(),
+  });
+}
+
+export async function loadPendingSignup(
+  uid: string,
+): Promise<SignupMetadata | null> {
+  const snap = await getDoc(doc(firestore, "pending_signups", uid));
+  if (!snap.exists()) return null;
+  const { created_at: _createdAt, ...meta } = snap.data();
+  return meta as SignupMetadata;
+}
+
+export async function clearPendingSignup(uid: string): Promise<void> {
+  await deleteDoc(doc(firestore, "pending_signups", uid)).catch(() => {});
+}
+
 export async function provisionUserProfile(
   uid: string,
   rawEmail: string,
@@ -194,6 +230,8 @@ export async function provisionUserProfile(
       role: "org_employee",
       approval_status: "approved",
       is_active: true,
+      // The security rules use this to prove an org admin invited this email.
+      invite_id: validInvite.id,
       designation: meta.designation?.trim() || invite.designation || null,
       mobile: meta.mobile?.trim() || invite.mobile || null,
       city: meta.city?.trim() || null,
@@ -306,7 +344,8 @@ export async function createOrgEmployeeWithSecondaryAuth(params: {
   email: string;
   password: string;
   orgId: string;
-  inviteId: string;
+  /** The invite record to mark as accepted, when one was made. */
+  inviteId?: string;
   fullName: string;
   designation: string;
   mobile: string;
@@ -351,10 +390,19 @@ export async function createOrgEmployeeWithSecondaryAuth(params: {
       created_at: now,
       updated_at: now,
     };
-    await setDoc(doc(firestore, "profiles", uid), profile);
-    await updateDoc(doc(firestore, "org_invites", params.inviteId), {
-      accepted_at: now,
-    });
+    try {
+      await setDoc(doc(firestore, "profiles", uid), profile);
+    } catch (err) {
+      // A login without a profile cannot be used, and would block this email
+      // from being added again.
+      await deleteUser(cred.user).catch(() => {});
+      throw err;
+    }
+    if (params.inviteId) {
+      await updateDoc(doc(firestore, "org_invites", params.inviteId), {
+        accepted_at: now,
+      });
+    }
     return { userId: uid };
   } finally {
     await firebaseSignOut(secondaryAuth).catch(() => {});

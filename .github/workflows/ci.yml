@@ -33,3 +33,15 @@ jobs:
 
       - name: Build Cloud Functions
         run: npm run build:functions
+
+      - name: Test Cloud Functions
+        run: npm --prefix functions test
+
+      - name: Test payments, invoices, QR codes and question papers
+        run: npm test
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@14
+
+      - name: Test database rules and payment flow on local emulators
+        run: npm run test:emulators

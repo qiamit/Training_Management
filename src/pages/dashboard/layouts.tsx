@@ -20,6 +20,47 @@ export function QiDashboardLayout() {
     Organization,
     "name" | "logo_url"
   > | null>(null);
+  const [proofsWaiting, setProofsWaiting] = useState(0);
+  const [newEnquiries, setNewEnquiries] = useState(0);
+
+  // Payment proofs submitted by payers and not yet verified: shown as a
+  // count on Finance Management so staff notice new proofs.
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+    void firebaseClient
+      .from("training_participant_payments")
+      .select("id")
+      .eq("payment_status", "submitted")
+      .then(({ data, error }) => {
+        if (!cancelled && !error) setProofsWaiting((data ?? []).length);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, location.pathname]);
+
+  // Website enquiries nobody has handled yet, shown as a count on the menu.
+  // Trainers cannot read enquiries.
+  const seesEnquiries = canUseQiModeSwitch(profile?.role);
+  useEffect(() => {
+    if (!seesEnquiries) return;
+    let cancelled = false;
+    const loadCount = () =>
+      void firebaseClient
+        .from("enquiries")
+        .select("id")
+        .eq("status", "new")
+        .then(({ data, error }) => {
+          if (!cancelled && !error) setNewEnquiries((data ?? []).length);
+        });
+    loadCount();
+    window.addEventListener("qi-enquiries-updated", loadCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("qi-enquiries-updated", loadCount);
+    };
+  }, [seesEnquiries, location.pathname]);
 
   useEffect(() => {
     const loadCompany = () => {
@@ -63,9 +104,14 @@ export function QiDashboardLayout() {
     }
   }
 
+  const badges: Record<string, number> = {
+    "/dashboard/quality-international/finance": proofsWaiting,
+    "/dashboard/quality-international/enquiries": newEnquiries,
+  };
+
   const modeSwitch = showModeSwitch ? (
     <div
-      className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm"
+      className="segmented"
       aria-label="QI workspace mode"
     >
       {(["admin", "trainer"] as const).map((mode) => {
@@ -76,13 +122,10 @@ export function QiDashboardLayout() {
             type="button"
             aria-pressed={active}
             onClick={() => selectMode(mode)}
-            className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 ${
-              active
-                ? "bg-indigo-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
+            
           >
-            {mode === "admin" ? "Admin Mode" : "Trainer Mode"}
+            {mode === "admin" ? "Admin" : "Trainer"}
+            <span className="sr-only sm:not-sr-only"> Mode</span>
           </button>
         );
       })}
@@ -92,7 +135,6 @@ export function QiDashboardLayout() {
   return (
     <DashboardShell
       portalLabel={companyName}
-      portalAccent="indigo"
       userEmail={profile.email ?? user?.email ?? ""}
       userName={staffName}
       userRoleLabel={
@@ -107,7 +149,9 @@ export function QiDashboardLayout() {
       }}
       workspaceTitle={companyName}
       workspaceControls={modeSwitch}
-      navItems={navForProfile(profile.role, qiMode)}
+      navItems={navForProfile(profile.role, qiMode).map((item) =>
+        badges[item.href] ? { ...item, badge: badges[item.href] } : item,
+      )}
     >
       <Outlet />
     </DashboardShell>
@@ -149,7 +193,6 @@ export function OrgDashboardLayout() {
   return (
     <DashboardShell
       portalLabel="Organization"
-      portalAccent="emerald"
       userEmail={profile.email ?? user?.email ?? ""}
       userName={profile.full_name}
       userRoleLabel={roleLabels[profile.role]}
@@ -202,13 +245,11 @@ export function IndividualDashboardLayout() {
   const isOrgLearner = profile.role === "org_employee";
   const learnerName = profile.full_name?.trim() || "Learner";
   const orgName = org?.name ?? (isOrgLearner ? "Organization" : null);
-  const portalAccent = isOrgLearner ? "emerald" : "amber";
   const portalLabel = isOrgLearner ? "Organization" : "Individual";
 
   return (
     <DashboardShell
       portalLabel={portalLabel}
-      portalAccent={portalAccent}
       userEmail={profile.email ?? user?.email ?? ""}
       userName={profile.full_name}
       userRoleLabel={roleLabels[profile.role]}

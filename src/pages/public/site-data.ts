@@ -3,61 +3,57 @@ export const LOGIN_OPTIONS = [
     role: "organization" as const,
     label: "Organization Login",
     hint: "Labs, plants & tenant admins",
-    mark: "OR",
-    markClass: "bg-[#2a4a6a]/45 text-[#d7e6f4] ring-[#7ea3c4]/35",
+    icon: "building" as const,
   },
   {
     role: "individual" as const,
     label: "Individual Login",
     hint: "Learners & organization employees",
-    mark: "IN",
-    markClass: "bg-[#3a556f]/50 text-[#e8eef5] ring-[#9bb4c9]/30",
+    icon: "person" as const,
   },
   {
     role: "trainer" as const,
     label: "Trainer Login",
     hint: "All trainers — deliver & evaluate sessions",
-    mark: "TR",
-    markClass: "bg-[#1e4d72]/55 text-[#dceaf6] ring-[#6f9bc0]/35",
+    icon: "trainer" as const,
   },
   {
     role: "quality-international" as const,
     label: "QI Staff Login",
     hint: "Platform operators & QI staff",
-    mark: "QI",
-    markClass: "bg-white/12 text-white ring-white/25",
+    icon: "shield" as const,
   },
 ];
 
 export const LIFECYCLE_STEPS = [
   {
     step: "01",
-    title: "Assess competence needs",
+    title: "Assess Competence Needs",
     body: "Identify technical, quality-system, and analyst skill gaps against ISO standards, lab SOPs, test methods, and NABL accreditation expectations.",
   },
   {
     step: "02",
-    title: "Plan the annual calendar",
+    title: "Plan the Annual Calendar",
     body: "Structure a yearly training calendar prioritized by scope risk, new equipment/methods, personnel onboarding, and upcoming audit timelines.",
   },
   {
     step: "03",
-    title: "Deliver expert training",
+    title: "Deliver Expert Training",
     body: "Conduct technical, method-focused, and compliance programmes online, on-site, or blended with laboratory-experienced faculty and assessors.",
   },
   {
     step: "04",
-    title: "Verify competence",
+    title: "Verify Competence",
     body: "Administer structured question papers, practical assessments, and effectiveness evaluations to demonstrate verifiable staff competence.",
   },
   {
     step: "05",
-    title: "Close audit & skill gaps",
+    title: "Close Audit & Skill Gaps",
     body: "Convert assessment and internal audit observations into targeted retraining, coaching, and documented corrective actions.",
   },
   {
     step: "06",
-    title: "Keep evidence audit-ready",
+    title: "Keep Evidence Audit-Ready",
     body: "Maintain centralized digital attendance, evaluations, effectiveness reviews, and issued certificates ready for surveillance and reassessment.",
   },
 ];
@@ -66,7 +62,7 @@ export const SERVICES_LIST = [
   {
     code: "01",
     category: "Planning",
-    title: "Training according to your yearly plans",
+    title: "Training According to Your Yearly Plans",
     summary:
       "We plan, schedule, and deliver competence training aligned to your annual laboratory training calendar.",
     details:
@@ -81,7 +77,7 @@ export const SERVICES_LIST = [
   {
     code: "02",
     category: "Custom Training",
-    title: "Trainings on your programmes",
+    title: "Trainings on Your Programmes",
     summary:
       "Custom sessions built around your SOPs, methods, instruments, and quality system requirements.",
     details:
@@ -96,7 +92,7 @@ export const SERVICES_LIST = [
   {
     code: "03",
     category: "Technical",
-    title: "Technical training on test methods",
+    title: "Technical Training on Test Methods",
     summary:
       "Hands-on and method-focused training for analysts covering technique, accuracy, and documentation.",
     details:
@@ -111,7 +107,7 @@ export const SERVICES_LIST = [
   {
     code: "04",
     category: "Auditing",
-    title: "Internal audit of your lab",
+    title: "Internal Audit of Your Lab",
     summary:
       "Independent internal audits as per ISO/IEC 17025 and ISO/IEC 17043 with clear findings and follow-up.",
     details:
@@ -126,7 +122,7 @@ export const SERVICES_LIST = [
   {
     code: "05",
     category: "Verification",
-    title: "Competence evaluation & certificates",
+    title: "Competence Evaluation & Certificates",
     summary:
       "Assessments, effectiveness review, and training certificates that support NABL and accreditation evidence.",
     details:
@@ -141,7 +137,7 @@ export const SERVICES_LIST = [
   {
     code: "06",
     category: "Delivery",
-    title: "Online & expert-led delivery",
+    title: "Online & Expert-Led Delivery",
     summary:
       "Zoom, Google Meet, Webex, and Teams sessions with expert trainers and structured learning records.",
     details:
@@ -156,7 +152,7 @@ export const SERVICES_LIST = [
   {
     code: "07",
     category: "Compliance",
-    title: "Audit-ready training records",
+    title: "Audit-Ready Training Records",
     summary:
       "Attendance, evaluations, and certificates organized so your lab stays ready for surveillance and reassessment.",
     details:
@@ -171,7 +167,7 @@ export const SERVICES_LIST = [
   {
     code: "08",
     category: "Metrology",
-    title: "Uncertainty of measurement training",
+    title: "Uncertainty of Measurement Training",
     summary:
       "Practical GUM-based sessions to build reliable uncertainty budgets for methods, instruments, and reporting.",
     details:
@@ -186,7 +182,7 @@ export const SERVICES_LIST = [
   {
     code: "09",
     category: "QMS Coaching",
-    title: "Quality system & documentation coaching",
+    title: "Quality System & Documentation Coaching",
     summary:
       "Guidance on quality manuals, SOPs, forms, and controlled records aligned to accreditation requirements.",
     details:
@@ -201,7 +197,7 @@ export const SERVICES_LIST = [
   {
     code: "10",
     category: "In-House",
-    title: "On-site & blended training support",
+    title: "On-Site & Blended Training Support",
     summary:
       "Flexible delivery at your laboratory or in hybrid format so teams can learn without disrupting operations.",
     details:
@@ -373,27 +369,27 @@ export const CURRICULUM_CATALOGUE = [
 
 export const WHY_QI_PILLARS = [
   {
-    title: "Laboratory-first expertise",
+    title: "Laboratory-First Expertise",
     body: "Built exclusively for testing, calibration, PT, and plant QC laboratories — not generic corporate soft-skill training.",
   },
   {
-    title: "End-to-end lifecycle ownership",
+    title: "End-to-End Lifecycle Ownership",
     body: "From annual training plan and custom syllabus creation to live delivery, evaluations, effectiveness review, and certificates.",
   },
   {
-    title: "Standards & NABL aligned",
+    title: "Standards & NABL Aligned",
     body: "Every module, checklist, and record maps directly to ISO/IEC 17025, ISO/IEC 17043, ISO 15189, and NABL assessor expectations.",
   },
   {
-    title: "Integrated digital platform",
+    title: "Integrated Digital Platform",
     body: "Dedicated web portals for Organizations, Individual Learners, Trainers, and QI Staff keep every record structured and accessible.",
   },
   {
-    title: "Practical, audit-tested faculty",
+    title: "Practical, Audit-Tested Faculty",
     body: "Learn from practicing laboratory professionals and technical assessors who focus on real calculations, methods, and NC closure.",
   },
   {
-    title: "Flexible delivery across India",
+    title: "Flexible Delivery Across India",
     body: "Attend live online from any location or schedule on-site bench-side training at your facility in Chhattisgarh and pan-India.",
   },
 ];
@@ -417,6 +413,6 @@ export const FAQ_ITEMS = [
   },
   {
     q: "How do organization employees access their assigned trainings and certificates?",
-    a: "Organization Admins create or invite employees from their dashboard. Employees then sign in via the Individual Login portal to view assigned trainings, join online meetings, submit evaluations, and download A4 PDF certificates.",
+    a: "Organization Admins create or invite employees from their dashboard. Employees then sign in via the Organization Login portal to view assigned trainings, join online meetings, submit evaluations, and download A4 PDF certificates.",
   },
 ];

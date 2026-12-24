@@ -1,3 +1,4 @@
+import { StatusScreen } from "@/components/status-screen";
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -33,6 +34,11 @@ const PortalsPage = lazy(() =>
 const ContactPage = lazy(() =>
   import("@/pages/public/ContactPage").then((m) => ({
     default: m.ContactPage,
+  })),
+);
+const VerifyCertificatePage = lazy(() =>
+  import("@/pages/public/VerifyCertificatePage").then((m) => ({
+    default: m.VerifyCertificatePage,
   })),
 );
 
@@ -116,15 +122,31 @@ const QiEmployeesPage = lazy(() =>
   })),
 );
 
+const QiEnquiriesPage = lazy(() =>
+  import("@/pages/dashboard/quality-international/enquiries-page").then(
+    (m) => ({ default: m.QiEnquiriesPage }),
+  ),
+);
+
 // Evaluation pages
 const QiEvaluationPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
     default: m.QiEvaluationPage,
   })),
 );
+const QiAttendancePage = lazy(() =>
+  import("@/pages/dashboard/attendance-page").then((m) => ({
+    default: m.QiAttendancePage,
+  })),
+);
 const TraineeEvaluationsPage = lazy(() =>
   import("@/pages/dashboard/evaluation-pages").then((m) => ({
     default: m.TraineeEvaluationsPage,
+  })),
+);
+const StudyMaterialPage = lazy(() =>
+  import("@/pages/dashboard/study-material-page").then((m) => ({
+    default: m.StudyMaterialPage,
   })),
 );
 
@@ -162,6 +184,11 @@ const OrgAssignedTrainingsPage = lazy(() =>
 const OrgTrainingPaymentPage = lazy(() =>
   import("@/pages/dashboard/organization/training-payment-page").then((m) => ({
     default: m.OrgTrainingPaymentPage,
+  })),
+);
+const IndividualPaymentPage = lazy(() =>
+  import("@/features/payments/IndividualPaymentPage").then((m) => ({
+    default: m.IndividualPaymentPage,
   })),
 );
 
@@ -209,9 +236,7 @@ const IndividualProfilePage = lazy(() =>
 
 function RouteLoadingFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-600">
-      Loading workspace…
-    </div>
+    <StatusScreen message="Loading…" />
   );
 }
 
@@ -228,6 +253,7 @@ export default function App() {
         <Route path="/trainings" element={<TrainingsPage />} />
         <Route path="/portals" element={<PortalsPage />} />
         <Route path="/contact" element={<ContactPage />} />
+        <Route path="/verify/:code?" element={<VerifyCertificatePage />} />
       </Route>
       <Route path="/login/:role" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
@@ -242,6 +268,7 @@ export default function App() {
             path="assign-programmes"
             element={<QiAssignProgrammesPage />}
           />
+          <Route path="attendance" element={<QiAttendancePage />} />
           <Route path="evaluation" element={<QiEvaluationPage />} />
           <Route path="organizations" element={<QiOrganizationsPage />} />
           <Route path="individuals" element={<QiIndividualsPage />} />
@@ -259,6 +286,7 @@ export default function App() {
             path="training-requests"
             element={<QiTrainingRequestsPage />}
           />
+          <Route path="enquiries" element={<QiEnquiriesPage />} />
           <Route path="finance" element={<QiFinancePage />} />
           <Route path="trainers" element={<QiTrainersPage />} />
           <Route path="qi-employees" element={<QiEmployeesPage />} />
@@ -314,6 +342,8 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
+          <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="completed-trainings"
@@ -354,6 +384,7 @@ export default function App() {
             path="ongoing-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="certificates"
@@ -381,6 +412,8 @@ export default function App() {
             path="assigned-trainings"
             element={<IndividualAssignedTrainingsPage />}
           />
+          <Route path="study-material" element={<StudyMaterialPage />} />
+          <Route path="training-payment" element={<IndividualPaymentPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
             path="completed-trainings"

@@ -1,18 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   EmptyState,
   PageHeader,
   Panel,
 } from "@/components/dashboard-shell";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
+import {
+  useWorkspaceReadOnly,
+  useWorkspaceScopedProfile,
+} from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
+import {
+  flattenQuestionsFromAsset,
+  sameQuestions,
+  usesGeneralQuestions,
+} from "@/lib/evaluations/question-paper";
 import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
-import { firebaseClient } from "@/lib/firebase/client";
+import {
+  certificateVerifyUrl,
+  loadCertificateVerification,
+  qrCodeSvg,
+  saveCertificateVerification,
+} from "@/lib/certificates/verification";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+import { firebaseClient, firestore } from "@/lib/firebase/client";
 import type {
   Certificate,
   CompanySettings,
@@ -22,9 +38,12 @@ import type {
   TraineeEvaluation,
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
-  TrainingProgramme,
+  TrainingParticipantPayment,
   TrainingRequest,
 } from "@/lib/firebase/types";
+import { Icon } from "@/components/icon";
+import { InfoHint } from "@/components/info-hint";
+import { formatDate, formatDateTime } from "@/lib/format-date";
 
 type CertificateLetterhead = {
   companyName: string;
@@ -63,115 +82,101 @@ function resolveTrainingCode(req?: TrainingRequest | null): string {
   return "—";
 }
 
-function flattenQuestionsFromAsset(contentJson: unknown): TraineeEvaluationQuestion[] {
-  if (!contentJson || typeof contentJson !== "object") return [];
-  const root = contentJson as {
-    sections?: Array<{
-      questions?: Array<{
-        number?: number;
-        text?: string;
-        marks?: number;
-        type?: string;
-        options?: string[];
-        correctOptionIndex?: number;
-      }>;
-    }>;
-    questions?: TraineeEvaluationQuestion[];
-  };
-  if (Array.isArray(root.questions) && root.questions.length) {
-    return root.questions.map((q, i) => ({
-      id: q.id || `q-${i + 1}`,
-      text: q.text,
-      marks: q.marks ?? 1,
-      type: q.type === "mcq" || (q.options?.length ?? 0) > 0 ? "mcq" : "text",
-      options: q.options,
-      correctOptionIndex: q.correctOptionIndex,
-    }));
-  }
-  const out: TraineeEvaluationQuestion[] = [];
-  let n = 1;
-  for (const section of root.sections ?? []) {
-    for (const q of section.questions ?? []) {
-      if (!q.text?.trim()) continue;
-      const options = Array.isArray(q.options) ? q.options.map(String) : [];
-      out.push({
-        id: `q-${n}`,
-        text: q.text.trim(),
-        marks: Number(q.marks ?? 1) || 1,
-        type: options.length >= 2 ? "mcq" : "text",
-        options: options.length >= 2 ? options : undefined,
-        correctOptionIndex:
-          typeof q.correctOptionIndex === "number"
-            ? q.correctOptionIndex
-            : undefined,
-      });
-      n += 1;
-    }
-  }
-  return out;
+/**
+ * Correct MCQ options live in a staff-only document, never on the evaluation
+ * the trainee reads. `trainee_evaluation_keys/{evaluationId}.answer_keys` maps a
+ * question id to its correct option index.
+ */
+const ANSWER_KEYS_COLLECTION = "trainee_evaluation_keys";
+
+/**
+ * A certificate is generated once the trainee is evaluated, but it is held in
+ * this staff-only collection until the trainee's payment is received. "Send
+ * Certificate" moves it into `certificates`, which the trainee and their
+ * organization can read.
+ */
+const CERTIFICATE_HOLDS_COLLECTION = "certificate_holds";
+
+type StaffCertificate = Certificate & { held: boolean };
+
+function splitAnswerKeys(questions: TraineeEvaluationQuestion[]): {
+  publicQuestions: TraineeEvaluationQuestion[];
+  keys: Record<string, number>;
+} {
+  const keys: Record<string, number> = {};
+  const publicQuestions = questions.map((q) => {
+    const { correctOptionIndex, ...rest } = q;
+    if (typeof correctOptionIndex === "number") keys[q.id] = correctOptionIndex;
+    return rest;
+  });
+  return { publicQuestions, keys };
 }
 
-function fallbackQuestions(programmeTitle: string): TraineeEvaluationQuestion[] {
-  const topic = programmeTitle || "this training";
-  return [
-    {
-      id: "q-1",
-      text: `What is the primary objective of ${topic}?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "Compliance and competence improvement",
-        "Marketing only",
-        "Hardware purchase",
-        "None of the above",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-2",
-      text: `Which practice best supports effective application of ${topic}?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "Documenting procedures and following them",
-        "Ignoring records",
-        "Skipping review",
-        "Avoiding training refreshers",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-3",
-      text: `Who is responsible for applying learnings from ${topic} at work?`,
-      marks: 2,
-      type: "mcq",
-      options: [
-        "The trainee and their team",
-        "Only external auditors",
-        "Only IT department",
-        "Nobody",
-      ],
-      correctOptionIndex: 0,
-    },
-    {
-      id: "q-4",
-      text: `In one sentence, describe one key takeaway from ${topic}.`,
-      marks: 4,
-      type: "text",
-    },
-  ];
+async function saveAnswerKeys(
+  evaluationId: string,
+  trainingRequestId: string,
+  keys: Record<string, number>,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await setDoc(doc(firestore, ANSWER_KEYS_COLLECTION, evaluationId), {
+    id: evaluationId,
+    training_request_id: trainingRequestId,
+    answer_keys: keys,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+/** Staff only: put the correct options back onto questions for marking. */
+async function withAnswerKeys<T extends TraineeEvaluation>(
+  evaluations: T[],
+): Promise<T[]> {
+  return Promise.all(
+    evaluations.map(async (evaluation) => {
+      if (!evaluation.questions?.length) return evaluation;
+      try {
+        const snap = await getDoc(
+          doc(firestore, ANSWER_KEYS_COLLECTION, evaluation.id),
+        );
+        const keys = (snap.data()?.answer_keys ?? {}) as Record<string, number>;
+        // Evaluations made before keys were split out still carry the correct
+        // options where the trainee can read them: move them to the key doc.
+        const embedded = splitAnswerKeys(evaluation.questions);
+        if (Object.keys(embedded.keys).length) {
+          const merged = { ...embedded.keys, ...keys };
+          await saveAnswerKeys(evaluation.id, evaluation.training_request_id, merged);
+          await updateDoc(doc(firestore, "trainee_evaluations", evaluation.id), {
+            questions: embedded.publicQuestions,
+            updated_at: new Date().toISOString(),
+          });
+          Object.assign(keys, merged);
+        }
+        if (!Object.keys(keys).length) return evaluation;
+        return {
+          ...evaluation,
+          questions: evaluation.questions.map((q) =>
+            typeof keys[q.id] === "number"
+              ? { ...q, correctOptionIndex: keys[q.id] }
+              : q,
+          ),
+        };
+      } catch {
+        return evaluation;
+      }
+    }),
+  );
 }
 
 function statusLabel(status: TraineeEvaluation["status"]) {
   switch (status) {
     case "pending_send":
-      return "Pending send";
+      return "Pending Send";
     case "link_sent":
-      return "Link sent";
+      return "Link Sent";
     case "in_progress":
-      return "In progress";
+      return "In Progress";
     case "submitted":
-      return "Answer received";
+      return "Answer Received";
     case "evaluated":
       return "Evaluated";
     default:
@@ -189,9 +194,9 @@ function groupEvalStatus(trainees: EvalRow[]): {
   const anySubmitted = trainees.some(
     (t) => t.status === "submitted" || t.status === "evaluated",
   );
-  if (anySubmitted) return { label: "Pending evaluation", tone: "amber" };
+  if (anySubmitted) return { label: "Pending Evaluation", tone: "amber" };
   const anySent = trainees.some((t) => t.status !== "pending_send");
-  if (anySent) return { label: "In progress", tone: "sky" };
+  if (anySent) return { label: "In Progress", tone: "sky" };
   return { label: "Pending", tone: "slate" };
 }
 
@@ -204,7 +209,7 @@ function effectivenessLabel(
     case "partial":
       return "Partial";
     case "not_effective":
-      return "Not effective";
+      return "Not Effective";
     default:
       return "Pending";
   }
@@ -252,7 +257,7 @@ function EffectivenessRow({
         </div>
         {row.score != null ? (
           <div className="mt-1 text-[10px] font-semibold text-slate-500">
-            Eval score: {row.score}
+            Eval Score: {row.score}
             {row.max_score != null ? ` / ${row.max_score}` : ""}
             {row.passed == null ? "" : row.passed ? " · Pass" : " · Fail"}
           </div>
@@ -264,7 +269,7 @@ function EffectivenessRow({
         </span>
         {row.effectiveness_rated_at ? (
           <div className="mt-1 text-[10px] text-slate-500">
-            {new Date(row.effectiveness_rated_at).toLocaleDateString("en-IN")}
+            {formatDate(row.effectiveness_rated_at)}
           </div>
         ) : null}
       </td>
@@ -390,7 +395,7 @@ export function QiEvaluationPage() {
   const [certificatesGroup, setCertificatesGroup] =
     useState<ProgrammeEvalGroup | null>(null);
   const [certificatesByUser, setCertificatesByUser] = useState<
-    Record<string, Certificate>
+    Record<string, StaffCertificate>
   >({});
   const [certBusyId, setCertBusyId] = useState<string | null>(null);
   const [viewCert, setViewCert] = useState<{
@@ -423,6 +428,7 @@ export function QiEvaluationPage() {
   const [sendPaperId, setSendPaperId] = useState("");
   const [sendInstructions, setSendInstructions] = useState("");
   const [loadingSendPapers, setLoadingSendPapers] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [evalForm, setEvalForm] = useState({
     passed: "true",
     notes: "",
@@ -431,6 +437,14 @@ export function QiEvaluationPage() {
     Record<string, { awardedMarks: string; feedback: string }>
   >({});
   const [aiEvaluating, setAiEvaluating] = useState(false);
+
+  const selectedSendPaper = sendPapers.find((p) => p.id === sendPaperId);
+  const sendPaperUnreadable =
+    selectedSendPaper != null &&
+    flattenQuestionsFromAsset(selectedSendPaper.content_json).length === 0;
+  const anySendPaperUsable = sendPapers.some(
+    (p) => flattenQuestionsFromAsset(p.content_json).length > 0,
+  );
 
   const groups = useMemo(() => {
     const map = new Map<string, ProgrammeEvalGroup>();
@@ -556,6 +570,7 @@ export function QiEvaluationPage() {
     );
 
     const toInsert: Array<{
+      id: string;
       training_request_id: string;
       session_id: string | null;
       programme_id: string | null;
@@ -572,6 +587,9 @@ export function QiEvaluationPage() {
         if (existingKey.has(key) || pendingKeys.has(key)) continue;
         pendingKeys.add(key);
         toInsert.push({
+          // Deterministic id: two syncs running at once (a second tab, or the
+          // page loading twice) write the same document instead of a duplicate.
+          id: `${req.id}_${uid}`,
           training_request_id: req.id,
           session_id: req.session_id,
           programme_id: req.programme_id,
@@ -586,7 +604,7 @@ export function QiEvaluationPage() {
       const { error: insertErr } = await firebaseClient
         .from("trainee_evaluations")
         .upsert(toInsert, {
-          onConflict: "training_request_id,user_id",
+          onConflict: "id",
           ignoreDuplicates: true,
         });
       if (insertErr) {
@@ -624,7 +642,25 @@ export function QiEvaluationPage() {
     }
 
     const reqById = new Map(requests.map((r) => [r.id, r]));
-    const list: EvalRow[] = ((allEvals ?? []) as TraineeEvaluation[]).map(
+    // Older syncs could create two rows for one trainee; show one per trainee,
+    // preferring the row that has progressed furthest.
+    const progress: Record<string, number> = {
+      pending_send: 0,
+      link_sent: 1,
+      in_progress: 2,
+      submitted: 3,
+      evaluated: 4,
+    };
+    const onePerTrainee = new Map<string, TraineeEvaluation>();
+    for (const e of (allEvals ?? []) as TraineeEvaluation[]) {
+      const key = `${e.training_request_id}:${e.user_id}`;
+      const kept = onePerTrainee.get(key);
+      if (!kept || (progress[e.status] ?? 0) > (progress[kept.status] ?? 0)) {
+        onePerTrainee.set(key, e);
+      }
+    }
+    const evalsWithKeys = await withAnswerKeys([...onePerTrainee.values()]);
+    const list: EvalRow[] = evalsWithKeys.map(
       (e) => {
         const req = reqById.get(e.training_request_id);
         const person = personById.get(e.user_id);
@@ -744,36 +780,28 @@ export function QiEvaluationPage() {
     }
   }
 
+  /** Reads the paper afresh; throws when it cannot be loaded. */
   async function loadQuestionsFromPaper(
-    programmeId: string | null,
+    programmeId: string,
     paperAssetId: string,
   ) {
-    if (!programmeId || !paperAssetId) {
-      return fallbackQuestions("Training");
-    }
-    const { data: asset } = await firebaseClient
+    const { data: asset, error: loadErr } = await firebaseClient
       .from("programme_training_assets")
       .select("content_json, file_name")
       .eq("id", paperAssetId)
       .eq("programme_id", programmeId)
       .eq("category", "question_paper")
       .maybeSingle();
-    const json = (asset as { content_json?: unknown } | null)?.content_json;
-    const fromAsset = flattenQuestionsFromAsset(json);
-    if (fromAsset.length) return fromAsset;
-    const { data: prog } = await firebaseClient
-      .from("training_programmes")
-      .select("title")
-      .eq("id", programmeId)
-      .maybeSingle();
-    return fallbackQuestions(
-      (prog as TrainingProgramme | null)?.title || "Training",
+    if (loadErr) throw new Error(loadErr.message);
+    return flattenQuestionsFromAsset(
+      (asset as { content_json?: unknown } | null)?.content_json,
     );
   }
 
   async function openSendLinkModal(row: EvalRow) {
     setError(null);
     setMessage(null);
+    setSendError(null);
     setSendLinkRow(row);
     setSendInstructions("");
     setSendPaperId("");
@@ -798,46 +826,77 @@ export function QiEvaluationPage() {
       }
       const papers = (data ?? []) as ProgrammeTrainingAsset[];
       setSendPapers(papers);
-      setSendPaperId(papers[0]?.id ?? "");
+      const firstUsable = papers.find(
+        (p) => flattenQuestionsFromAsset(p.content_json).length > 0,
+      );
+      setSendPaperId((firstUsable ?? papers[0])?.id ?? "");
     } finally {
       setLoadingSendPapers(false);
     }
   }
 
   async function confirmSendQuestionLink() {
-    if (!sendLinkRow) return;
+    if (!sendLinkRow?.programme_id) return;
     if (!sendPaperId) {
-      setError("Select a question paper for this training programme.");
+      setSendError("Select a question paper for this training programme.");
       return;
     }
     const row = sendLinkRow;
+    const programmeId = sendLinkRow.programme_id;
     const instructions = sendInstructions.trim();
-    setError(null);
+    setSendError(null);
     setMessage(null);
     setBusyId(row.id);
     try {
-      const questions = await loadQuestionsFromPaper(
-        row.programme_id,
-        sendPaperId,
-      );
+      let questions: TraineeEvaluationQuestion[];
+      try {
+        questions = await loadQuestionsFromPaper(programmeId, sendPaperId);
+      } catch {
+        setSendError(
+          "The question paper could not be loaded, so nothing was sent. Check your connection and try again.",
+        );
+        return;
+      }
+      // Never send a test without the paper's own questions: the trainee could
+      // pass and earn a certificate on something unrelated to the training.
       if (!questions.length) {
-        setError("Selected question paper has no usable questions.");
+        setSendError(
+          "No questions could be read from this paper, so nothing was sent.",
+        );
         return;
       }
       const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
       const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
+      // Keys first: if this fails the trainee never receives a paper that
+      // cannot be marked, and the paper itself never carries the answers.
+      const { publicQuestions, keys } = splitAnswerKeys(questions);
+      try {
+        await saveAnswerKeys(row.id, row.training_request_id, keys);
+      } catch (keyErr) {
+        setSendError(
+          keyErr instanceof Error
+            ? keyErr.message
+            : "Could not save the answer key.",
+        );
+        return;
+      }
       const { error: updErr } = await firebaseClient
         .from("trainee_evaluations")
         .update({
-          questions,
+          questions: publicQuestions,
           max_score: maxScore,
+          // Answers are matched by question number, so answers to a different
+          // paper must not carry over to this one.
+          ...(sameQuestions(row.questions, publicQuestions)
+            ? {}
+            : { answers: null, submitted_at: null }),
           status: "link_sent",
           link_sent_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .eq("id", row.id);
       if (updErr) {
-        setError(updErr.message);
+        setSendError(updErr.message);
         return;
       }
 
@@ -1009,24 +1068,35 @@ export function QiEvaluationPage() {
     const userIds = liveTrainees.map((t) => t.user_id);
     if (!userIds.length) return;
 
-    let query = firebaseClient
-      .from("certificates")
-      .select("*")
-      .in("user_id", userIds)
-      .order("issued_at", { ascending: false });
-    if (group.programme_id) {
-      query = query.eq("programme_id", group.programme_id);
-    } else {
-      query = query.ilike("title", `%${group.programme_title}%`);
-    }
-    const { data, error: loadErr } = await query;
+    const loadFrom = (table: string) => {
+      let query = firebaseClient
+        .from(table)
+        .select("*")
+        .in("user_id", userIds)
+        .order("issued_at", { ascending: false });
+      if (group.programme_id) {
+        query = query.eq("programme_id", group.programme_id);
+      } else {
+        query = query.ilike("title", `%${group.programme_title}%`);
+      }
+      return query;
+    };
+    const [released, held] = await Promise.all([
+      loadFrom("certificates"),
+      loadFrom(CERTIFICATE_HOLDS_COLLECTION),
+    ]);
+    const loadErr = released.error ?? held.error;
     if (loadErr) {
       setError(loadErr.message);
       return;
     }
-    const map: Record<string, Certificate> = {};
-    for (const c of (data ?? []) as Certificate[]) {
-      if (!map[c.user_id]) map[c.user_id] = c;
+    const map: Record<string, StaffCertificate> = {};
+    // A released certificate wins over a held one for the same trainee.
+    for (const c of (released.data ?? []) as Certificate[]) {
+      if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
+    }
+    for (const c of (held.data ?? []) as Certificate[]) {
+      if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
     }
     setCertificatesByUser(map);
   }
@@ -1041,6 +1111,8 @@ export function QiEvaluationPage() {
     issuedAt: string;
     trainingCode?: string | null;
     trainingDate?: string | null;
+    /** Left out when the public check page has no record to show. */
+    verifyUrl?: string | null;
   }) {
     const brand = letterhead;
     const primary = brand.primaryColor || "#0a3d4c";
@@ -1107,7 +1179,16 @@ export function QiEvaluationPage() {
       : null;
     const logoBlock = brand.logoUrl
       ? `<img class="logo" src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.companyName)} logo" />`
-      : `<div class="logo-fallback">${escapeHtml(brand.companyName.slice(0, 2).toUpperCase())}</div>`;
+      : `<div class="logo-fallback">${escapeHtml(
+          // Initials of the first two words: "Quality International" -> "QI".
+          brand.companyName
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((w) => w.charAt(0))
+            .join("")
+            .toUpperCase() || "QI",
+        )}</div>`;
     const tagline = brand.tagline
       ? `<div class="tagline-band"><p class="tagline">${escapeHtml(brand.tagline)}</p></div>
          <div class="tagline-rule"></div>`
@@ -1495,8 +1576,20 @@ export function QiEvaluationPage() {
     .signs {
       display: flex;
       justify-content: flex-end;
+      align-items: flex-end;
       margin-bottom: 18px;
     }
+    .verify {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-right: auto;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .verify svg { display: block; flex: none; }
+    .verify strong { display: block; color: var(--primary); font-size: 13px; }
     .sign {
       min-width: 220px;
       max-width: 360px;
@@ -1668,6 +1761,11 @@ export function QiEvaluationPage() {
 
         <div class="footer-block">
           <div class="signs">
+            ${
+              args.verifyUrl
+                ? `<div class="verify">${qrCodeSvg(args.verifyUrl)}<div><strong>Scan to Verify</strong>${escapeHtml(BRAND.websiteLabel)}</div></div>`
+                : ""
+            }
             <div class="sign">
               <div class="line"></div>
               ${
@@ -1701,13 +1799,29 @@ export function QiEvaluationPage() {
       .replaceAll('"', "&quot;");
   }
 
+  function notPassedMessage(row: EvalRow) {
+    return `${row.trainee_name} did not pass the assessment, so no certificate can be issued.`;
+  }
+
   async function generateCertificate(row: EvalRow) {
     if (!certificatesGroup) return;
     setError(null);
     setMessage(null);
+    if (row.status !== "evaluated") {
+      setError(
+        `Evaluate ${row.trainee_name} first — a certificate is issued only after evaluation.`,
+      );
+      return;
+    }
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
+      return;
+    }
     setCertBusyId(row.id);
     try {
       const issuedAt = new Date().toISOString();
+      const existing = certificatesByUser[row.user_id];
+      const certId = existing?.id ?? crypto.randomUUID();
       const title = `Certificate — ${certificatesGroup.programme_title}`;
       const html = buildCertificateHtml({
         traineeName: row.trainee_name,
@@ -1719,10 +1833,12 @@ export function QiEvaluationPage() {
         issuedAt,
         trainingCode: certificatesGroup.training_code,
         trainingDate: certificatesGroup.training_date,
+        verifyUrl: certificateVerifyUrl(certId),
       });
 
-      const existing = certificatesByUser[row.user_id];
-      const certId = existing?.id ?? crypto.randomUUID();
+      // New certificates start on hold; an already released one stays released.
+      const held = existing ? existing.held : true;
+      const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
       const previousPath = existing?.storage_path ?? null;
       // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
       // the browser serving the previously cached file to the trainee.
@@ -1741,9 +1857,19 @@ export function QiEvaluationPage() {
         return;
       }
 
+      // Saved before the certificate row, so a printed QR code never points at
+      // a missing record. It stays unreadable until the certificate is released.
+      await saveCertificateVerification(
+        verificationRecord(row, certificatesGroup, {
+          id: certId,
+          created_at: existing?.created_at ?? issuedAt,
+          issued_at: issuedAt,
+        }),
+      );
+
       if (existing) {
         const { data, error: updErr } = await firebaseClient
-          .from("certificates")
+          .from(certTable)
           .update({
             title,
             programme_id: row.programme_id,
@@ -1760,14 +1886,14 @@ export function QiEvaluationPage() {
         }
         setCertificatesByUser((prev) => ({
           ...prev,
-          [row.user_id]: data as Certificate,
+          [row.user_id]: { ...(data as Certificate), held },
         }));
         if (previousPath && previousPath !== storagePath) {
           await firebaseClient.storage.from("certificates").remove([previousPath]);
         }
       } else {
         const { data, error: insErr } = await firebaseClient
-          .from("certificates")
+          .from(certTable)
           .insert({
             id: certId,
             user_id: row.user_id,
@@ -1785,13 +1911,39 @@ export function QiEvaluationPage() {
         }
         setCertificatesByUser((prev) => ({
           ...prev,
-          [row.user_id]: data as Certificate,
+          [row.user_id]: { ...(data as Certificate), held },
         }));
       }
-      setMessage(`Certificate generated for ${row.trainee_name}.`);
+      setMessage(
+        held
+          ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
+          : `Certificate regenerated for ${row.trainee_name}.`,
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not generate the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
+  }
+
+  function verificationRecord(
+    row: EvalRow,
+    group: ProgrammeEvalGroup,
+    cert: Pick<Certificate, "id" | "created_at" | "issued_at">,
+  ) {
+    return {
+      id: cert.id,
+      trainee_name: row.trainee_name,
+      organization_name: row.trainee_org_name,
+      programme_title: group.programme_title,
+      training_code: group.training_code,
+      training_date: group.training_date,
+      passed: row.passed,
+      first_issued_at: cert.created_at,
+      issued_at: cert.issued_at,
+    };
   }
 
   async function viewCertificate(row: EvalRow) {
@@ -1801,6 +1953,12 @@ export function QiEvaluationPage() {
       return;
     }
     setError(null);
+    // Certificates released before QR codes existed have no public record, so
+    // a QR code on their preview would wrongly report "no match". One on hold
+    // gets its record when it is released at the latest.
+    const canVerify =
+      cert.held ||
+      (await loadCertificateVerification(cert.id).catch(() => null)) != null;
     const html = buildCertificateHtml({
       traineeName: row.trainee_name,
       organizationName: row.trainee_org_name,
@@ -1811,6 +1969,7 @@ export function QiEvaluationPage() {
       issuedAt: cert.issued_at,
       trainingCode: certificatesGroup?.training_code,
       trainingDate: certificatesGroup?.training_date,
+      verifyUrl: canVerify ? certificateVerifyUrl(cert.id) : null,
     });
     let openUrl: string | null = null;
     if (cert.storage_path) {
@@ -1864,10 +2023,71 @@ export function QiEvaluationPage() {
       setError("Generate the certificate first.");
       return;
     }
+    // The result may have changed to Fail after the certificate was generated.
+    if (row.passed === false) {
+      setError(notPassedMessage(row));
+      return;
+    }
     setError(null);
     setMessage(null);
     setCertBusyId(row.id);
     try {
+      if (cert.held) {
+        // Payment gate: a held certificate is released only once every
+        // charge raised for this trainee on this training is paid.
+        const { data: payments, error: payErr } = await firebaseClient
+          .from("training_participant_payments")
+          .select("*")
+          .eq("training_request_id", row.training_request_id)
+          .eq("user_id", row.user_id);
+        if (payErr) {
+          setError(payErr.message);
+          return;
+        }
+        const rows = (payments ?? []) as TrainingParticipantPayment[];
+        // Charges must have been raised (or waived): no row at all means the
+        // trainee was never billed, so the certificate stays on hold.
+        if (rows.length === 0) {
+          setError(
+            `No training charges have been raised for ${row.trainee_name} yet. Save the charges (or waive them) under Approved Trainings → Participants, then send the certificate.`,
+          );
+          return;
+        }
+        const due = rows.filter(
+          (p) =>
+            (p.amount_cents ?? 0) > 0 &&
+            p.payment_status !== "paid" &&
+            p.payment_status !== "waived",
+        );
+        if (due.length > 0) {
+          setError(
+            `Payment from ${row.trainee_name} has not been received yet. The certificate stays on hold until it is marked paid.`,
+          );
+          return;
+        }
+        const { held: _held, ...certificate } = cert;
+        const { error: releaseErr } = await firebaseClient
+          .from("certificates")
+          .insert(certificate);
+        if (releaseErr) {
+          setError(releaseErr.message);
+          return;
+        }
+        await firebaseClient
+          .from(CERTIFICATE_HOLDS_COLLECTION)
+          .delete()
+          .eq("id", cert.id);
+        setCertificatesByUser((prev) => ({
+          ...prev,
+          [row.user_id]: { ...cert, held: false },
+        }));
+      }
+      // Certificates generated before QR codes existed have no public record.
+      if (certificatesGroup && !(await loadCertificateVerification(cert.id))) {
+        await saveCertificateVerification(
+          verificationRecord(row, certificatesGroup, cert),
+        );
+      }
       const { data: trainee } = await firebaseClient
         .from("profiles")
         .select("role")
@@ -1896,6 +2116,10 @@ export function QiEvaluationPage() {
         return;
       }
       setMessage(`Certificate notification sent to ${row.trainee_name}.`);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not send the certificate.",
+      );
     } finally {
       setCertBusyId(null);
     }
@@ -2093,7 +2317,7 @@ export function QiEvaluationPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -2167,7 +2391,7 @@ export function QiEvaluationPage() {
                         </span>
                         {group.training_date ? (
                           <div className="mt-0.5 text-[10px] text-slate-500">
-                            {group.training_date}
+                            {formatDate(group.training_date)}
                           </div>
                         ) : null}
                       </td>
@@ -2198,7 +2422,7 @@ export function QiEvaluationPage() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusClass}`}
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${statusClass}`}
                         >
                           {status.label}
                         </span>
@@ -2248,18 +2472,18 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setCertificatesGroup(null);
                   setCertificatesByUser({});
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Employee
@@ -2291,6 +2515,8 @@ export function QiEvaluationPage() {
                   ).map((row) => {
                     const cert = certificatesByUser[row.user_id];
                     const busy = certBusyId === row.id;
+                    const failed =
+                      row.status === "evaluated" && row.passed === false;
                     return (
                       <tr key={row.id} className="hover:bg-slate-50/80">
                         <td className="border border-slate-200 px-3 py-2.5 !text-left">
@@ -2309,22 +2535,30 @@ export function QiEvaluationPage() {
                                   : ""
                               }`
                             : "—"}
-                          <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          <div className="mt-0.5 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
-                          {cert ? (
+                          {cert && !(failed && cert.held) ? (
                             <div>
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
-                                Generated
-                              </span>
+                              {cert.held ? (
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                                  On Hold · Awaiting Payment
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                  Released
+                                </span>
+                              )}
                               <div className="mt-1 text-[10px] text-slate-500">
-                                {new Date(cert.issued_at).toLocaleDateString(
-                                  "en-IN",
-                                )}
+                                {formatDate(cert.issued_at)}
                               </div>
                             </div>
+                          ) : failed ? (
+                            <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                              Not Passed
+                            </span>
                           ) : (
                             <span className="text-xs text-slate-400">
                               Not generated
@@ -2334,7 +2568,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void generateCertificate(row)}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
@@ -2358,7 +2593,8 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            disabled={busy || !cert}
+                            disabled={busy || !cert || failed}
+                            title={failed ? notPassedMessage(row) : undefined}
                             onClick={() => void sendCertificate(row)}
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                           >
@@ -2381,12 +2617,12 @@ export function QiEvaluationPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-900 via-teal-900 to-slate-800 px-4 py-3 text-white shadow-sm">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-white px-4 py-3">
             <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-teal-200/90">
-                Official certificate preview
+              <p className="text-[10px] font-semibold text-ink-2">
+                Official Certificate Preview
               </p>
-              <h2 className="truncate text-base font-semibold text-white">
+              <h2 className="truncate text-base font-semibold text-ink">
                 {viewCert.title}
               </h2>
             </div>
@@ -2394,7 +2630,7 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 onClick={printViewCert}
-                className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
               >
                 Print
               </button>
@@ -2403,19 +2639,19 @@ export function QiEvaluationPage() {
                   href={viewCert.openUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                 >
-                  Open in new tab
+                  Open in New Tab
                 </a>
               ) : null}
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-white/80 hover:bg-white/10"
+                className="modal-close"
                 onClick={() => setViewCert(null)}
                 title="Close"
                 aria-label="Close"
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
           </div>
@@ -2423,6 +2659,7 @@ export function QiEvaluationPage() {
             ref={viewFrameRef}
             title={viewCert.title}
             srcDoc={viewCert.html}
+            sandbox="allow-same-origin allow-modals"
             onLoad={() => setViewFrameLoadCount((count) => count + 1)}
             className="min-h-0 w-full flex-1 bg-slate-100"
           />
@@ -2466,19 +2703,19 @@ export function QiEvaluationPage() {
                 </button>
                 <button
                   type="button"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                  className="modal-close"
                   onClick={() => {
                     setEffectivenessGroup(null);
                     setEffectivenessSuggestions({});
                   }}
                  title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Trainee
@@ -2547,15 +2784,15 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setTraineesGroup(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2.5 text-left">
                       Trainee
@@ -2597,7 +2834,7 @@ export function QiEvaluationPage() {
                               ? ` · ${row.trainee_mobile}`
                               : ""}
                           </div>
-                          <div className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          <div className="mt-1 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
                         </td>
@@ -2619,23 +2856,31 @@ export function QiEvaluationPage() {
                           {row.link_sent_at ? (
                             <div className="mt-1 text-[10px] text-slate-500">
                               Sent{" "}
-                              {new Date(row.link_sent_at).toLocaleString(
-                                "en-IN",
-                              )}
+                              {formatDateTime(row.link_sent_at)}
+                            </div>
+                          ) : null}
+                          {usesGeneralQuestions(row.questions) ? (
+                            <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                              General Questions
+                              <InfoHint label="About general questions">
+                                This test was sent with 4 general questions
+                                because its question paper could not be read. It
+                                did not test this training. Before it is
+                                evaluated, use Resend Link to send a real
+                                question paper.
+                              </InfoHint>
                             </div>
                           ) : null}
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           {received ? (
                             <div>
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                                 Received
                               </span>
                               {row.submitted_at ? (
                                 <div className="mt-1 text-[10px] text-slate-500">
-                                  {new Date(row.submitted_at).toLocaleString(
-                                    "en-IN",
-                                  )}
+                                  {formatDateTime(row.submitted_at)}
                                 </div>
                               ) : null}
                             </div>
@@ -2710,7 +2955,7 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={busyId === sendLinkRow.id}
                 onClick={() => {
                   setSendLinkRow(null);
@@ -2719,7 +2964,7 @@ export function QiEvaluationPage() {
                   setSendInstructions("");
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -2732,29 +2977,62 @@ export function QiEvaluationPage() {
                   <select
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900"
                     value={sendPaperId}
-                    onChange={(e) => setSendPaperId(e.target.value)}
+                    onChange={(e) => {
+                      setSendPaperId(e.target.value);
+                      setSendError(null);
+                    }}
                   >
                     <option value="">Select question paper</option>
                     {sendPapers.map((paper) => (
                       <option key={paper.id} value={paper.id}>
                         {paper.file_name}
                         {paper.created_at
-                          ? ` · ${new Date(paper.created_at).toLocaleDateString(
-                              "en-IN",
-                            )}`
+                          ? ` · ${formatDate(paper.created_at)}`
                           : ""}
+                        {flattenQuestionsFromAsset(paper.content_json).length
+                          ? ""
+                          : " · No readable questions"}
                       </option>
                     ))}
                   </select>
                 </label>
-                {sendPapers.length === 0 ? (
-                  <p className="text-xs text-amber-700">
-                    No question paper found for this training. Generate one in
-                    Training Questions Paper first.
-                  </p>
+                {sendPapers.length === 0 || sendPaperUnreadable ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                  >
+                    <p className="flex items-center gap-2 font-semibold">
+                      {sendPapers.length === 0
+                        ? "No Question Paper Yet"
+                        : "This Paper Cannot Be Sent"}
+                      <InfoHint label="Which papers can be sent">
+                        The online test needs questions saved in the app. Papers
+                        generated with AI in Training Questions Paper have them.
+                        An uploaded PDF, Word file or link does not.
+                      </InfoHint>
+                    </p>
+                    <p className="mt-1">
+                      {sendPapers.length === 0
+                        ? "This training has no question paper."
+                        : "The app cannot read any questions from it."}{" "}
+                      {anySendPaperUsable
+                        ? "Select another paper from the list."
+                        : isTrainerView
+                          ? "Ask an admin to generate a paper with AI in Training Questions Paper."
+                          : "Generate a paper with AI in Training Questions Paper, then send that one."}
+                    </p>
+                    {!anySendPaperUsable && !isTrainerView ? (
+                      <Link
+                        to={`/dashboard/quality-international/training-programmes?matter=${encodeURIComponent(sendLinkRow.programme_id ?? "")}&matterTab=question_paper`}
+                        className="mt-2 inline-block font-semibold text-indigo-700 underline"
+                      >
+                        Open Training Questions Paper
+                      </Link>
+                    ) : null}
+                  </div>
                 ) : null}
                 <label className="text-xs font-semibold text-slate-600">
-                  Instructions (optional)
+                  Instructions (Optional)
                   <textarea
                     rows={3}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900"
@@ -2766,6 +3044,11 @@ export function QiEvaluationPage() {
               </div>
             )}
 
+            {sendError ? (
+              <p role="alert" className="mt-3 text-sm text-red-600">
+                {sendError}
+              </p>
+            ) : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
@@ -2786,7 +3069,8 @@ export function QiEvaluationPage() {
                 disabled={
                   busyId === sendLinkRow.id ||
                   loadingSendPapers ||
-                  !sendPaperId
+                  !sendPaperId ||
+                  sendPaperUnreadable
                 }
                 onClick={() => void confirmSendQuestionLink()}
               >
@@ -2826,16 +3110,25 @@ export function QiEvaluationPage() {
               </button>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setEvaluateRow(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
             <div className="mx-auto w-full max-w-4xl space-y-4">
+              {usesGeneralQuestions(evaluateRow.questions) ? (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                >
+                  These are general questions, not this training's question
+                  paper, so the result does not show what was learned.
+                </p>
+              ) : null}
               {(evaluateRow.questions ?? []).map((q, idx) => {
                 const ans = (evaluateRow.answers ?? []).find(
                   (a) => a.questionId === q.id,
@@ -2863,8 +3156,8 @@ export function QiEvaluationPage() {
                     </p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <div className="rounded-lg bg-slate-50 p-3 text-sm">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                          Trainee answer
+                        <p className="text-xs font-semibold text-slate-500">
+                          Trainee Answer
                         </p>
                         <p className="mt-1 text-slate-800">
                           {traineeAnswer || (
@@ -2873,7 +3166,7 @@ export function QiEvaluationPage() {
                         </p>
                         {correctText ? (
                           <p className="mt-2 text-xs text-slate-500">
-                            Answer key:{" "}
+                            Answer Key:{" "}
                             <span className="font-medium text-slate-700">
                               {correctText}
                             </span>
@@ -2882,7 +3175,7 @@ export function QiEvaluationPage() {
                       </div>
                       <div className="grid gap-2">
                         <label className="text-xs font-semibold text-slate-600">
-                          Marks awarded (max {q.marks})
+                          Marks Awarded (Max {q.marks})
                           <input
                             type="number"
                             min={0}
@@ -2931,12 +3224,12 @@ export function QiEvaluationPage() {
 
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
                 <h3 className="text-sm font-semibold text-indigo-950">
-                  Total & result
+                  Total & Result
                 </h3>
                 <div className="mt-3 grid gap-3 sm:grid-cols-3">
                   <div>
                     <p className="text-xs font-semibold text-slate-600">
-                      Total marks
+                      Total Marks
                     </p>
                     <p className="mt-1 text-lg font-semibold text-slate-900">
                       {evaluationTotals().total}
@@ -2960,7 +3253,7 @@ export function QiEvaluationPage() {
                     </select>
                   </label>
                   <label className="text-xs font-semibold text-slate-600 sm:col-span-1">
-                    Overall notes
+                    Overall Notes
                     <textarea
                       rows={2}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -3011,10 +3304,10 @@ export function QiEvaluationPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setViewRow(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <div className="space-y-3">
@@ -3055,7 +3348,7 @@ export function QiEvaluationPage() {
 }
 
 export function TraineeEvaluationsPage() {
-  const { profile } = useAuth();
+  const { profile } = useWorkspaceScopedProfile();
   const readOnly = useWorkspaceReadOnly();
   type EvalNotice = {
     id: string;
@@ -3094,7 +3387,6 @@ export function TraineeEvaluationsPage() {
         .select("id, title, body, link, metadata")
         .eq("user_id", profile.id)
         .eq("kind", "evaluation_invite")
-        .is("read_at", null)
         .order("created_at", { ascending: false })
         .limit(40),
     ]);
@@ -3201,22 +3493,15 @@ export function TraineeEvaluationsPage() {
     }
   }
 
-  async function dismissNotice(notice: EvalNotice) {
-    const ids = notice.duplicateIds.length
-      ? notice.duplicateIds
-      : [notice.id];
-    await firebaseClient
+  /** The instructions stay available here after they have been read. */
+  function closeNotice(notice: EvalNotice) {
+    setViewNotice(null);
+    if (readOnly) return;
+    void firebaseClient
       .from("app_notifications")
       .update({ read_at: new Date().toISOString() })
-      .in("id", ids);
-    setRows((prev) =>
-      prev.map((r) =>
-        r.notification?.duplicateIds.some((id) => ids.includes(id))
-          ? { ...r, notification: null }
-          : r,
-      ),
-    );
-    setViewNotice(null);
+      .in("id", notice.duplicateIds)
+      .is("read_at", null);
   }
 
   function openAttempt(row: TraineeEvalRow) {
@@ -3374,7 +3659,7 @@ export function TraineeEvaluationsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -3488,10 +3773,10 @@ export function TraineeEvaluationsPage() {
               </h2>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setViewNotice(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
             <p className="whitespace-pre-line text-sm text-slate-700">
@@ -3501,9 +3786,9 @@ export function TraineeEvaluationsPage() {
               <button
                 type="button"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                onClick={() => void dismissNotice(viewNotice)}
+                onClick={() => closeNotice(viewNotice)}
               >
-                Dismiss
+                Done
               </button>
             </div>
           </div>
@@ -3528,10 +3813,10 @@ export function TraineeEvaluationsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setActive(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 

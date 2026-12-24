@@ -1,3 +1,5 @@
+import { ACCENT_COLORS, resolveAccent, resolveMode, THEME_MODES, THEME_UPDATED_EVENT } from "@/features/theme/theme";
+import { industryLabel } from "@/lib/auth/roles";
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -5,10 +7,47 @@ import {
   PageHeader,
   Panel,
   StatCard,
+  SummaryList,
 } from "@/components/dashboard-shell";
+import { InfoHint } from "@/components/info-hint";
+import { ApiAccessCard } from "@/features/api-access/ApiAccessCard";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { externalMeetingHref } from "@/lib/meetings/links";
-import { ensureTrainingPaymentInvoice } from "@/lib/invoices/training-payment-invoice";
+import { InvitationResultsDialog } from "@/features/invitations/InvitationResultsDialog";
+import {
+  anyInvitationSent,
+  sendInvitations,
+  type InvitationOutcome,
+} from "@/features/invitations/send-invitations";
+import {
+  loadPayerGroup,
+  openPaymentProof,
+  rejectPayerGroup,
+  verifyPayerGroup,
+} from "@/features/payments/payment-actions";
+import { payerGroupUserIds, paymentMethodLabel } from "@/features/payments/payer-group";
+import { RejectProofDialog } from "@/features/payments/PaymentProofQueue";
+import { TaxSummary } from "@/features/invoices/TaxSummary";
+import { UpiQr } from "@/features/payments/UpiQr";
+import { loadBillingSettings } from "@/lib/invoices/billing-settings";
+import { bpsToPercentLabel, formatInr } from "@/lib/invoices/money";
+import {
+  DEFAULT_INVOICE_PREFIX,
+  financialYearOf,
+  formatInvoiceNumber,
+  INVOICE_PREFIX_MAX_LENGTH,
+} from "@/lib/invoices/numbering";
+import {
+  billingConfigFrom,
+  billingConfigProblems,
+  computeInvoiceTotals,
+  DEFAULT_SAC_CODE,
+  individualBuyer,
+  organizationBuyer,
+  type BillingConfig,
+  type InvoiceTotals,
+} from "@/lib/invoices/snapshot";
+import { GST_STATES, isValidPan } from "@/lib/invoices/states";
 import { firebaseClient, siteUrl } from "@/lib/firebase/client";
 import { sanitizeHtml, withCacheBuster } from "@/lib/security/sanitize-html";
 import type {
@@ -17,6 +56,7 @@ import type {
   CompanySettings,
   Invoice,
   Organization,
+  OrgType,
   Profile,
   ProgrammeTrainingAsset,
   TrainingParticipantPayment,
@@ -25,6 +65,9 @@ import type {
   TrainingRequest,
   TrainingSession,
 } from "@/lib/firebase/types";
+import { Icon } from "@/components/icon";
+import { formatDate, formatDateTime, formatTime } from "@/lib/format-date";
+import { sessionMovedToDay } from "@/lib/trainings/session-day";
 
 type AssignCandidate = Profile & {
   org_name: string | null;
@@ -36,6 +79,8 @@ function inr(cents: number) {
 }
 
 export function QiOverviewPage() {
+  // Trainers (and super admins in Trainer Mode) don't see revenue figures.
+  const { isTrainerView } = useAuth();
   const [stats, setStats] = useState({
     orgs: 0,
     individuals: 0,
@@ -92,7 +137,9 @@ export function QiOverviewPage() {
         .from("training_requests")
         .select("id", { count: "exact", head: true })
         .eq("status", "pending"),
-      firebaseClient.from("invoices").select("amount_cents").eq("status", "paid"),
+      isTrainerView
+        ? Promise.resolve({ data: [] as Invoice[] })
+        : firebaseClient.from("invoices").select("amount_cents").eq("status", "paid"),
       firebaseClient
         .from("training_sessions")
         .select("*")
@@ -148,7 +195,7 @@ export function QiOverviewPage() {
         "training_sessions",
         "enrollments",
         "training_requests",
-        "invoices",
+        ...(isTrainerView ? [] : ["invoices"]),
       ],
       scheduleRefresh,
       (status) => {
@@ -169,7 +216,7 @@ export function QiOverviewPage() {
       window.clearInterval(pollId);
       unsubscribe();
     };
-  }, []);
+  }, [isTrainerView]);
 
   return (
     <div>
@@ -187,7 +234,7 @@ export function QiOverviewPage() {
               }`}
               title={
                 lastUpdated
-                  ? `Last updated ${lastUpdated.toLocaleTimeString()}`
+                  ? `Last updated ${formatTime(lastUpdated)}`
                   : undefined
               }
             >
@@ -208,7 +255,7 @@ export function QiOverviewPage() {
                   : "Connecting"}
               {lastUpdated ? (
                 <span className="font-medium text-slate-500">
-                  · {lastUpdated.toLocaleTimeString()}
+                  · {formatTime(lastUpdated)}
                 </span>
               ) : null}
             </span>
@@ -216,93 +263,72 @@ export function QiOverviewPage() {
               to="/dashboard/quality-international/assign-programmes"
               className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
             >
-              Assign programmes
+              Assign Programmes
             </Link>
           </div>
         }
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Organizations" value={loading ? "…" : stats.orgs} />
+        <StatCard label="Organizations" icon="building" href={isTrainerView ? undefined : "/dashboard/quality-international/organizations"} value={loading ? "…" : stats.orgs} />
         <StatCard
-          label="Individuals"
+          label="Individuals" icon="person" href={isTrainerView ? undefined : "/dashboard/quality-international/individuals"}
           value={loading ? "…" : stats.individuals}
         />
         <StatCard
-          label="Published programmes"
+          label="Published Programmes" icon="book" href={isTrainerView ? undefined : "/dashboard/quality-international/training-programmes"}
           value={loading ? "…" : stats.programmes}
         />
         <StatCard
-          label="Active sessions"
+          label="Active Sessions" icon="calendar" href="/dashboard/quality-international/assign-programmes"
           value={loading ? "…" : stats.sessions}
         />
         <StatCard
-          label="Enrollments"
+          label="Enrollments" icon="people"
           value={loading ? "…" : stats.enrollments}
         />
         <StatCard
-          label="Pending approvals"
+          label="Pending Approvals" icon="trainer" href={isTrainerView ? undefined : "/dashboard/quality-international/trainers"}
           value={loading ? "…" : stats.pending}
         />
         <StatCard
-          label="Open requests"
+          label="Open Requests" icon="inbox" href={isTrainerView ? undefined : "/dashboard/quality-international/training-requests"}
           value={loading ? "…" : stats.requests}
         />
-        <StatCard
-          label="Paid revenue"
-          value={loading ? "…" : inr(stats.revenuePaid)}
-        />
+        {isTrainerView ? null : (
+          <StatCard
+            label="Paid Revenue" icon="rupee" href="/dashboard/quality-international/finance"
+            value={loading ? "…" : inr(stats.revenuePaid)}
+          />
+        )}
       </div>
 
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <Panel>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Upcoming sessions
-          </h2>
-          {upcoming.length === 0 ? (
-            <EmptyState message="No upcoming sessions. Assign a programme and send invitations to schedule delivery." />
-          ) : (
-            <ul className="mt-3 space-y-2 text-sm">
-              {upcoming.map((s) => (
-                <li
-                  key={s.id}
-                  className="flex justify-between gap-2 border-b border-slate-100 pb-2"
-                >
-                  <span className="font-medium">{s.title}</span>
-                  <span className="text-xs text-slate-500">
-                    {s.starts_at
-                      ? new Date(s.starts_at).toLocaleString()
-                      : "TBD"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-        <Panel>
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Pending training requests
-            </h2>
-            <Link
-              to="/dashboard/quality-international/training-requests"
-              className="text-xs font-semibold text-indigo-600"
-            >
-              View all
-            </Link>
-          </div>
-          {requests.length === 0 ? (
-            <EmptyState message="No pending requests from organizations." />
-          ) : (
-            <ul className="mt-3 space-y-2 text-sm">
-              {requests.map((r) => (
-                <li key={r.id} className="border-b border-slate-100 pb-2">
-                  <p className="font-medium">{r.title}</p>
-                  <p className="text-xs text-slate-500">{r.message}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <SummaryList
+          title="Upcoming Sessions"
+          href="/dashboard/quality-international/assign-programmes"
+          loading={loading}
+          empty="No upcoming sessions."
+          rows={upcoming.map((s) => ({
+            id: s.id,
+            title: s.title,
+            detail: formatDateTime(s.starts_at, "Date to be decided"),
+          }))}
+        />
+        <SummaryList
+          title="Pending Training Requests"
+          href={
+            isTrainerView
+              ? undefined
+              : "/dashboard/quality-international/training-requests"
+          }
+          loading={loading}
+          empty="No pending requests from organizations."
+          rows={requests.map((r) => ({
+            id: r.id,
+            title: r.title,
+            detail: formatDate(r.created_at),
+          }))}
+        />
       </div>
     </div>
   );
@@ -647,25 +673,26 @@ export function QiOrganizationsPage() {
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
-                <h2
+                <div className="flex items-center gap-2">
+                  <h2
                   id="add-org-title"
                   className="text-lg font-semibold text-slate-900"
                 >
                   Add Organization
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Create organization and portal login credentials for the org
-                  admin.
-                </p>
+                  <InfoHint label="About Add Organization">
+                    Create organization and portal login credentials for the org admin.
+                  </InfoHint>
+                </div>
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   if (!savingOrg) setShowAddModal(false);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -762,13 +789,14 @@ export function QiOrganizationsPage() {
               </label>
 
               <div className="sm:col-span-2 mt-2 border-t border-slate-200 pt-3">
-                <h3 className="text-sm font-semibold text-slate-800">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-slate-800">
                   Organization Portal Login
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Org admin will use these credentials to sign in to the
-                  Organization portal.
-                </p>
+                  <InfoHint label="About Organization Portal Login">
+                    Org admin will use these credentials to sign in to the Organization portal.
+                  </InfoHint>
+                </div>
               </div>
               <label className="block text-xs font-semibold text-slate-600">
                 Admin Full Name *
@@ -891,13 +919,13 @@ export function QiOrganizationsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setEmployeesOrg(null);
                   setOrgEmployees([]);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -908,7 +936,7 @@ export function QiOrganizationsPage() {
             ) : (
               <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
                         Employee ID
@@ -990,17 +1018,17 @@ export function QiOrganizationsPage() {
                   to={`/dashboard/quality-international/org-workspace/${viewOrg.id}/programme-request`}
                   className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                 >
-                  Open full dashboard
+                  Open Full Dashboard
                 </Link>
                 <button
                   type="button"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                  className="modal-close"
                   onClick={() => {
                     setViewOrg(null);
                     setOrgRequests([]);
                   }}
                  title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
               </div>
             </div>
@@ -1023,7 +1051,7 @@ export function QiOrganizationsPage() {
                             {r.title}
                           </p>
                           {r.status === "pending" ? (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-700">
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               New
                             </span>
                           ) : null}
@@ -1036,9 +1064,9 @@ export function QiOrganizationsPage() {
                         <p className="mt-1 text-xs text-slate-500">
                           {r.programme_title ?? "Custom"} · {r.status}
                           {r.preferred_date
-                            ? ` · preferred ${r.preferred_date}`
+                            ? ` · preferred ${formatDate(r.preferred_date)}`
                             : ""}{" "}
-                          · {new Date(r.created_at).toLocaleString("en-IN")}
+                          · {formatDateTime(r.created_at)}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1076,7 +1104,7 @@ export function QiOrganizationsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -1137,7 +1165,7 @@ export function QiOrganizationsPage() {
                       </div>
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                      {org.industry ?? "—"}
+                      {industryLabel(org.industry)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       <button
@@ -1356,6 +1384,9 @@ export function QiAssignProgrammesPage() {
   >({});
   const [chargeDrafts, setChargeDrafts] = useState<Record<string, string>>({});
   const [paymentBusyId, setPaymentBusyId] = useState<string | null>(null);
+  const [billingConfig, setBillingConfig] = useState<BillingConfig | null>(null);
+  const [rejectProofUserId, setRejectProofUserId] = useState<string | null>(null);
+  const [rejectProofReason, setRejectProofReason] = useState("");
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<
     string[]
   >([]);
@@ -1367,7 +1398,8 @@ export function QiAssignProgrammesPage() {
     participantIds: string[];
     participantNames: string[];
     perPersonCents: number;
-    totalCents: number;
+    /** Charges, GST and total payable, as on the payer's own page. */
+    totals: InvoiceTotals;
     bank: CompanySettings | null;
     orgAdmins: Profile[];
     isIndividual: boolean;
@@ -1385,6 +1417,10 @@ export function QiAssignProgrammesPage() {
     trainingTime: "10:00",
   });
   const [showInviteDraft, setShowInviteDraft] = useState(false);
+  const [inviteOutcome, setInviteOutcome] = useState<{
+    programmeTitle: string;
+    outcome: InvitationOutcome;
+  } | null>(null);
   const [inviteDraftAi, setInviteDraftAi] = useState({
     tone: "professional",
     messageType: "invitation",
@@ -1867,17 +1903,38 @@ export function QiAssignProgrammesPage() {
       return;
     }
 
-    if (nextStatus === "completed" && row.session_id) {
-      const { error: sessionErr } = await firebaseClient
+    // Once invited, learners see the session's date and trainer, so it has to
+    // follow every change made here.
+    if (row.session_id) {
+      const { data: session, error: loadErr } = await firebaseClient
         .from("training_sessions")
-        .update({
-          status: "completed",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", row.session_id);
+        .select("starts_at, ends_at, trainer_id")
+        .eq("id", row.session_id)
+        .maybeSingle();
+      const current = session as Pick<
+        TrainingSession,
+        "starts_at" | "ends_at" | "trainer_id"
+      > | null;
+      const changes = {
+        ...(current && nextDate ? sessionMovedToDay(current, nextDate) : null),
+        ...(current && nextTrainerId && nextTrainerId !== current.trainer_id
+          ? { trainer_id: nextTrainerId }
+          : null),
+        ...(nextStatus === "completed" ? { status: "completed" } : null),
+      };
+      let sessionErr = loadErr;
+      if (!sessionErr && Object.keys(changes).length > 0) {
+        ({ error: sessionErr } = await firebaseClient
+          .from("training_sessions")
+          .update({ ...changes, updated_at: new Date().toISOString() })
+          .eq("id", row.session_id));
+      }
       if (sessionErr) {
         setRowBusyId(null);
-        setError(sessionErr.message);
+        setError(
+          `The training is saved, but learners may still see the old details: ${sessionErr.message} Set the date or trainer again.`,
+        );
+        await load();
         return;
       }
     }
@@ -1891,6 +1948,62 @@ export function QiAssignProgrammesPage() {
           : "Training marked as Hold.",
     );
     await load();
+  }
+
+  /**
+   * A course from the website that is not in the catalogue arrives without a
+   * programme. Invitations, tests and study material all need one.
+   */
+  async function setRequestProgramme(
+    row: ApprovedRequestRow,
+    programmeId: string,
+  ) {
+    if (!programmeId) return;
+    setError(null);
+    setMessage(null);
+    setRowBusyId(row.id);
+    try {
+      const { data: evaluations, error: evalErr } = await firebaseClient
+        .from("trainee_evaluations")
+        .select("id, programme_id")
+        .eq("training_request_id", row.id);
+      const results = evalErr
+        ? [{ error: evalErr }]
+        : await Promise.all(
+            ((evaluations ?? []) as Array<{
+              id: string;
+              programme_id: string | null;
+            }>)
+              .filter((e) => !e.programme_id)
+              .map((e) =>
+                firebaseClient
+                  .from("trainee_evaluations")
+                  .update({ programme_id: programmeId })
+                  .eq("id", e.id),
+              ),
+          );
+      // The request goes last: until it is saved the list still offers the
+      // choice, so a failure here can simply be tried again.
+      const failed =
+        results.find((r) => r.error)?.error ??
+        (
+          await firebaseClient
+            .from("training_requests")
+            .update({
+              programme_id: programmeId,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", row.id)
+        ).error;
+      if (failed) {
+        setError(failed.message);
+        return;
+      }
+      setMessage("Programme linked to this training.");
+      await load();
+    } finally {
+      setRowBusyId(null);
+    }
   }
 
   async function openInviteModal(row: ApprovedRequestRow) {
@@ -2205,7 +2318,6 @@ export function QiAssignProgrammesPage() {
           status: "scheduled",
           training_date: inviteForm.trainingDate,
           session_id: sessionId,
-          invitation_sent_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .eq("id", inviteRow.id);
@@ -2214,61 +2326,49 @@ export function QiAssignProgrammesPage() {
         return;
       }
 
-      const { data: emailResult, error: emailFnError } =
-        await firebaseClient.functions.invoke<{
-          ok?: boolean;
-          emailsSent?: number;
-          whatsappSent?: number;
-          appNotificationsCreated?: number;
-          emailConfigured?: boolean;
-          whatsappConfigured?: boolean;
-          whatsappLinks?: string[];
-          error?: string;
-        }>("send-training-invitation", {
-          body: {
-            sessionId,
-            trainingRequestId: inviteRow.id,
-            participantIds: inviteSelectedIds,
-            programmeTitle: inviteRow.programme_title,
-            meetingPlatform: inviteForm.platform,
-            meetingLink,
-            meetingPassword: inviteForm.meetingPassword.trim() || undefined,
-            startsAt: startsAtIso,
-            trainerName,
-            emailSubject: inviteDraftCustom?.subject,
-            emailHtmlTemplate: inviteDraftCustom?.htmlBody,
-          },
-        });
+      const outcome = await sendInvitations(
+        inviteSelectedIds.map((id) => {
+          const person = inviteParticipants.find((p) => p.id === id);
+          return { id, name: person?.full_name || person?.email || "Trainee" };
+        }),
+        {
+          sessionId: sessionId!,
+          trainingRequestId: inviteRow.id,
+          programmeTitle: inviteRow.programme_title,
+          meetingPlatform: inviteForm.platform,
+          meetingLink,
+          meetingPassword: inviteForm.meetingPassword.trim() || undefined,
+          startsAt: startsAtIso,
+          trainerName,
+          emailSubject: inviteDraftCustom?.subject,
+          emailHtmlTemplate: inviteDraftCustom?.htmlBody,
+        },
+      );
 
-      if (emailFnError) {
-        setMessage(
-          `Invitation saved for ${inviteSelectedIds.length} trainee(s) in Assigned Trainings. Delivery error: ${emailFnError.message}`,
+      if (!anyInvitationSent(outcome) && outcome.error) {
+        // Keep the form open so Send can be pressed again on the same session.
+        setInviteRow({ ...inviteRow, session_id: sessionId });
+        setError(
+          `The training is scheduled, but no invitation was confirmed as sent: ${outcome.error}`,
         );
-      } else if (emailResult?.error) {
-        setMessage(
-          `Invitation saved for ${inviteSelectedIds.length} trainee(s). Delivery: ${emailResult.error}`,
-        );
-      } else {
-        const emailPart = emailResult?.emailConfigured
-          ? `Email: ${emailResult.emailsSent ?? 0}`
-          : "Email: configure RESEND_API_KEY";
-        const appPart = `App: ${emailResult?.appNotificationsCreated ?? inviteSelectedIds.length}`;
-        const waPart = emailResult?.whatsappConfigured
-          ? `WhatsApp: ${emailResult.whatsappSent ?? 0}`
-          : `WhatsApp drafts: ${emailResult?.whatsappLinks?.length ?? 0}`;
-        setMessage(
-          `Invitation sent to ${inviteSelectedIds.length} trainee(s). ${emailPart}; ${waPart}; ${appPart}.`,
-        );
-
-        if (
-          !emailResult?.whatsappConfigured &&
-          emailResult?.whatsappLinks?.length
-        ) {
-          for (const wa of emailResult.whatsappLinks.slice(0, 8)) {
-            window.open(wa, "_blank", "noopener,noreferrer");
-          }
-        }
+        await load();
+        return;
       }
+
+      if (anyInvitationSent(outcome)) {
+        const { error: sentAtError } = await firebaseClient
+          .from("training_requests")
+          .update({
+            invitation_sent_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", inviteRow.id);
+        if (sentAtError) setError(sentAtError.message);
+      }
+      setInviteOutcome({
+        programmeTitle: inviteRow.programme_title,
+        outcome,
+      });
 
       setShowInviteDraft(false);
       setInviteRow(null);
@@ -2289,6 +2389,10 @@ export function QiAssignProgrammesPage() {
     const ids = row.employee_ids ?? [];
     if (ids.length === 0) return;
     setLoadingParticipants(true);
+    // Shown next to the charges so staff know GST is added on top.
+    void loadBillingSettings()
+      .then((b) => setBillingConfig(b.config))
+      .catch(() => setBillingConfig(null));
     try {
       const [{ data: people }, { data: payments }] = await Promise.all([
         firebaseClient.from("profiles").select("*").in("id", ids),
@@ -2324,13 +2428,15 @@ export function QiAssignProgrammesPage() {
     return Math.round(n * 100);
   }
 
-  /** Same-organization employees on this training (individuals with no org stay alone). */
+  /**
+   * Participants billed together with this one: an organization pays for all
+   * of its own employees on the training as one payer; an individual learner
+   * is always alone (individuals share one system organization, which must
+   * never group them).
+   */
   function sameOrgParticipantIds(userId: string): string[] {
-    const source = participantProfiles.find((p) => p.id === userId);
-    if (!source?.org_id) return [userId];
-    return participantProfiles
-      .filter((p) => p.org_id === source.org_id)
-      .map((p) => p.id);
+    const orgTypes = new Map<string, OrgType>(orgs.map((o) => [o.id, o.type]));
+    return payerGroupUserIds(userId, participantProfiles, orgTypes);
   }
 
   function applyChargesToSameOrg(sourceUserId: string, value: string) {
@@ -2442,18 +2548,49 @@ export function QiAssignProgrammesPage() {
     status: TrainingParticipantPaymentStatus,
   ) {
     if (!viewingParticipants) return;
+    // "submitted" is set by the payer; staff verify or reject it.
+    if (status === "submitted") return;
     setError(null);
+    setMessage(null);
     setPaymentBusyId(userId);
     try {
-      const person = participantProfiles.find((p) => p.id === userId);
+      // Only the intended payer is affected: an organization's employees on
+      // this training move together, an individual learner moves alone.
       const targetIds =
         status === "paid" || status === "link_sent" || status === "waived"
           ? sameOrgParticipantIds(userId)
           : [userId];
       const amountCents = parseChargeRupees(chargeDrafts[userId] ?? "0");
-      const paymentsSnapshot = { ...participantPayments };
       const paymentUpdates: Record<string, TrainingParticipantPayment> = {};
 
+      // A paid payment with a live GST invoice cannot simply be moved back:
+      // the invoice would stay "paid". Voiding it in Finance reopens the payment.
+      if (status !== "paid") {
+        const paidIds = targetIds
+          .map((id) => participantPayments[id])
+          .filter((pay) => pay?.payment_status === "paid")
+          .map((pay) => pay!.id);
+        if (paidIds.length > 0) {
+          const { data: invoiceRows, error: invErr } = await firebaseClient
+            .from("invoices")
+            .select("*")
+            .eq("training_request_id", viewingParticipants.id);
+          if (invErr) throw new Error(invErr.message);
+          const live = ((invoiceRows ?? []) as Invoice[]).find(
+            (inv) =>
+              inv.status !== "void" &&
+              (inv.payment_ids ?? []).some((pid) => paidIds.includes(pid)),
+          );
+          if (live) {
+            throw new Error(
+              `This payment is covered by GST invoice ${live.invoice_number}. Void that invoice in Finance Management first; voiding sends the payment back for verification.`,
+            );
+          }
+        }
+      }
+
+      // Marking paid goes through verifyPayerGroup below, so here the rows are
+      // only created / given their charges; other statuses are written directly.
       for (const id of targetIds) {
         const cents = parseChargeRupees(
           chargeDrafts[id] ?? String(amountCents / 100),
@@ -2461,37 +2598,37 @@ export function QiAssignProgrammesPage() {
         const saved = await ensureParticipantPayment(
           id,
           cents > 0 ? cents : amountCents,
-          status,
+          status === "paid" ? undefined : status,
         );
         if (!saved) continue;
-        paymentsSnapshot[id] = saved;
         paymentUpdates[id] = saved;
       }
       setParticipantPayments((prev) => ({ ...prev, ...paymentUpdates }));
 
-      let invoiceNote: string | null = null;
+      let invoiceNote = "";
       if (status === "paid") {
-        const totalCents = targetIds.reduce((sum, id) => {
-          const pay = paymentsSnapshot[id];
-          return sum + (pay?.amount_cents ?? 0);
-        }, 0);
-        const invoice = await ensureTrainingPaymentInvoice({
-          trainingRequestId: viewingParticipants.id,
-          trainingCode: viewingParticipants.training_code,
-          programmeTitle: viewingParticipants.programme_title,
-          orgId: person?.org_id ?? viewingParticipants.org_id,
-          userId: person?.org_id ? null : userId,
-          amountCents: totalCents,
-        });
-        if (invoice) {
-          invoiceNote = ` Invoice ${invoice.invoice_number} generated.`;
+        const group = await loadPayerGroup(viewingParticipants.id, userId);
+        const result = await verifyPayerGroup(group, qiProfile?.id ?? null);
+        const verified: Record<string, TrainingParticipantPayment> = {};
+        for (const pay of result.payments) verified[pay.user_id] = pay;
+        setParticipantPayments((prev) => ({ ...prev, ...verified }));
+        if (result.invoice) {
+          invoiceNote = ` Invoice ${result.invoice.invoice.invoice_number} ${
+            result.invoice.created ? "issued" : "already existed"
+          }.${result.invoice.warning ? ` ${result.invoice.warning}` : ""}`;
         }
+        setMessage(
+          `Payment from ${group.payerName} marked paid (${result.payments.length} participant${
+            result.payments.length === 1 ? "" : "s"
+          }).${invoiceNote}`,
+        );
+        return;
       }
 
       setMessage(
         targetIds.length > 1
-          ? `Payment status updated to "${status}" for ${targetIds.length} employee(s).${invoiceNote ?? ""}`
-          : `Payment status updated.${invoiceNote ?? ""}`,
+          ? `Payment status updated to "${status}" for ${targetIds.length} employee(s).`
+          : "Payment status updated.",
       );
     } catch (e) {
       setError(
@@ -2499,6 +2636,39 @@ export function QiAssignProgrammesPage() {
       );
     } finally {
       setPaymentBusyId(null);
+    }
+  }
+
+  async function confirmRejectProof() {
+    if (!viewingParticipants || !rejectProofUserId) return;
+    const userId = rejectProofUserId;
+    setError(null);
+    setMessage(null);
+    setPaymentBusyId(userId);
+    try {
+      const group = await loadPayerGroup(viewingParticipants.id, userId);
+      const result = await rejectPayerGroup(group, rejectProofReason);
+      const rejected: Record<string, TrainingParticipantPayment> = {};
+      for (const pay of result.payments) rejected[pay.user_id] = pay;
+      setParticipantPayments((prev) => ({ ...prev, ...rejected }));
+      setMessage(
+        `Payment proof from ${group.payerName} rejected. ${result.notified} notification(s) sent.`,
+      );
+      setRejectProofUserId(null);
+      setRejectProofReason("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not reject the proof.");
+    } finally {
+      setPaymentBusyId(null);
+    }
+  }
+
+  async function viewPaymentProof(path: string) {
+    setError(null);
+    try {
+      await openPaymentProof(path);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open the proof file.");
     }
   }
 
@@ -2527,23 +2697,27 @@ export function QiAssignProgrammesPage() {
     }
 
     const mates = participantProfiles.filter((p) => mateIds.includes(p.id));
-    const effectiveTotal = amountCents * mates.length;
-
+    // Same calculation as the payer's page, so both show one amount.
     let bank: CompanySettings | null = null;
-    const { data: platformOrg } = await firebaseClient
-      .from("organizations")
-      .select("id")
-      .eq("type", "platform")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (platformOrg?.id) {
-      const { data: settings } = await firebaseClient
-        .from("company_settings")
-        .select("*")
-        .eq("org_id", platformOrg.id)
-        .maybeSingle();
-      bank = (settings as CompanySettings | null) ?? null;
+    let totals: InvoiceTotals;
+    try {
+      const billing = await loadBillingSettings();
+      const payerOrg = orgs.find((o) => o.id === person.org_id);
+      bank = billing.settings;
+      totals = computeInvoiceTotals(
+        billing.config,
+        isIndividual
+          ? individualBuyer(person)
+          : payerOrg
+            ? organizationBuyer(payerOrg)
+            : { gstin: null, state: null },
+        amountCents * mates.length,
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not work out the amount to pay.",
+      );
+      return;
     }
 
     let recipients: Profile[] = [];
@@ -2582,7 +2756,7 @@ export function QiAssignProgrammesPage() {
         (p) => p.full_name?.trim() || p.email || "Participant",
       ),
       perPersonCents: amountCents,
-      totalCents: effectiveTotal,
+      totals,
       bank,
       orgAdmins: recipients,
       isIndividual,
@@ -2606,7 +2780,7 @@ export function QiAssignProgrammesPage() {
 
       const site = siteUrl.replace(/\/+$/, "");
       const payPath = paymentLinkDraft.isIndividual
-        ? "/dashboard/individual/assigned-trainings"
+        ? "/dashboard/individual/training-payment"
         : "/dashboard/organization/training-payment";
       const paymentLink = `${site}${payPath}?training=${viewingParticipants.id}&pay=1`;
       const now = new Date().toISOString();
@@ -2675,7 +2849,7 @@ export function QiAssignProgrammesPage() {
         body: [
           `Dear ${admin.full_name?.trim() || recipientLabel},`,
           "",
-          `Please arrange payment of ${inr(paymentLinkDraft.totalCents)} for training "${viewingParticipants.programme_title}"${
+          `Please arrange payment of ${formatInr(paymentLinkDraft.totals.totalCents)} for training "${viewingParticipants.programme_title}"${
             viewingParticipants.training_code
               ? ` (${viewingParticipants.training_code})`
               : ""
@@ -2684,19 +2858,22 @@ export function QiAssignProgrammesPage() {
             ? null
             : `Participants: ${paymentLinkDraft.participantIds.length}`,
           `Per person: ${inr(paymentLinkDraft.perPersonCents)}`,
-          `Total amount: ${inr(paymentLinkDraft.totalCents)}`,
+          paymentLinkDraft.totals.taxType === "none"
+            ? null
+            : `Training charges: ${formatInr(paymentLinkDraft.totals.taxableCents)}\nGST @ ${bpsToPercentLabel(paymentLinkDraft.totals.gstRateBps)}: ${formatInr(paymentLinkDraft.totals.taxTotalCents)}`,
+          `Total payable: ${formatInr(paymentLinkDraft.totals.totalCents)}`,
           bankLines ? `\nBank details:\n${bankLines}` : "",
           "",
           paymentLinkDraft.isIndividual
-            ? "Open Individual portal → Assigned Trainings to confirm payment."
-            : "Open Organization portal → Training Payment to confirm payment.",
+            ? "Open Individual portal → Training Payment to pay and submit the payment proof."
+            : "Open Organization portal → Training Payment to pay and submit the payment proof.",
         ]
           .filter(Boolean)
           .join("\n"),
         link: payPath,
         metadata: {
           training_request_id: viewingParticipants.id,
-          amount_cents: paymentLinkDraft.totalCents,
+          amount_cents: paymentLinkDraft.totals.totalCents,
           per_person_cents: paymentLinkDraft.perPersonCents,
           participant_ids: paymentLinkDraft.participantIds,
           payment_link: paymentLink,
@@ -2737,22 +2914,6 @@ export function QiAssignProgrammesPage() {
     }
   }
 
-  function paymentUpiQrUrl(draft: NonNullable<typeof paymentLinkDraft>) {
-    const upi = draft.bank?.bank_upi_id?.trim();
-    if (!upi) return null;
-    const pn = encodeURIComponent(
-      draft.bank?.bank_account_name?.trim() ||
-        draft.bank?.letterhead_company_name?.trim() ||
-        "Quality International Compliance & Training Private Limited",
-    );
-    const am = (draft.totalCents / 100).toFixed(2);
-    const tn = encodeURIComponent(
-      viewingParticipants?.programme_title?.slice(0, 80) || "Training payment",
-    );
-    const data = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-    return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data)}`;
-  }
-
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -2782,7 +2943,7 @@ export function QiAssignProgrammesPage() {
         row.training_code ||
         `TRN-${row.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
       const dateLabel = row.training_date
-        ? new Date(row.training_date).toLocaleString("en-IN")
+        ? formatDateTime(row.training_date)
         : "";
       const hay = [
         trainingCode,
@@ -2963,7 +3124,7 @@ export function QiAssignProgrammesPage() {
                   className="absolute right-0 z-40 mt-2 w-72 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-xl"
                 >
                   <div>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <p className="mb-1.5 text-xs font-semibold text-slate-500">
                       Status
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -2997,7 +3158,7 @@ export function QiAssignProgrammesPage() {
 
                   {isTrainerView ? null : (
                     <>
-                      <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <label className="block text-xs font-semibold text-slate-500">
                         Trainer
                         <select
                           value={trainerFilter}
@@ -3014,7 +3175,7 @@ export function QiAssignProgrammesPage() {
                         </select>
                       </label>
 
-                      <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <label className="block text-xs font-semibold text-slate-500">
                         Organization
                         <select
                           value={orgFilter}
@@ -3040,7 +3201,7 @@ export function QiAssignProgrammesPage() {
                       onClick={clearFilters}
                       className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
                     >
-                      Clear filters
+                      Clear Filters
                     </button>
                   ) : null}
                 </div>
@@ -3077,7 +3238,7 @@ export function QiAssignProgrammesPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -3145,6 +3306,33 @@ export function QiAssignProgrammesPage() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-left font-medium text-slate-900">
                         {row.programme_title}
+                        {!row.programme_id && !isTrainerView ? (
+                          <div className="mt-1.5 flex items-center gap-1.5">
+                            <select
+                              disabled={busy}
+                              value=""
+                              onChange={(e) =>
+                                void setRequestProgramme(row, e.target.value)
+                              }
+                              aria-label={`Programme for ${row.programme_title}`}
+                              className="max-w-[200px] rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-800"
+                            >
+                              <option value="">Choose Programme</option>
+                              {programmes.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.title}
+                                </option>
+                              ))}
+                            </select>
+                            <InfoHint label="About choosing a programme">
+                              This course was requested by name and is not
+                              linked to your catalogue. Choose the programme it
+                              belongs to; invitations, tests and study material
+                              need it. If it is not listed, add it in Training
+                              Programmes first.
+                            </InfoHint>
+                          </div>
+                        ) : null}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <div className="inline-flex items-center justify-center gap-2">
@@ -3250,8 +3438,8 @@ export function QiAssignProgrammesPage() {
                                 return (
                                   <span className="text-xs text-slate-400">
                                     {row.session_id
-                                      ? "No link"
-                                      : "Not scheduled"}
+                                      ? "No Link"
+                                      : "Not Scheduled"}
                                   </span>
                                 );
                               }
@@ -3322,7 +3510,7 @@ export function QiAssignProgrammesPage() {
             </div>
             <button
               type="button"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+              className="modal-close"
               onClick={() => {
                 setViewingParticipants(null);
                 setParticipantProfiles([]);
@@ -3331,7 +3519,7 @@ export function QiAssignProgrammesPage() {
                 setSelectedParticipantIds([]);
               }}
              title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
           </div>
 
@@ -3350,7 +3538,7 @@ export function QiAssignProgrammesPage() {
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full min-w-[960px] border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -3386,7 +3574,19 @@ export function QiAssignProgrammesPage() {
                         Mobile
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        Training Charges (₹)
+                        <span className="inline-flex items-center gap-1.5">
+                          Training Charges (₹, before GST)
+                          <InfoHint label="How charges and GST work">
+                            {billingConfig?.gstApplicable
+                              ? `Charges are entered before tax. GST @ ${bpsToPercentLabel(billingConfig.gstRateBps)} is added on top (CGST + SGST for a payer in ${billingConfig.supplier.state || "your state"}, IGST otherwise); the payer sees the total payable on their Training Payment page and the tax invoice is issued when the payment is marked paid.`
+                              : billingConfig
+                                ? "GST is switched off in Company Setting → Invoice & GST: the payer pays exactly these charges and receives a plain invoice."
+                                : "Charges are entered before tax; GST (if applicable) is added on the payer's page and invoice."}{" "}
+                            An organization pays for all its employees on this
+                            training together; an individual learner pays only
+                            for themselves.
+                          </InfoHint>
+                        </span>
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Send Payment Link
@@ -3484,9 +3684,7 @@ export function QiAssignProgrammesPage() {
                             {pay?.payment_link_sent_at ? (
                               <div className="mt-1 text-[10px] text-slate-500">
                                 Sent{" "}
-                                {new Date(
-                                  pay.payment_link_sent_at,
-                                ).toLocaleString("en-IN")}
+                                {formatDateTime(pay.payment_link_sent_at)}
                               </div>
                             ) : null}
                           </td>
@@ -3504,7 +3702,7 @@ export function QiAssignProgrammesPage() {
                               className={`rounded-lg border px-2 py-1.5 text-xs font-semibold capitalize ${
                                 status === "paid"
                                   ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                                  : status === "link_sent"
+                                  : status === "link_sent" || status === "submitted"
                                     ? "border-sky-300 bg-sky-50 text-sky-800"
                                     : status === "waived"
                                       ? "border-slate-300 bg-slate-50 text-slate-700"
@@ -3513,9 +3711,73 @@ export function QiAssignProgrammesPage() {
                             >
                               <option value="pending">Pending</option>
                               <option value="link_sent">Link Sent</option>
+                              {status === "submitted" ? (
+                                <option value="submitted" disabled>
+                                  Proof Submitted
+                                </option>
+                              ) : null}
                               <option value="paid">Paid</option>
                               <option value="waived">Waived</option>
                             </select>
+                            {pay?.payment_reference &&
+                            (status === "submitted" || status === "paid") ? (
+                              <div className="mt-1.5 space-y-0.5 text-left text-[11px] text-slate-600">
+                                <div>
+                                  UTR:{" "}
+                                  <span className="break-all font-mono">
+                                    {pay.payment_reference}
+                                  </span>
+                                </div>
+                                <div>
+                                  {paymentMethodLabel(pay.payment_method)}
+                                  {pay.paid_on
+                                    ? ` · ${formatDate(pay.paid_on)}`
+                                    : ""}
+                                </div>
+                                {pay.proof_storage_path ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void viewPaymentProof(pay.proof_storage_path!)
+                                    }
+                                    className="font-semibold text-indigo-700 underline"
+                                  >
+                                    View Proof File
+                                  </button>
+                                ) : (
+                                  <div className="text-slate-400">No file attached</div>
+                                )}
+                              </div>
+                            ) : null}
+                            {status === "submitted" ? (
+                              <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void updatePaymentStatus(p.id, "paid")}
+                                  className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  {busy ? "…" : "Verify & Mark Paid"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setRejectProofUserId(p.id);
+                                    setRejectProofReason("");
+                                  }}
+                                  className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : null}
+                            {pay?.rejection_reason &&
+                            (status === "link_sent" || status === "pending") ? (
+                              <div className="mt-1 text-left text-[11px] text-rose-600">
+                                Proof rejected: {pay.rejection_reason}
+                              </div>
+                            ) : null}
                           </td>
                         </tr>
                       );
@@ -3526,6 +3788,20 @@ export function QiAssignProgrammesPage() {
             )}
           </div>
         </div>
+      ) : null}
+
+      {rejectProofUserId ? (
+        <RejectProofDialog
+          title={
+            participantProfiles.find((p) => p.id === rejectProofUserId)?.full_name ||
+            "Payer"
+          }
+          reason={rejectProofReason}
+          busy={paymentBusyId === rejectProofUserId}
+          onReason={setRejectProofReason}
+          onCancel={() => setRejectProofUserId(null)}
+          onConfirm={() => void confirmRejectProof()}
+        />
       ) : null}
 
       {paymentLinkDraft ? (
@@ -3554,16 +3830,16 @@ export function QiAssignProgrammesPage() {
               <button
                 type="button"
                 disabled={paymentLinkBusy}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setPaymentLinkDraft(null)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Summary
                 </p>
                 <dl className="mt-3 space-y-2 text-sm">
@@ -3578,24 +3854,22 @@ export function QiAssignProgrammesPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Total persons</dt>
+                    <dt className="text-slate-500">Total Persons</dt>
                     <dd className="font-semibold text-slate-900">
                       {paymentLinkDraft.participantIds.length}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Per person</dt>
+                    <dt className="text-slate-500">Per Person</dt>
                     <dd className="font-medium text-slate-900">
                       {inr(paymentLinkDraft.perPersonCents)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 border-t border-slate-200 pt-2">
-                    <dt className="font-semibold text-slate-700">Total amount</dt>
-                    <dd className="text-base font-bold text-indigo-700">
-                      {inr(paymentLinkDraft.totalCents)}
-                    </dd>
-                  </div>
                 </dl>
+                <TaxSummary
+                  totals={paymentLinkDraft.totals}
+                  className="mt-3 border-t border-slate-200 pt-3"
+                />
                 <p className="mt-3 text-xs text-slate-500">
                   {paymentLinkDraft.isIndividual
                     ? "Link will be sent to Individual:"
@@ -3611,14 +3885,20 @@ export function QiAssignProgrammesPage() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 text-center">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Payment QR
                 </p>
-                {paymentUpiQrUrl(paymentLinkDraft) ? (
-                  <img
-                    src={paymentUpiQrUrl(paymentLinkDraft) ?? undefined}
-                    alt="UPI payment QR code"
-                    className="mx-auto mt-3 h-44 w-44 rounded-lg border border-slate-200 bg-white p-2"
+                {paymentLinkDraft.bank?.bank_upi_id?.trim() ? (
+                  <UpiQr
+                    upiId={paymentLinkDraft.bank.bank_upi_id}
+                    payeeName={
+                      paymentLinkDraft.bank.bank_account_name?.trim() ||
+                      paymentLinkDraft.bank.letterhead_company_name?.trim() ||
+                      "Quality International Compliance & Training Private Limited"
+                    }
+                    amountCents={paymentLinkDraft.totals.totalCents}
+                    note={viewingParticipants?.programme_title ?? ""}
+                    className="mx-auto mt-3"
                   />
                 ) : (
                   <p className="mt-6 text-sm text-slate-500">
@@ -3634,8 +3914,8 @@ export function QiAssignProgrammesPage() {
             </div>
 
             <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Bank details
+              <p className="text-xs font-semibold text-slate-500">
+                Bank Details
               </p>
               {paymentLinkDraft.bank &&
               (paymentLinkDraft.bank.bank_name ||
@@ -3649,13 +3929,13 @@ export function QiAssignProgrammesPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500">Account name</dt>
+                    <dt className="text-xs text-slate-500">Account Name</dt>
                     <dd className="font-medium text-slate-900">
                       {paymentLinkDraft.bank.bank_account_name || "—"}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500">Account number</dt>
+                    <dt className="text-xs text-slate-500">Account Number</dt>
                     <dd className="font-medium text-slate-900">
                       {paymentLinkDraft.bank.bank_account_number || "—"}
                     </dd>
@@ -3688,7 +3968,7 @@ export function QiAssignProgrammesPage() {
             </div>
 
             <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <p className="text-xs font-semibold text-slate-500">
                 Participants ({paymentLinkDraft.participantIds.length})
               </p>
               <ul className="mt-2 max-h-28 list-inside list-disc overflow-y-auto text-sm text-slate-700">
@@ -3705,7 +3985,7 @@ export function QiAssignProgrammesPage() {
                 type="button"
                 disabled={paymentLinkBusy}
                 onClick={() => setPaymentLinkDraft(null)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -3745,11 +4025,11 @@ export function QiAssignProgrammesPage() {
               </div>
               <button title="Close" aria-label="Close"
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={Boolean(rowBusyId)}
                 onClick={closeInviteModal}
               >
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -3759,7 +4039,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold text-slate-600">
-                Meeting platform *
+                Meeting Platform *
                 <select
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={inviteForm.platform}
@@ -3778,7 +4058,7 @@ export function QiAssignProgrammesPage() {
                 </select>
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Meeting link *
+                Meeting Link *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   placeholder="https://..."
@@ -3795,7 +4075,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <label className="text-xs font-semibold text-slate-600">
-                Meeting password
+                Meeting Password
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   placeholder="Optional — Zoom / Teams passcode"
@@ -3809,7 +4089,7 @@ export function QiAssignProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Training date *
+                Training Date *
                 <input
                   type="date"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -3823,7 +4103,7 @@ export function QiAssignProgrammesPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Training time *
+                Training Time *
                 <input
                   type="time"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -3840,7 +4120,7 @@ export function QiAssignProgrammesPage() {
 
             <div className="mt-4">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold text-slate-500">
                   Participants ({inviteSelectedIds.length}/
                   {inviteParticipants.length})
                 </p>
@@ -3851,8 +4131,8 @@ export function QiAssignProgrammesPage() {
                 >
                   {inviteParticipants.length > 0 &&
                   inviteSelectedIds.length === inviteParticipants.length
-                    ? "Clear all"
-                    : "Select all"}
+                    ? "Clear All"
+                    : "Select All"}
                 </button>
               </div>
               {inviteLoadingPeople ? (
@@ -3860,7 +4140,7 @@ export function QiAssignProgrammesPage() {
               ) : (
                 <div className="max-h-56 overflow-auto rounded-xl border border-slate-200">
                   <table className="w-full border-collapse text-sm">
-                    <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500">
                       <tr>
                         <th className="w-10 border border-slate-200 px-2 py-2 text-center">
                           <input
@@ -3946,6 +4226,14 @@ export function QiAssignProgrammesPage() {
         </div>
       ) : null}
 
+      {inviteOutcome ? (
+        <InvitationResultsDialog
+          programmeTitle={inviteOutcome.programmeTitle}
+          outcome={inviteOutcome.outcome}
+          onClose={() => setInviteOutcome(null)}
+        />
+      ) : null}
+
       {inviteRow && showInviteDraft
         ? (() => {
             const draft = inviteDraftPreview();
@@ -3972,16 +4260,16 @@ export function QiAssignProgrammesPage() {
                     </div>
                     <button
                       type="button"
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                      className="modal-close"
                       onClick={() => setShowInviteDraft(false)}
                      title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
                   </div>
 
                   <div className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+                      <p className="text-xs font-semibold text-indigo-700">
                         AI Email Draft
                       </p>
                       <div className="flex flex-wrap gap-2">
@@ -3995,7 +4283,7 @@ export function QiAssignProgrammesPage() {
                             }}
                             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                           >
-                            Use default template
+                            Use Default Template
                           </button>
                         ) : null}
                         <button
@@ -4028,12 +4316,12 @@ export function QiAssignProgrammesPage() {
                           <option value="professional">Professional</option>
                           <option value="friendly">Friendly</option>
                           <option value="formal">Formal</option>
-                          <option value="warm">Warm &amp; encouraging</option>
+                          <option value="warm">Warm &amp; Encouraging</option>
                           <option value="concise">Concise</option>
                         </select>
                       </label>
                       <label className="text-xs font-semibold text-slate-600">
-                        Message type
+                        Message Type
                         <select
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                           value={inviteDraftAi.messageType}
@@ -4046,7 +4334,7 @@ export function QiAssignProgrammesPage() {
                         >
                           <option value="invitation">Invitation</option>
                           <option value="reminder">Reminder</option>
-                          <option value="reschedule">Reschedule notice</option>
+                          <option value="reschedule">Reschedule Notice</option>
                           <option value="confirmation">Confirmation</option>
                         </select>
                       </label>
@@ -4085,7 +4373,7 @@ export function QiAssignProgrammesPage() {
                         </select>
                       </label>
                       <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
-                        Extra instructions
+                        Extra Instructions
                         <textarea
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
                           rows={2}
@@ -4115,9 +4403,9 @@ export function QiAssignProgrammesPage() {
                     <button
                       type="button"
                       onClick={() => setShowInviteDraft(false)}
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                      className="modal-close"
                      title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
                   </div>
                 </div>
@@ -4145,11 +4433,11 @@ export function QiAssignProgrammesPage() {
               </div>
               <button title="Close" aria-label="Close"
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={saving}
                 onClick={closeAssignModal}
               >
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4231,7 +4519,7 @@ export function QiAssignProgrammesPage() {
                 {selectedAssignParticipants.length > 0 ? (
                   <div className="mt-2 max-h-28 overflow-auto rounded-lg border border-slate-200">
                     <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+                      <thead className="sticky top-0 bg-slate-50 text-[10px] text-slate-500">
                         <tr>
                           <th className="border border-slate-200 px-2 py-1.5 text-left">
                             Name
@@ -4360,10 +4648,10 @@ export function QiAssignProgrammesPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => setShowParticipantPicker(false)}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4387,8 +4675,8 @@ export function QiAssignProgrammesPage() {
                 filteredAssignCandidates.every((p) =>
                   pickerDraftIds.includes(p.id),
                 )
-                  ? "Clear visible"
-                  : "Select visible"}
+                  ? "Clear Visible"
+                  : "Select Visible"}
               </button>
             </div>
 
@@ -4399,7 +4687,7 @@ export function QiAssignProgrammesPage() {
             ) : (
               <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-10 border border-slate-200 px-2 py-2 text-center">
                         <input
@@ -4466,7 +4754,7 @@ export function QiAssignProgrammesPage() {
               <button
                 type="button"
                 onClick={() => setShowParticipantPicker(false)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-2xl leading-none text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -4492,14 +4780,14 @@ export function QiAssignProgrammesPage() {
           <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-100 text-lg text-rose-600">
-                🗑️
+                <Icon name="trash" />
               </div>
               <div>
                 <h2
                   id="confirm-delete-assigned-title"
                   className="text-lg font-semibold text-slate-900"
                 >
-                  Delete assigned training?
+                  Delete Assigned Training?
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
                   "{confirmDeleteRow.programme_title}" will be permanently
@@ -4537,10 +4825,10 @@ export function QiAssignProgrammesPage() {
           aria-labelledby="trainer-matter-title"
         >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-            <div className="relative bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-5 py-5">
+            <div className="relative border-b border-line px-5 py-5">
               <button
                 type="button"
-                className="absolute right-3 top-3 inline-flex h-9 w-9 items-center justify-center rounded-lg text-2xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white"
+                className="modal-close absolute right-4 top-4"
                 onClick={() => {
                   setMatterProgramme(null);
                   setMatterAssets([]);
@@ -4548,15 +4836,15 @@ export function QiAssignProgrammesPage() {
                 title="Close"
                 aria-label="Close"
               >
-                ×
+                <Icon name="close" />
               </button>
               <h2
                 id="trainer-matter-title"
-                className="pr-10 text-lg font-bold text-white"
+                className="pr-10 text-lg font-bold text-ink"
               >
                 Training Matter
               </h2>
-              <p className="mt-0.5 text-xs font-medium text-indigo-100">
+              <p className="mt-0.5 text-xs font-medium text-ink-2">
                 {matterProgramme.title}
               </p>
             </div>
@@ -4586,7 +4874,7 @@ export function QiAssignProgrammesPage() {
                     if (items.length === 0) return null;
                     return (
                       <div key={group.category}>
-                        <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                        <h3 className="mb-2 text-xs font-bold text-slate-500">
                           {group.label}
                         </h3>
                         <div className="space-y-2">
@@ -4599,7 +4887,7 @@ export function QiAssignProgrammesPage() {
                                 <p className="truncate text-sm font-medium text-slate-900">
                                   {asset.file_name}
                                 </p>
-                                <p className="text-[11px] uppercase tracking-wide text-slate-400">
+                                <p className="text-[11px] text-slate-400">
                                   {asset.source_type}
                                 </p>
                               </div>
@@ -4951,7 +5239,7 @@ export function QiIndividualsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   if (!saving) {
                     setShowAddModal(false);
@@ -4959,7 +5247,7 @@ export function QiIndividualsPage() {
                   }
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -4969,8 +5257,11 @@ export function QiIndividualsPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <p className="text-xs font-semibold text-slate-600">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   Individual Photo
+                  <InfoHint label="About the individual photo">
+                    JPG/PNG up to 5 MB. Shown on the individuals table.
+                  </InfoHint>
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-4">
                   <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-50">
@@ -4993,9 +5284,6 @@ export function QiIndividualsPage() {
                         onPhotoSelected(e.target.files?.[0] ?? null)
                       }
                     />
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      JPG/PNG up to 5 MB. Shown on the individuals table.
-                    </p>
                     {photoPreview ? (
                       <button
                         type="button"
@@ -5005,7 +5293,7 @@ export function QiIndividualsPage() {
                           updateForm("photoUrl", "");
                         }}
                       >
-                        Remove photo
+                        Remove Photo
                       </button>
                     ) : null}
                   </div>
@@ -5206,13 +5494,13 @@ export function QiIndividualsPage() {
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 onClick={() => {
                   setViewLearner(null);
                   setLearnerRequests([]);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -5234,7 +5522,7 @@ export function QiIndividualsPage() {
                             {r.title}
                           </p>
                           {r.status === "pending" ? (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-700">
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               New
                             </span>
                           ) : null}
@@ -5247,9 +5535,9 @@ export function QiIndividualsPage() {
                         <p className="mt-1 text-xs text-slate-500">
                           {r.programme_title ?? "Custom"} · {r.status}
                           {r.preferred_date
-                            ? ` · preferred ${r.preferred_date}`
+                            ? ` · preferred ${formatDate(r.preferred_date)}`
                             : ""}{" "}
-                          · {new Date(r.created_at).toLocaleString("en-IN")}
+                          · {formatDateTime(r.created_at)}
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -5285,7 +5573,7 @@ export function QiIndividualsPage() {
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                     <input
@@ -5429,6 +5717,17 @@ export function QiIndividualsPage() {
                           </span>
                         ) : null}
                       </button>
+                      <button
+                        type="button"
+                        className="ml-2 inline-flex items-center rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={() =>
+                          navigate(
+                            `/dashboard/quality-international/individual-workspace/${p.id}`,
+                          )
+                        }
+                      >
+                        Open Workspace
+                      </button>
                     </td>
                   </tr>
                   );
@@ -5449,6 +5748,8 @@ export function QiCompanySettingsPage() {
     | "ai-skills"
     | "letterhead"
     | "bank"
+    | "invoice"
+    | "reminders"
     | "theme";
 
   const emptySettings = (orgId: string): CompanySettings => ({
@@ -5538,7 +5839,7 @@ export function QiCompanySettingsPage() {
   const aiProviderOptions = [
     { value: "openai", label: "OpenAI" },
     { value: "gemini", label: "Google Gemini" },
-    { value: "anthropic", label: "Anthropic" },
+    { value: "anthropic", label: "Anthropic (Claude)" },
     { value: "azure_openai", label: "Azure OpenAI" },
     { value: "groq", label: "Groq" },
     { value: "mistral", label: "Mistral" },
@@ -5558,10 +5859,9 @@ export function QiCompanySettingsPage() {
       "gemini-1.5-pro",
     ],
     anthropic: [
-      "claude-sonnet-4-5",
-      "claude-3-5-sonnet-latest",
-      "claude-3-5-haiku-latest",
-      "claude-3-opus-latest",
+      "claude-haiku-5-5",
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
     ],
     azure_openai: ["gpt-4o-mini", "gpt-4o", "gpt-4.1"],
     groq: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
@@ -5595,6 +5895,8 @@ export function QiCompanySettingsPage() {
     { id: "ai-skills", label: "AI Skill Setting" },
     { id: "letterhead", label: "Letter Head Setting" },
     { id: "bank", label: "Bank Details" },
+    { id: "invoice", label: "Invoice & GST" },
+    { id: "reminders", label: "Reminders" },
     { id: "theme", label: "Theme Setting" },
   ];
 
@@ -5788,6 +6090,70 @@ export function QiCompanySettingsPage() {
       return;
     }
     setMessage(successMessage);
+    window.dispatchEvent(new Event(THEME_UPDATED_EVENT));
+  }
+
+  /**
+   * Invoice & GST: the supplier identity (legal name, GSTIN, address, state)
+   * is the platform organization record — the same fields as General Setting —
+   * and the tax configuration lives in company settings.
+   */
+  async function saveInvoiceSettings() {
+    if (!org || !settings) return;
+    setMessage(null);
+    setError(null);
+    const gstApplicable = settings.invoice_gst_applicable ?? Boolean(org.gst_number);
+    const rate = settings.invoice_gst_rate_percent ?? 18;
+    const pan = settings.invoice_pan?.trim().toUpperCase() || null;
+    const candidate = {
+      ...settings,
+      invoice_gst_applicable: gstApplicable,
+      invoice_gst_rate_percent: rate,
+      invoice_sac_code: settings.invoice_sac_code?.trim() || DEFAULT_SAC_CODE,
+      invoice_prefix: billingConfigFrom(org, settings).prefix,
+      invoice_pan: pan,
+      invoice_state_code: settings.invoice_state_code?.trim() || null,
+    };
+    const problems = billingConfigProblems(billingConfigFrom(org, candidate));
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      problems.push("GST rate must be between 0 and 100.");
+    }
+    if (pan && !isValidPan(pan)) problems.push("PAN must look like ABCDE1234F.");
+    if (problems.length > 0) {
+      setError(problems.join(" "));
+      return;
+    }
+    setSaving(true);
+    const { error: orgError } = await firebaseClient
+      .from("organizations")
+      .update({
+        name: org.name.trim(),
+        gst_number: org.gst_number?.trim().toUpperCase() || null,
+        address: org.address,
+        city: org.city,
+        pin_code: org.pin_code,
+        state: org.state,
+      })
+      .eq("id", org.id);
+    if (orgError) {
+      setSaving(false);
+      setError(orgError.message);
+      return;
+    }
+    const { error: saveError } = await firebaseClient
+      .from("company_settings")
+      .upsert(
+        { ...candidate, ai_api_key: null, updated_at: new Date().toISOString() },
+        { onConflict: "org_id" },
+      );
+    setSaving(false);
+    if (saveError) {
+      setError(saveError.message);
+      return;
+    }
+    setSettings(candidate);
+    setMessage("Invoice & GST settings saved. They apply to invoices issued from now on.");
+    window.dispatchEvent(new Event("qi-brand-updated"));
   }
 
   async function syncActiveProviderToSettings(row: CompanyAiProvider) {
@@ -6177,7 +6543,7 @@ export function QiCompanySettingsPage() {
     <div>
       <PageHeader title="Company Setting" />
 
-      <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="segmented mb-4">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -6187,11 +6553,7 @@ export function QiCompanySettingsPage() {
               setMessage(null);
               setError(null);
             }}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              activeTab === tab.id
-                ? "bg-indigo-600 text-white"
-                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
+            aria-pressed={activeTab === tab.id}
           >
             {tab.label}
           </button>
@@ -6226,14 +6588,14 @@ export function QiCompanySettingsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 Company Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                PNG or JPG, shown in the QI portal sidebar and top bar.
+                <InfoHint label="About the company logo">
+                  PNG or JPG, shown in the QI portal sidebar and top bar.
+                </InfoHint>
               </p>
               <label className="mt-2 inline-flex cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                {uploadingLogo ? "Uploading…" : "Upload logo"}
+                {uploadingLogo ? "Uploading…" : "Upload Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -6303,7 +6665,7 @@ export function QiCompanySettingsPage() {
               Type of Industry
               <input
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={org.industry ?? ""}
+                value={industryLabel(org.industry, "")}
                 onChange={(e) => setOrg({ ...org, industry: e.target.value })}
               />
             </label>
@@ -6390,7 +6752,7 @@ export function QiCompanySettingsPage() {
             <div className="sm:col-span-2 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -6405,7 +6767,7 @@ export function QiCompanySettingsPage() {
                         />
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
-                        Display name
+                        Display Name
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Provider
@@ -6508,7 +6870,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-slate-50"
                               onClick={() => openEditAiProvider(row)}
                             >
-                              ✏️
+                              <Icon name="pencil" />
                             </button>
                             <button
                               type="button"
@@ -6517,7 +6879,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-rose-50"
                               onClick={() => void deleteAiProvider(row.id)}
                             >
-                              🗑️
+                              <Icon name="trash" />
                             </button>
                           </div>
                         </td>
@@ -6552,21 +6914,21 @@ export function QiCompanySettingsPage() {
                   {editingAiProviderId
                     ? "Edit AI Provider"
                     : "Add AI Provider"}
+                  <span className="ml-2 inline-flex align-middle">
+                    <InfoHint>Save a provider profile to reuse across AI features.</InfoHint>
+                  </span>
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Save a provider profile to reuse across AI features.
-                </p>
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={savingAiProvider}
                 onClick={() => {
                   setShowAiProviderModal(false);
                   setEditingAiProviderId(null);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -6576,7 +6938,7 @@ export function QiCompanySettingsPage() {
 
             <div className="grid gap-3">
               <label className="text-xs font-semibold text-slate-600">
-                Display name *
+                Display Name *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiProviderForm.displayName}
@@ -6643,7 +7005,7 @@ export function QiCompanySettingsPage() {
                           {model}
                         </option>
                       ))}
-                      <option value="__custom__">Custom model…</option>
+                      <option value="__custom__">Custom Model…</option>
                     </select>
                     {!modelChoicesFor(aiProviderForm.provider).includes(
                       aiProviderForm.modelName,
@@ -6722,6 +7084,8 @@ export function QiCompanySettingsPage() {
         </div>
       ) : null}
 
+      {activeTab === "ai" ? <ApiAccessCard /> : null}
+
       {activeTab === "ai-skills" ? (
         <Panel className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-wrap items-center justify-end gap-3 sm:col-span-2">
@@ -6738,7 +7102,7 @@ export function QiCompanySettingsPage() {
             <div className="sm:col-span-2 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
                       <th className="w-12 border border-slate-200 px-3 py-2.5 text-center">
                         <input
@@ -6753,10 +7117,10 @@ export function QiCompanySettingsPage() {
                         />
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-left">
-                        Skill name
+                        Skill Name
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
-                        Skill key
+                        Skill Key
                       </th>
                       <th className="border border-slate-200 px-3 py-2.5 text-center">
                         Description
@@ -6856,7 +7220,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-slate-50"
                               onClick={() => openEditAiSkill(row)}
                             >
-                              ✏️
+                              <Icon name="pencil" />
                             </button>
                             <button
                               type="button"
@@ -6865,7 +7229,7 @@ export function QiCompanySettingsPage() {
                               className="rounded-lg border border-slate-200 px-2 py-1 text-sm hover:bg-rose-50"
                               onClick={() => void deleteAiSkill(row.id)}
                             >
-                              🗑️
+                              <Icon name="trash" />
                             </button>
                           </div>
                         </td>
@@ -6898,21 +7262,21 @@ export function QiCompanySettingsPage() {
                   className="text-lg font-semibold text-slate-900"
                 >
                   {editingAiSkillId ? "Edit AI Skill" : "Add AI Skill"}
+                  <span className="ml-2 inline-flex align-middle">
+                    <InfoHint>Define a reusable custom skill prompt for AI features.</InfoHint>
+                  </span>
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Define a reusable custom skill prompt for AI features.
-                </p>
               </div>
               <button
                 type="button"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                className="modal-close"
                 disabled={savingAiSkill}
                 onClick={() => {
                   setShowAiSkillModal(false);
                   setEditingAiSkillId(null);
                 }}
                title="Close" aria-label="Close">
-                  ×
+                  <Icon name="close" />
                 </button>
             </div>
 
@@ -6922,7 +7286,7 @@ export function QiCompanySettingsPage() {
 
             <div className="grid gap-3">
               <label className="text-xs font-semibold text-slate-600">
-                Skill name *
+                Skill Name *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiSkillForm.skillName}
@@ -6942,7 +7306,7 @@ export function QiCompanySettingsPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Skill key *
+                Skill Key *
                 <input
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={aiSkillForm.skillKey}
@@ -6970,7 +7334,7 @@ export function QiCompanySettingsPage() {
                 />
               </label>
               <label className="text-xs font-semibold text-slate-600">
-                Skill prompt *
+                Skill Prompt *
                 <textarea
                   rows={6}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
@@ -7030,14 +7394,14 @@ export function QiCompanySettingsPage() {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                 Letterhead Logo
-              </p>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Used on certificates, invoices, and official letters.
+                <InfoHint label="About the letterhead logo">
+                  Used on certificates, invoices, and official letters.
+                </InfoHint>
               </p>
               <label className="mt-2 inline-flex cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                {uploadingLetterhead ? "Uploading…" : "Upload letterhead logo"}
+                {uploadingLetterhead ? "Uploading…" : "Upload Letterhead Logo"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -7139,10 +7503,15 @@ export function QiCompanySettingsPage() {
                 })
               }
             />
-            Show GST number on letterhead
+            Show GST Number on Letterhead
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Letterhead Primary Color
+            <span className="inline-flex items-center gap-1.5">
+              Letterhead Primary Color
+              <InfoHint label="About the letterhead primary color">
+                Header band and headings on certificates.
+              </InfoHint>
+            </span>
             <div className="mt-1 flex items-center gap-2">
               <input
                 type="color"
@@ -7166,12 +7535,14 @@ export function QiCompanySettingsPage() {
                 }
               />
             </div>
-            <span className="mt-1 block font-normal text-slate-500">
-              Header band and headings on certificates.
-            </span>
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Letterhead Accent Color
+            <span className="inline-flex items-center gap-1.5">
+              Letterhead Accent Color
+              <InfoHint label="About the letterhead accent color">
+                Borders, rules, and seal highlights on certificates.
+              </InfoHint>
+            </span>
             <div className="mt-1 flex items-center gap-2">
               <input
                 type="color"
@@ -7195,9 +7566,6 @@ export function QiCompanySettingsPage() {
                 }
               />
             </div>
-            <span className="mt-1 block font-normal text-slate-500">
-              Borders, rules, and seal highlights on certificates.
-            </span>
           </label>
           <button
             type="button"
@@ -7287,96 +7655,325 @@ export function QiCompanySettingsPage() {
         </Panel>
       ) : null}
 
+      {activeTab === "invoice" && org ? (
+        (() => {
+          const cfg = billingConfigFrom(org, settings);
+          const sample = formatInvoiceNumber(
+            settings.invoice_prefix || DEFAULT_INVOICE_PREFIX,
+            financialYearOf(new Date()),
+            1,
+          );
+          const field =
+            "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal";
+          return (
+            <Panel className="grid gap-3 sm:grid-cols-2">
+              <label className="flex items-start gap-2 text-sm font-semibold text-slate-800 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  checked={cfg.gstApplicable}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      invoice_gst_applicable: e.target.checked,
+                    })
+                  }
+                />
+                <span className="inline-flex items-center gap-1.5 text-ink">
+                  GST is applicable (we are GST-registered)
+                  <InfoHint label="About GST on invoices">
+                    On: invoices are titled “Tax Invoice” and GST is added on top
+                    of the training charges. Off: a plain “Invoice” with no tax
+                    lines, and the payer pays exactly the charges. Charges
+                    entered by staff are always tax-exclusive; each tax is
+                    rounded to the nearest paisa. Issued invoices keep the
+                    details they were issued with — changes here apply to new
+                    invoices only.
+                  </InfoHint>
+                </span>
+              </label>
+
+              <label className="text-xs font-semibold text-slate-700">
+                Legal Name (as on GST Registration)
+                <input
+                  className={field}
+                  value={org.name}
+                  onChange={(e) => setOrg({ ...org, name: e.target.value })}
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                GSTIN
+                <input
+                  className={`${field} `}
+                  value={org.gst_number ?? ""}
+                  maxLength={15}
+                  placeholder="e.g. 07ABCDE1234F1Z5"
+                  onChange={(e) =>
+                    setOrg({ ...org, gst_number: e.target.value.toUpperCase() })
+                  }
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                PAN
+                <input
+                  className={`${field} `}
+                  value={settings.invoice_pan ?? ""}
+                  maxLength={10}
+                  placeholder="e.g. ABCDE1234F"
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      invoice_pan: e.target.value.toUpperCase(),
+                    })
+                  }
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                State
+                <select
+                  className={field}
+                  value={cfg.supplier.state_code ?? ""}
+                  onChange={(e) => {
+                    const picked = GST_STATES.find((st) => st.code === e.target.value);
+                    setOrg({ ...org, state: picked?.name ?? null });
+                    setSettings({
+                      ...settings,
+                      invoice_state_code: picked?.code ?? null,
+                    });
+                  }}
+                >
+                  <option value="">Select State…</option>
+                  {GST_STATES.map((st) => (
+                    <option key={st.code} value={st.code}>
+                      {st.code} — {st.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="mt-1 block font-normal text-slate-500">
+                  GST state code: {cfg.supplier.state_code ?? "not set"}
+                </span>
+              </label>
+              <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
+                Registered Address
+                <textarea
+                  className={field}
+                  rows={2}
+                  value={org.address ?? ""}
+                  onChange={(e) => setOrg({ ...org, address: e.target.value })}
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                City
+                <input
+                  className={field}
+                  value={org.city ?? ""}
+                  onChange={(e) => setOrg({ ...org, city: e.target.value })}
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                PIN Code
+                <input
+                  className={field}
+                  value={org.pin_code ?? ""}
+                  onChange={(e) => setOrg({ ...org, pin_code: e.target.value })}
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  SAC Code
+                  <InfoHint label="About the SAC code">
+                    Default 999293 (commercial training and coaching). Confirm
+                    the correct SAC with your accountant.
+                  </InfoHint>
+                </span>
+                <input
+                  className={field}
+                  value={settings.invoice_sac_code ?? DEFAULT_SAC_CODE}
+                  maxLength={8}
+                  disabled={!cfg.gstApplicable}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      invoice_sac_code: e.target.value.replace(/[^0-9]/g, ""),
+                    })
+                  }
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  Default GST Rate (%)
+                  <InfoHint label="How the rate is split">
+                    Split as CGST + SGST (half each) for a buyer in{" "}
+                    {cfg.supplier.state || "your state"}, IGST otherwise.
+                  </InfoHint>
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  className={field}
+                  disabled={!cfg.gstApplicable}
+                  value={settings.invoice_gst_rate_percent ?? 18}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      invoice_gst_rate_percent:
+                        e.target.value === "" ? null : Number(e.target.value),
+                    })
+                  }
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  Invoice Number Prefix
+                  <InfoHint label="About invoice numbering">
+                    Numbers restart at 0001 every 1 April (Indian financial
+                    year) and are never reused, even when an invoice is voided.
+                  </InfoHint>
+                </span>
+                <input
+                  className={`${field} `}
+                  value={settings.invoice_prefix ?? DEFAULT_INVOICE_PREFIX}
+                  maxLength={INVOICE_PREFIX_MAX_LENGTH}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      invoice_prefix: e.target.value
+                        .toUpperCase()
+                        .replace(/[^A-Z0-9-]/g, ""),
+                    })
+                  }
+                />
+                <span className="mt-1 block font-normal text-slate-500">
+                  Next format: <span className="font-mono">{sample}</span>
+                </span>
+              </label>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveInvoiceSettings()}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 sm:w-fit"
+              >
+                {saving ? "Saving…" : "Save Invoice & GST Settings"}
+              </button>
+            </Panel>
+          );
+        })()
+      ) : null}
+
+      {activeTab === "reminders" ? (
+        <Panel className="max-w-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Automatic Reminders
+              <InfoHint label="About automatic reminders">
+                Sent every day at 9 AM, in the portal and by email once email
+                sending is set up. Training: 3 days and 1 day before. Payment: 3,
+                7 and 14 days after the payment link. Test: 2, 5 and 10 days
+                after the question paper. They stop once the payment proof or the
+                test is submitted.
+              </InfoHint>
+            </span>
+            <div className="segmented" role="group" aria-label="Automatic reminders">
+              {[true, false].map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  aria-pressed={(settings.reminders_enabled === true) === on}
+                  onClick={() =>
+                    setSettings({ ...settings, reminders_enabled: on })
+                  }
+                >
+                  {on ? "On" : "Off"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              void saveSettings(
+                settings.reminders_enabled
+                  ? "Automatic reminders are on."
+                  : "Automatic reminders are off.",
+              )
+            }
+            className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {saving ? "Saving…" : "Save Reminder Setting"}
+          </button>
+        </Panel>
+      ) : null}
+
       {activeTab === "theme" ? (
-        <Panel className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-semibold text-slate-700">
-            Primary Color
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                type="color"
-                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
-                value={settings.theme_primary_color || "#4f46e5"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_primary_color: e.target.value,
-                  })
-                }
-              />
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={settings.theme_primary_color ?? ""}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_primary_color: e.target.value,
-                  })
-                }
-              />
+        <Panel className="max-w-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Appearance
+              <InfoHint label="About appearance">
+                Applies to every signed-in page. Auto follows each person's own
+                device setting.
+              </InfoHint>
+            </span>
+            <div className="segmented" role="group" aria-label="Appearance">
+              {THEME_MODES.map((mode) => (
+                <button
+                  key={mode.value}
+                  type="button"
+                  aria-pressed={resolveMode(settings.theme_mode) === mode.value}
+                  onClick={() =>
+                    setSettings({ ...settings, theme_mode: mode.value })
+                  }
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Accent Color
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                type="color"
-                className="h-10 w-12 cursor-pointer rounded border border-slate-300 bg-white p-1"
-                value={settings.theme_accent_color || "#0f172a"}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_accent_color: e.target.value,
-                  })
-                }
-              />
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                value={settings.theme_accent_color ?? ""}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    theme_accent_color: e.target.value,
-                  })
-                }
-              />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <span className="flex items-center gap-2 text-sm font-medium text-ink">
+              Accent Color
+              <InfoHint label="About accent color">
+                Used for buttons, links and the selected menu item.
+              </InfoHint>
+            </span>
+            <div className="flex gap-3" role="group" aria-label="Accent color">
+              {ACCENT_COLORS.map((color) => {
+                const selected =
+                  resolveAccent(settings.theme_primary_color).value ===
+                  color.value;
+                return (
+                  <button
+                    key={color.value}
+                    type="button"
+                    title={color.name}
+                    aria-label={color.name}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        theme_primary_color: color.value,
+                      })
+                    }
+                    className="h-7 w-7 rounded-full"
+                    style={{
+                      backgroundColor: color.value,
+                      boxShadow: selected
+                        ? `0 0 0 2px var(--app-card), 0 0 0 4px ${color.value}`
+                        : undefined,
+                    }}
+                  />
+                );
+              })}
             </div>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Theme Mode
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-              value={settings.theme_mode || "light"}
-              onChange={(e) =>
-                setSettings({ ...settings, theme_mode: e.target.value })
-              }
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </label>
-          <label className="text-xs font-semibold text-slate-700">
-            Sidebar Style
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-              value={settings.theme_sidebar_style || "dark"}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  theme_sidebar_style: e.target.value,
-                })
-              }
-            >
-              <option value="dark">Dark</option>
-              <option value="light">Light</option>
-              <option value="brand">Brand colored</option>
-            </select>
-          </label>
+          </div>
           <button
             type="button"
             disabled={saving}
             onClick={() => void saveSettings("Theme settings saved.")}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 sm:w-fit"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
             {saving ? "Saving…" : "Save Theme Setting"}
           </button>

@@ -79,7 +79,10 @@ rules_version = '2';
 // Document ID: assetId (UUID)
 // Fields:
 //   - id (immutable), programme_id, category, source_type, file_name, file_url,
-//     storage_path, file_size, mime_type, uploaded_by, content_json, created_at (immutable), updated_at
+//     storage_path, file_size, mime_type, uploaded_by, content_json,
+//     shared_with_learners (absent = not shared; only matter_files and presentation),
+//     created_at (immutable), updated_at
+//   - Staff only. Learners get shared items through the studyMaterial function.
 //
 // Collection: training_sessions
 // Document ID: sessionId (UUID)
@@ -128,25 +131,55 @@ rules_version = '2';
 //     effectiveness_rating, effectiveness_notes, effectiveness_summary,
 //     effectiveness_rated_at, created_at (immutable), updated_at
 //
+// Collection: training_attendance
+// Document ID: <training_request_id>_<attendance_date>_<user_id>
+// Fields:
+//   - id, training_request_id, user_id, attendance_date (YYYY-MM-DD), created_at (all immutable),
+//     status ('present'|'partial'|'absent'), remark, learner_name,
+//     marked_by (== the writer), marked_by_name, marked_at, updated_at
+//
 // Collection: certificates
 // Document ID: certId (UUID)
 // Fields:
 //   - id (immutable), user_id (immutable), programme_id, session_id, title,
 //     issued_at, storage_path, created_at (immutable), updated_at
 //
+// Collection: certificate_verifications (public by id, see its rule)
+// Document ID: certId of the certificate it describes
+// Fields:
+//   - id, trainee_name, organization_name, programme_title, training_code,
+//     training_date, passed, first_issued_at, issued_at
+//
 // Collection: invoices
 // Document ID: invoiceId (UUID)
 // Fields:
-//   - id (immutable), org_id, invoice_number, amount_cents (>= 0), currency, status,
-//     issued_at, due_at, notes, training_request_id, user_id, created_at (immutable), updated_at
+//   - id (immutable), org_id, invoice_number (immutable), amount_cents (>= 0, grand total),
+//     currency, status, issued_at, due_at, notes, training_request_id, user_id,
+//     created_at (immutable), updated_at
+//   - GST snapshot written at issue (all immutable afterwards): invoice_kind, financial_year,
+//     sequence_number, payer_key, payment_ids, supplier (map), buyer (map), buyer_kind,
+//     place_of_supply, place_of_supply_assumed, line_items (list), gst_applicable,
+//     gst_rate_bps, tax_type, taxable_cents, cgst_cents, sgst_cents, igst_cents,
+//     tax_total_cents, amount_in_words
+//   - payment_reference, payment_method, paid_on, voided_at, voided_by, void_reason
+//   Document ID is a UUID for manual invoices and <trainingRequestId>_<payerKey>[_rN]
+//   for training invoices (one per training per payer).
+//
+// Collection: counters
+// Document ID: invoice_<financial year>, e.g. invoice_2026-27
+// Fields: id, financial_year, last_number (only ever +1), updated_at. QI staff only.
 //
 // Collection: training_participant_payments
 // Document ID: paymentId (UUID)
 // Fields:
 //   - id (immutable), training_request_id (immutable), user_id (immutable), org_id (optional),
 //     amount_cents (>= 0), currency, payment_status, payment_link, payment_link_sent_at,
-//     notes, payment_proof_url, utr_number, payment_reference, submitted_at,
+//     notes, payment_reference (UTR), payment_method, paid_on, proof_storage_path,
+//     proof_submitted_at, proof_submitted_by, verified_at, verified_by, rejection_reason,
 //     created_at (immutable), updated_at
+//     (payment_proof_url, utr_number, submitted_at: legacy, staff-only)
+//   - payment_status: pending -> link_sent -> submitted (by the payer) -> paid (staff only);
+//     a rejected proof returns to link_sent with rejection_reason; waived is staff only.
 //
 // Collection: app_notifications
 // Document ID: notifId (UUID)
@@ -158,7 +191,8 @@ rules_version = '2';
 // Document ID: org_id
 // Fields:
 //   - org_id (immutable), ai_enabled, ai_provider, ai_model, ai_api_key (MUST be null/empty),
-//     ai_system_prompt, letterhead_*, bank_*, theme_*, meeting_*, created_at (immutable), updated_at
+//     ai_system_prompt, letterhead_*, bank_*, theme_*, meeting_*,
+//     reminders_enabled (reminders are sent only when true), created_at (immutable), updated_at
 //
 // Collection: company_ai_providers
 // Document ID: docId (UUID) — super_admin only (contains API keys)
@@ -171,6 +205,17 @@ rules_version = '2';
 // Fields:
 //   - id (immutable), org_id (immutable), skill_name, skill_key, description,
 //     skill_prompt, is_active, created_at (immutable), updated_at
+//
+// Collection: reminder_log (server only: no rule, so the default deny applies)
+// Document ID: the reminder's key; its existence stops the same reminder going twice
+// Fields: id, user_id, kind, training_request_id, email, created_at
+//
+// Collection: enquiries
+// Document ID: enquiryId (UUID)
+// Fields:
+//   - id, name, organization, phone, email, service, standard, delivery_mode,
+//     message, created_at (all immutable; written only by the submitEnquiry function),
+//     status ('new'|'contacted'|'closed'), handled_by, updated_at
 //
 // ===============================================================
 
@@ -199,6 +244,14 @@ service cloud.firestore {
         : '';
     }
 
+    // Self-signup is only honoured for a verified email address, so nobody
+    // can claim an organization or invite by registering someone else's email.
+    function isEmailVerified() {
+      return isAuthenticated()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
     function myProfilePath() {
       return /databases/$(database)/documents/profiles/$(request.auth.uid);
     }
@@ -224,6 +277,12 @@ service cloud.firestore {
     function isQiStaff() {
       return isActiveApproved()
         && myProfile().role in ['super_admin', 'trainer', 'employee'];
+    }
+
+    // QI staff who run the office: everyone in isQiStaff() except trainers.
+    function isQiOffice() {
+      return isActiveApproved()
+        && myProfile().role in ['super_admin', 'employee'];
     }
 
     function isOrgAdmin() {
@@ -268,16 +327,37 @@ service cloud.firestore {
         );
     }
 
+    // An unaccepted invite that an org admin created for the caller's own
+    // (verified) email, in the organization the caller is trying to join.
+    function isMyPendingInvite(inviteId, orgId) {
+      return isEmailVerified()
+        && inviteId is string
+        && inviteId.size() > 0
+        && orgId is string
+        && exists(/databases/$(database)/documents/org_invites/$(inviteId))
+        && get(/databases/$(database)/documents/org_invites/$(inviteId)).data.email == myEmailLower()
+        && get(/databases/$(database)/documents/org_invites/$(inviteId)).data.org_id == orgId
+        && isAbsentOrNull(get(/databases/$(database)/documents/org_invites/$(inviteId)).data, 'accepted_at');
+    }
+
+    // Reads the organization once: repeated get() calls pushed the profile
+    // create rule past Firestore's 1000-expression limit.
     function isMyNewTenantOrg(orgId) {
-      return isAuthenticated()
+      return isEmailVerified()
         && orgId is string
         && orgId.size() > 0
-        && myEmailLower().size() > 0
         && exists(/databases/$(database)/documents/organizations/$(orgId))
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.type == 'tenant'
-        && ('contact_email' in get(/databases/$(database)/documents/organizations/$(orgId)).data)
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email is string
-        && get(/databases/$(database)/documents/organizations/$(orgId)).data.contact_email.lower() == myEmailLower();
+        && isTenantOrgForEmail(
+             get(/databases/$(database)/documents/organizations/$(orgId)).data,
+             request.auth.token.email.lower()
+           );
+    }
+
+    function isTenantOrgForEmail(org, email) {
+      return email.size() > 0
+        && org.type == 'tenant'
+        && org.get('contact_email', null) is string
+        && org.contact_email.lower() == email;
     }
 
     // ===============================================================
@@ -288,8 +368,11 @@ service cloud.firestore {
       return data.keys().hasAll(fields);
     }
 
+    // Set difference instead of list.hasOnly(): comparing every key with every
+    // allowed name counted towards Firestore's 1000-expression limit and broke
+    // writes to documents with many fields (profiles, company settings).
     function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
+      return data.keys().toSet().difference(fields.toSet()).size() == 0;
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -312,32 +395,42 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    // The optional-field helpers read each field once (data.get): documents
+    // with many fields otherwise exceed Firestore's 1000-expression limit.
     function isOptionalString(data, field, maxLen) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is string && data[field].size() <= maxLen);
+      return isStringOrNull(data.get(field, null), maxLen);
+    }
+
+    function isStringOrNull(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
     }
 
     function isOptionalNumber(data, field, minVal, maxVal) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+      return isNumberOrNull(data.get(field, null), minVal, maxVal);
+    }
+
+    function isNumberOrNull(val, minVal, maxVal) {
+      return val == null || (val is number && val >= minVal && val <= maxVal);
     }
 
     function isOptionalBool(data, field) {
-      return !(field in data) || data[field] == null || data[field] is bool;
+      return data.get(field, null) == null || data.get(field, null) is bool;
     }
 
     function isOptionalList(data, field, maxLen) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is list && data[field].size() <= maxLen);
+      return isListOrNull(data.get(field, null), maxLen);
+    }
+
+    function isListOrNull(val, maxLen) {
+      return val == null || (val is list && val.size() <= maxLen);
     }
 
     function isOptionalMap(data, field, maxKeys) {
-      return !(field in data)
-        || data[field] == null
-        || (data[field] is map && data[field].keys().size() <= maxKeys);
+      return isMapOrNull(data.get(field, null), maxKeys);
+    }
+
+    function isMapOrNull(val, maxKeys) {
+      return val == null || (val is map && val.keys().size() <= maxKeys);
     }
 
     function isValidDateOrTimestamp(val) {
@@ -346,9 +439,8 @@ service cloud.firestore {
     }
 
     function isOptionalDateOrTimestamp(data, field) {
-      return !(field in data)
-        || data[field] == null
-        || isValidDateOrTimestamp(data[field]);
+      return data.get(field, null) == null
+        || isValidDateOrTimestamp(data.get(field, null));
     }
 
     function isNotExpiredInvite(expiresAt) {
@@ -413,10 +505,11 @@ service cloud.firestore {
           'designation', 'mobile', 'city', 'country', 'address', 'state', 'pin_code',
           'occupation', 'qualification', 'photo_url', 'education', 'experience',
           'skills', 'date_of_birth', 'industry', 'employee_count', 'email',
-          'employee_code', 'department', 'created_at', 'updated_at'
+          'employee_code', 'department', 'invite_id', 'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'full_name', 'role', 'approval_status', 'is_active', 'created_at'])
         && data.id == uid
+        && isOptionalString(data, 'invite_id', 128)
         && isBoundedString(data.full_name, 255)
         && data.role in ['super_admin', 'trainer', 'employee', 'org_admin', 'org_employee', 'individual']
         && data.approval_status in ['pending', 'approved', 'rejected']
@@ -549,7 +642,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, [
           'id', 'programme_id', 'category', 'source_type', 'file_name',
           'file_url', 'storage_path', 'file_size', 'mime_type', 'uploaded_by',
-          'content_json', 'created_at', 'updated_at'
+          'content_json', 'shared_with_learners', 'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'programme_id', 'category', 'source_type', 'file_name', 'created_at'])
         && data.id == assetId
@@ -562,6 +655,10 @@ service cloud.firestore {
         && isOptionalNumber(data, 'file_size', 0, 500000000)
         && isOptionalString(data, 'mime_type', 255)
         && isOptionalString(data, 'uploaded_by', 128)
+        && isOptionalBool(data, 'shared_with_learners')
+        // Question papers and answer sheets can never be shared with learners.
+        && (data.get('shared_with_learners', false) != true
+          || data.category in ['matter_files', 'presentation'])
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
@@ -725,6 +822,44 @@ service cloud.firestore {
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
 
+    function isValidTrainingAttendance(data, attendanceId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'training_request_id', 'user_id', 'attendance_date', 'status',
+          'remark', 'learner_name', 'marked_by', 'marked_by_name', 'marked_at',
+          'created_at', 'updated_at'
+        ])
+        && hasRequiredFields(data, [
+          'id', 'training_request_id', 'user_id', 'attendance_date', 'status',
+          'learner_name', 'marked_by', 'marked_by_name', 'marked_at', 'created_at'
+        ])
+        && isNonEmptyString(data.training_request_id, 128)
+        && isNonEmptyString(data.user_id, 128)
+        && data.attendance_date is string
+        && data.attendance_date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.id == attendanceId
+        && data.id == data.training_request_id + '_' + data.attendance_date + '_' + data.user_id
+        && data.status in ['present', 'partial', 'absent']
+        && isOptionalString(data, 'remark', 500)
+        && isNonEmptyString(data.learner_name, 255)
+        && isOwner(data.marked_by)
+        && isNonEmptyString(data.marked_by_name, 255)
+        && isValidDateOrTimestamp(data.marked_at)
+        && isValidDateOrTimestamp(data.created_at)
+        && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    // Trainers mark only the trainings assigned to them; other QI staff any.
+    function canMarkAttendance(requestId) {
+      return isQiStaff() && (
+        myProfile().role != 'trainer'
+        || get(/databases/$(database)/documents/training_requests/$(requestId)).data.get('trainer_id', null) == request.auth.uid
+      );
+    }
+
+    function isOnTraining(requestId, userId) {
+      return userId in get(/databases/$(database)/documents/training_requests/$(requestId)).data.get('employee_ids', []);
+    }
+
     function isValidCertificate(data, certId) {
       return hasOnlyAllowedFields(data, [
           'id', 'user_id', 'programme_id', 'session_id', 'title',
@@ -742,26 +877,138 @@ service cloud.firestore {
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
 
+    // Public: nothing beyond what is printed on the certificate may be added.
+    function isValidCertificateVerification(data, certId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'trainee_name', 'organization_name', 'programme_title',
+          'training_code', 'training_date', 'passed', 'first_issued_at', 'issued_at'
+        ])
+        && data.id == certId
+        && isNonEmptyString(data.trainee_name, 255)
+        && isOptionalString(data, 'organization_name', 255)
+        && isNonEmptyString(data.programme_title, 255)
+        && isOptionalString(data, 'training_code', 128)
+        && isOptionalDateOrTimestamp(data, 'training_date')
+        && isOptionalBool(data, 'passed')
+        && isValidDateOrTimestamp(data.first_issued_at)
+        && isValidDateOrTimestamp(data.issued_at);
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return isIntOrNull(data.get(field, null), minVal, maxVal);
+    }
+
+    function isIntOrNull(val, minVal, maxVal) {
+      return val == null || (val is int && val >= minVal && val <= maxVal);
+    }
+
+    // Supplier / buyer block snapshotted on an invoice.
+    function isOptionalInvoiceParty(data, field) {
+      return isInvoicePartyOrNull(data.get(field, null));
+    }
+
+    // Name, GSTIN and state code are what the tax invoice depends on; the rest
+    // of the block is limited by its key list (checking every field exceeds
+    // Firestore's 1000-expression limit on invoice create).
+    function isInvoicePartyOrNull(party) {
+      return party == null
+        || (
+          party is map
+          && hasOnlyAllowedFields(party, ['name', 'address', 'gstin', 'pan', 'state', 'state_code', 'email'])
+          && isNonEmptyString(party.get('name', null), 255)
+          && isStringOrNull(party.get('gstin', null), 15)
+          && isStringOrNull(party.get('state_code', null), 2)
+        );
+    }
+
+    // Tax arithmetic that must hold on any invoice carrying a GST snapshot:
+    // total = taxable + tax, tax = CGST + SGST + IGST, CGST == SGST, and
+    // CGST/SGST never appear together with IGST.
+    function hasConsistentInvoiceTotals(data) {
+      return !('taxable_cents' in data)
+        || data.taxable_cents == null
+        || (
+          data.taxable_cents is int && data.taxable_cents >= 0
+          && data.cgst_cents is int && data.cgst_cents >= 0
+          && data.sgst_cents is int && data.sgst_cents == data.cgst_cents
+          && data.igst_cents is int && data.igst_cents >= 0
+          && (data.igst_cents == 0 || data.cgst_cents == 0)
+          && data.tax_total_cents == data.cgst_cents + data.sgst_cents + data.igst_cents
+          && data.amount_cents == data.taxable_cents + data.tax_total_cents
+          && (data.gst_applicable == true || data.tax_total_cents == 0)
+        );
+    }
+
     function isValidInvoice(data, invoiceId) {
       return hasOnlyAllowedFields(data, [
           'id', 'org_id', 'invoice_number', 'amount_cents', 'currency', 'status',
           'issued_at', 'due_at', 'notes', 'training_request_id', 'user_id',
-          'created_at', 'updated_at'
+          'created_at', 'updated_at',
+          'invoice_kind', 'financial_year', 'sequence_number', 'payer_key', 'payment_ids',
+          'supplier', 'buyer', 'buyer_kind', 'place_of_supply', 'place_of_supply_assumed',
+          'line_items', 'gst_applicable', 'gst_rate_bps', 'tax_type',
+          'taxable_cents', 'cgst_cents', 'sgst_cents', 'igst_cents', 'tax_total_cents',
+          'amount_in_words', 'payment_reference', 'payment_method', 'paid_on',
+          'voided_at', 'voided_by', 'void_reason'
         ])
         && hasRequiredFields(data, ['id', 'invoice_number', 'amount_cents', 'currency', 'status', 'created_at'])
         && data.id == invoiceId
-        && isOptionalString(data, 'org_id', 128)
         && isNonEmptyString(data.invoice_number, 128)
-        && data.amount_cents is number && data.amount_cents >= 0 && data.amount_cents <= 10000000000
+        && data.amount_cents is number && data.amount_cents >= 0 && data.amount_cents <= 20000000000
         && isNonEmptyString(data.currency, 16)
         && data.status in ['draft', 'sent', 'paid', 'void']
-        && isOptionalDateOrTimestamp(data, 'issued_at')
-        && isOptionalDateOrTimestamp(data, 'due_at')
-        && isOptionalString(data, 'notes', 5000)
-        && isOptionalString(data, 'training_request_id', 128)
-        && isOptionalString(data, 'user_id', 128)
+        // Free-text and id fields (notes, ids, place of supply, words, void
+        // details) are limited by the key list only: invoices are written by QI
+        // staff, and checking every field exceeds the 1000-expression limit.
         && isValidDateOrTimestamp(data.created_at)
+        && (isAbsentOrNull(data, 'invoice_kind') || data.invoice_kind in ['tax_invoice', 'invoice'])
+        && isOptionalString(data, 'financial_year', 7)
+        && isOptionalInt(data, 'sequence_number', 1, 9999999)
+        && isOptionalList(data, 'payment_ids', 500)
+        && isOptionalInvoiceParty(data, 'supplier')
+        && isOptionalInvoiceParty(data, 'buyer')
+        && (isAbsentOrNull(data, 'buyer_kind') || data.buyer_kind in ['organization', 'individual'])
+        && isOptionalList(data, 'line_items', 50)
+        && isOptionalBool(data, 'gst_applicable')
+        && isOptionalInt(data, 'gst_rate_bps', 0, 10000)
+        && (isAbsentOrNull(data, 'tax_type') || data.tax_type in ['intra', 'inter', 'none'])
+        && hasConsistentInvoiceTotals(data)
+        && isOptionalString(data, 'payment_reference', 64)
+        && (isAbsentOrNull(data, 'payment_method') || isValidPaymentMethod(data.payment_method));
+    }
+
+    // A numbered invoice must be created together with its counter step, in the
+    // same transaction: the counter document for its financial year has to hold
+    // exactly this sequence number after the write. This is what stops two
+    // invoices sharing a number or a number being skipped/reused by the client.
+    function invoiceMatchesCounter(data) {
+      return !('sequence_number' in data)
+        || data.sequence_number == null
+        || (
+          data.financial_year is string
+          && getAfter(/databases/$(database)/documents/counters/$('invoice_' + data.financial_year)).data.last_number == data.sequence_number
+          && (
+            !exists(/databases/$(database)/documents/counters/$('invoice_' + data.financial_year))
+              ? data.sequence_number == 1
+              : get(/databases/$(database)/documents/counters/$('invoice_' + data.financial_year)).data.last_number == data.sequence_number - 1
+          )
+        );
+    }
+
+    function isValidInvoiceCounter(data, counterId) {
+      return hasOnlyAllowedFields(data, ['id', 'financial_year', 'last_number', 'updated_at'])
+        && hasRequiredFields(data, ['id', 'financial_year', 'last_number'])
+        && data.id == counterId
+        && data.financial_year is string
+        && data.financial_year.matches('^[0-9]{4}-[0-9]{2}$')
+        && counterId == 'invoice_' + data.financial_year
+        && data.last_number is int
+        && data.last_number >= 1
         && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    function isValidPaymentMethod(val) {
+      return val in ['upi', 'neft', 'imps', 'rtgs', 'cheque', 'cash', 'other'];
     }
 
     function isValidParticipantPayment(data, paymentId) {
@@ -769,6 +1016,8 @@ service cloud.firestore {
           'id', 'training_request_id', 'user_id', 'org_id', 'amount_cents', 'currency',
           'payment_status', 'payment_link', 'payment_link_sent_at', 'notes',
           'payment_proof_url', 'utr_number', 'payment_reference', 'submitted_at',
+          'payment_method', 'paid_on', 'proof_storage_path', 'proof_submitted_at',
+          'proof_submitted_by', 'verified_at', 'verified_by', 'rejection_reason',
           'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'training_request_id', 'user_id', 'amount_cents', 'currency', 'payment_status', 'created_at'])
@@ -786,8 +1035,39 @@ service cloud.firestore {
         && isOptionalString(data, 'utr_number', 128)
         && isOptionalString(data, 'payment_reference', 255)
         && isOptionalDateOrTimestamp(data, 'submitted_at')
+        && (isAbsentOrNull(data, 'payment_method') || isValidPaymentMethod(data.payment_method))
+        && isOptionalString(data, 'paid_on', 10)
+        && isOptionalString(data, 'proof_storage_path', 512)
+        && isOptionalDateOrTimestamp(data, 'proof_submitted_at')
+        && isOptionalString(data, 'proof_submitted_by', 128)
+        && isOptionalDateOrTimestamp(data, 'verified_at')
+        && isOptionalString(data, 'verified_by', 128)
+        && isOptionalString(data, 'rejection_reason', 500)
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
+    }
+
+    // What a payer (the learner for their own row, an org admin for their
+    // organization's rows) may write: proof of payment, and nothing else.
+    // They can never set paid/waived, verified_*, rejection_reason or the amount.
+    function isPayerProofSubmission() {
+      return resource.data.payment_status in ['pending', 'link_sent']
+        && resource.data.amount_cents > 0
+        && request.resource.data.payment_status == 'submitted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'payment_status', 'payment_reference', 'payment_method', 'paid_on',
+          'proof_storage_path', 'proof_submitted_at', 'proof_submitted_by', 'updated_at'
+        ])
+        && isNonEmptyString(request.resource.data.payment_reference, 64)
+        && isValidPaymentMethod(request.resource.data.payment_method)
+        && request.resource.data.paid_on is string
+        && request.resource.data.paid_on.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.proof_submitted_by == request.auth.uid
+        && isValidDateOrTimestamp(request.resource.data.proof_submitted_at)
+        && (
+          isAbsentOrNull(request.resource.data, 'proof_storage_path')
+          || request.resource.data.proof_storage_path.matches('^payment-proofs/' + request.auth.uid + '/[^/]+$')
+        );
     }
 
     function isValidAppNotification(data, notifId) {
@@ -816,49 +1096,34 @@ service cloud.firestore {
           'letterhead_show_gst', 'letterhead_primary_color', 'letterhead_accent_color',
           'letterhead_signatory_name', 'letterhead_signatory_designation',
           'bank_name', 'bank_account_name', 'bank_account_number', 'bank_ifsc',
-          'bank_branch', 'bank_upi_id', 'theme_primary_color', 'theme_accent_color',
+          'bank_branch', 'bank_upi_id',
+          'invoice_gst_applicable', 'invoice_gst_rate_percent', 'invoice_sac_code',
+          'invoice_prefix', 'invoice_pan', 'invoice_state_code',
+          'theme_primary_color', 'theme_accent_color',
           'theme_mode', 'theme_sidebar_style', 'meeting_prefer_free_external',
           'meeting_default_platform', 'meeting_mute_on_entry', 'meeting_waiting_room',
           'meeting_allow_screen_share', 'meeting_allow_chat',
           'meeting_recording_enabled', 'meeting_ai_summary_enabled',
+          'reminders_enabled',
           'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['org_id', 'created_at'])
         && data.org_id == settingId
         // Prevent storing secrets in signed-in-readable company_settings; keys live in company_ai_providers
         && isBlankOrAbsent(data, 'ai_api_key')
-        && isOptionalBool(data, 'ai_enabled')
-        && isOptionalString(data, 'ai_provider', 64)
-        && isOptionalString(data, 'ai_model', 128)
-        && isOptionalString(data, 'ai_system_prompt', 50000)
-        && isOptionalString(data, 'letterhead_company_name', 255)
-        && isOptionalString(data, 'letterhead_tagline', 500)
-        && isOptionalString(data, 'letterhead_header', 2000)
-        && isOptionalString(data, 'letterhead_footer', 2000)
-        && isOptionalString(data, 'letterhead_logo_url', 2048)
-        && isOptionalBool(data, 'letterhead_show_gst')
-        && isOptionalString(data, 'letterhead_primary_color', 32)
-        && isOptionalString(data, 'letterhead_accent_color', 32)
-        && isOptionalString(data, 'letterhead_signatory_name', 255)
-        && isOptionalString(data, 'letterhead_signatory_designation', 255)
-        && isOptionalString(data, 'bank_name', 255)
-        && isOptionalString(data, 'bank_account_name', 255)
+        // Only the fields printed on invoices and payment pages are checked one
+        // by one: checking all ~40 exceeds Firestore's 1000-expression limit.
+        // Letterhead, theme and meeting fields are limited by the key list above
+        // and are written by QI staff only.
+        && isOptionalBool(data, 'invoice_gst_applicable')
+        && isOptionalNumber(data, 'invoice_gst_rate_percent', 0, 100)
+        && isOptionalString(data, 'invoice_sac_code', 8)
+        && isOptionalString(data, 'invoice_prefix', 12)
+        && isOptionalString(data, 'invoice_pan', 10)
+        && isOptionalString(data, 'invoice_state_code', 2)
         && isOptionalString(data, 'bank_account_number', 64)
         && isOptionalString(data, 'bank_ifsc', 32)
-        && isOptionalString(data, 'bank_branch', 255)
         && isOptionalString(data, 'bank_upi_id', 128)
-        && isOptionalString(data, 'theme_primary_color', 32)
-        && isOptionalString(data, 'theme_accent_color', 32)
-        && isOptionalString(data, 'theme_mode', 32)
-        && isOptionalString(data, 'theme_sidebar_style', 32)
-        && isOptionalBool(data, 'meeting_prefer_free_external')
-        && isOptionalString(data, 'meeting_default_platform', 64)
-        && isOptionalBool(data, 'meeting_mute_on_entry')
-        && isOptionalBool(data, 'meeting_waiting_room')
-        && isOptionalBool(data, 'meeting_allow_screen_share')
-        && isOptionalBool(data, 'meeting_allow_chat')
-        && isOptionalBool(data, 'meeting_recording_enabled')
-        && isOptionalBool(data, 'meeting_ai_summary_enabled')
         && isValidDateOrTimestamp(data.created_at)
         && isOptionalDateOrTimestamp(data, 'updated_at');
     }
@@ -926,7 +1191,7 @@ service cloud.firestore {
         isSuperAdmin()
         || (isQiStaff() && request.resource.data.type == 'tenant')
         || (
-          isSignedIn()
+          isEmailVerified()
           && !hasProfile()
           && request.resource.data.type == 'tenant'
           && request.resource.data.status == 'active'
@@ -948,6 +1213,24 @@ service cloud.firestore {
           )
         );
       allow delete: if isSuperAdmin();
+    }
+
+    // Signup details parked until the email is verified (doc ID == Auth UID).
+    // Only the owner can touch their own document; it holds no privileges.
+    match /pending_signups/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && !hasProfile()
+        && request.resource.data.keys().size() <= 24
+        && request.resource.data.keys().hasOnly([
+          'portal', 'full_name', 'designation', 'mobile', 'city', 'country',
+          'organization_name', 'industry', 'employee_count', 'occupation',
+          'qualification', 'date_of_birth', 'invite_token', 'gst_number',
+          'address', 'pin_code', 'state', 'employee_code', 'department',
+          'created_at'
+        ])
+        && request.resource.data.portal is string
+        && request.resource.data.created_at is string;
     }
 
     // Profiles (doc ID == Firebase Auth UID)
@@ -980,6 +1263,7 @@ service cloud.firestore {
         // Self-provisioning: NEVER allow self-assigning super_admin or trainer
         || (
           isOwner(uid)
+          && isEmailVerified()
           && request.resource.data.is_active == true
           && (
             (request.resource.data.role == 'individual' && request.resource.data.approval_status == 'approved')
@@ -989,7 +1273,14 @@ service cloud.firestore {
               && ('org_id' in request.resource.data)
               && isMyNewTenantOrg(request.resource.data.org_id)
             )
-            || (request.resource.data.role == 'org_employee' && request.resource.data.approval_status == 'approved')
+            // Joining an organization needs an invite from that organization.
+            || (
+              request.resource.data.role == 'org_employee'
+              && request.resource.data.approval_status == 'approved'
+              && ('org_id' in request.resource.data)
+              && ('invite_id' in request.resource.data)
+              && isMyPendingInvite(request.resource.data.invite_id, request.resource.data.org_id)
+            )
             || (request.resource.data.role == 'employee' && request.resource.data.approval_status == 'pending')
           )
         )
@@ -1190,9 +1481,9 @@ service cloud.firestore {
       allow delete: if isQiStaff();
     }
 
-    // Training sessions (unauthenticated reads limited to scheduled/in_progress for upcoming list)
+    // Training sessions: signed-in users only (they carry meeting links).
     match /training_sessions/{sessionId} {
-      allow read: if isSignedIn() || resource.data.status in ['scheduled', 'in_progress'];
+      allow read: if isSignedIn();
       allow create: if isQiStaff() && isValidTrainingSession(request.resource.data, sessionId);
       allow update: if isQiStaff()
         && isValidTrainingSession(request.resource.data, sessionId)
@@ -1215,19 +1506,16 @@ service cloud.firestore {
       allow delete: if isQiStaff();
     }
 
-    // Training requests (public read strictly limited to trainer-assigned scheduled/approved/in_progress items)
+    // Training requests: no public read. They hold participant ids, the
+    // organization and free-text messages; the website's upcoming list comes
+    // from the listUpcomingTrainings Cloud Function, which returns safe fields only.
     match /training_requests/{requestId} {
-      allow read: if (
-          ('trainer_id' in resource.data)
-          && resource.data.trainer_id != null
-          && resource.data.status in ['scheduled', 'approved', 'in_progress']
-        )
-        || (isSignedIn() && (
+      allow read: if (isSignedIn() && (
           isQiStaff()
           || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
           || (('requested_by' in resource.data) && isOwner(resource.data.requested_by))
           || (('trainer_id' in resource.data) && isOwner(resource.data.trainer_id))
-          || (('employee_ids' in resource.data) && resource.data.employee_ids is list && request.auth.uid in resource.data.employee_ids)
+          || request.auth.uid in resource.data.employee_ids
         ));
       allow create: if isValidTrainingRequest(request.resource.data, requestId) && (
         isQiStaff()
@@ -1276,7 +1564,7 @@ service cloud.firestore {
       );
       allow create: if isValidEnrollment(request.resource.data, enrollmentId) && (
         isQiStaff()
-        || (isOwner(request.resource.data.user_id) && request.resource.data.status == 'enrolled')
+        || (isActiveApproved() && isOwner(request.resource.data.user_id) && request.resource.data.status == 'enrolled')
         || (isMyOrgUser(request.resource.data.user_id) && request.resource.data.status == 'enrolled')
       );
       allow update: if isValidEnrollment(request.resource.data, enrollmentId)
@@ -1304,8 +1592,15 @@ service cloud.firestore {
         || isOwner(resource.data.user_id)
         || isMyOrgUser(resource.data.user_id)
       );
+      // A learner may record an attempt but never its result: score and
+      // passed are written by QI staff only.
       allow create: if isValidAssessmentAttempt(request.resource.data, attemptId) && (
-        isOwner(request.resource.data.user_id)
+        (
+          isActiveApproved()
+          && isOwner(request.resource.data.user_id)
+          && !('score' in request.resource.data)
+          && !('passed' in request.resource.data)
+        )
         || isQiStaff()
       );
       allow update: if isQiStaff()
@@ -1342,6 +1637,56 @@ service cloud.firestore {
       allow delete: if isQiStaff();
     }
 
+    // Training attendance: the audit record of who was there each day.
+    match /training_attendance/{attendanceId} {
+      allow read: if isQiStaff();
+      allow create: if isValidTrainingAttendance(request.resource.data, attendanceId)
+        && canMarkAttendance(request.resource.data.training_request_id)
+        && isOnTraining(request.resource.data.training_request_id, request.resource.data.user_id);
+      allow update: if isValidTrainingAttendance(request.resource.data, attendanceId)
+        && areImmutableFieldsUnchanged([
+          'id', 'training_request_id', 'user_id', 'attendance_date', 'created_at'
+        ])
+        && canMarkAttendance(resource.data.training_request_id);
+      allow delete: if canMarkAttendance(resource.data.training_request_id);
+    }
+
+    // Certificates generated but not yet released: QI staff only. A
+    // certificate moves to /certificates once the trainee's payment is in.
+    match /certificate_holds/{certId} {
+      allow read, delete: if isQiStaff();
+      allow create: if isQiStaff() && isValidCertificate(request.resource.data, certId);
+      allow update: if isQiStaff()
+        && isValidCertificate(request.resource.data, certId)
+        && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at']);
+    }
+
+    // Answer keys for trainee evaluations: QI staff only. Kept apart from
+    // trainee_evaluations so a trainee can never read the correct options.
+    match /trainee_evaluation_keys/{evalId} {
+      allow read, delete: if isQiStaff();
+      allow create, update: if isQiStaff()
+        && request.resource.data.keys().hasOnly([
+          'id', 'training_request_id', 'answer_keys', 'created_at', 'updated_at'
+        ])
+        && request.resource.data.id == evalId
+        && isNonEmptyString(request.resource.data.training_request_id, 128)
+        && request.resource.data.answer_keys is map
+        && request.resource.data.answer_keys.size() <= 200;
+    }
+
+    // What the public check page (certificate QR code) shows. Readable without
+    // sign-in, but only one at a time by the certificate's random id (no list)
+    // and only while that certificate is released: a certificate on hold,
+    // deleted or unknown gives the same "denied".
+    match /certificate_verifications/{certId} {
+      allow get: if exists(/databases/$(database)/documents/certificates/$(certId));
+      allow list: if false;
+      allow create, update: if isQiStaff()
+        && isValidCertificateVerification(request.resource.data, certId);
+      allow delete: if isQiStaff();
+    }
+
     // Certificates (tenant-isolated reads; QI staff writes only)
     match /certificates/{certId} {
       allow read: if isSignedIn() && (
@@ -1356,21 +1701,57 @@ service cloud.firestore {
       allow delete: if isQiStaff();
     }
 
-    // Invoices (tenant-isolated reads; strictly QI staff writes only)
+    // Invoices (tenant-isolated reads; strictly QI staff writes only).
+    // A payer reads only their own: an individual by user_id, an org admin by
+    // org_id — list queries must filter on that field first.
     match /invoices/{invoiceId} {
       allow read: if isSignedIn() && (
         isQiStaff()
         || (('user_id' in resource.data) && isOwner(resource.data.user_id))
         || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
       );
-      allow create: if isQiStaff() && isValidInvoice(request.resource.data, invoiceId);
+      allow create: if isQiStaff()
+        && isValidInvoice(request.resource.data, invoiceId)
+        && invoiceMatchesCounter(request.resource.data);
+      // An issued invoice is a record: its number, parties, lines and amounts
+      // never change. Only status, payment reference, notes and void details do,
+      // and a void invoice stays void.
       allow update: if isQiStaff()
         && isValidInvoice(request.resource.data, invoiceId)
-        && areImmutableFieldsUnchanged(['id', 'created_at']);
-      allow delete: if isQiStaff();
+        && areImmutableFieldsUnchanged(['id', 'created_at', 'invoice_number'])
+        && resource.data.status != 'void'
+        && (
+          !('sequence_number' in resource.data)
+          || resource.data.sequence_number == null
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'notes', 'due_at', 'payment_reference', 'payment_method', 'paid_on',
+            'voided_at', 'voided_by', 'void_reason', 'updated_at'
+          ])
+        );
+      // Numbered invoices are never deleted (void them); legacy ones may be.
+      allow delete: if isQiStaff()
+        && (!('sequence_number' in resource.data) || resource.data.sequence_number == null);
     }
 
-    // Training participant payments (tenant-isolated; only QI staff can mark 'paid' or 'waived')
+    // Invoice number counters: one per financial year, QI staff only, and the
+    // number only ever moves forward by exactly one.
+    match /counters/{counterId} {
+      allow read: if isQiStaff();
+      allow create: if isQiStaff()
+        && isValidInvoiceCounter(request.resource.data, counterId)
+        && request.resource.data.last_number == 1;
+      allow update: if isQiStaff()
+        && isValidInvoiceCounter(request.resource.data, counterId)
+        && areImmutableFieldsUnchanged(['id', 'financial_year'])
+        && request.resource.data.last_number == resource.data.last_number + 1;
+      allow delete: if false;
+    }
+
+    // Training participant payments (tenant-isolated). Only QI staff can mark
+    // 'paid' or 'waived', verify, reject or change the amount; the payer can
+    // only submit proof (see isPayerProofSubmission). Individual learners
+    // (org_id 'independent-org') pay for themselves; an organization's
+    // employees cannot, their org admin pays.
     match /training_participant_payments/{paymentId} {
       allow read: if isSignedIn() && (
         isQiStaff()
@@ -1383,23 +1764,21 @@ service cloud.firestore {
         && (
           isQiStaff()
           || (
-            (isOwner(resource.data.user_id) || isMyOrgPayment(resource.data))
-            && resource.data.payment_status in ['pending', 'link_sent', 'submitted']
-            && request.resource.data.payment_status in ['pending', 'link_sent', 'submitted']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'payment_status', 'notes', 'payment_proof_url', 'utr_number',
-              'payment_reference', 'submitted_at', 'updated_at'
-            ])
+            // Org employees never pay their own rows: their org admin does.
+            ((isOwner(resource.data.user_id) && hasProfile() && myProfile().role == 'individual') || isMyOrgPayment(resource.data))
+            && isPayerProofSubmission()
           )
         );
       allow delete: if isQiStaff();
     }
 
     // App notifications (no arbitrary cross-user spoofing; recipients can only update read_at)
+    // Everyone sees their own notifications. Trainers may send them (question
+    // papers, certificates) but not read other people's: some hold amounts.
     match /app_notifications/{notifId} {
       allow read: if isSignedIn() && (
         isOwner(resource.data.user_id)
-        || isQiStaff()
+        || isQiOffice()
       );
       allow create: if isValidAppNotification(request.resource.data, notifId) && (
         isQiStaff()
@@ -1409,13 +1788,28 @@ service cloud.firestore {
       allow update: if isValidAppNotification(request.resource.data, notifId)
         && areImmutableFieldsUnchanged(['id', 'user_id', 'created_at'])
         && (
-          isQiStaff()
+          isQiOffice()
           || (
             isOwner(resource.data.user_id)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at', 'updated_at'])
           )
         );
-      allow delete: if isOwner(resource.data.user_id) || isQiStaff();
+      allow delete: if isOwner(resource.data.user_id) || isQiOffice();
+    }
+
+    // Website enquiries hold visitors' contact details: only super admins and
+    // QI employees read them (not trainers). The submitEnquiry Cloud Function
+    // creates them; the app may only record how one was handled.
+    match /enquiries/{enquiryId} {
+      allow read: if isQiOffice();
+      allow create: if false;
+      allow update: if isQiOffice()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'handled_by', 'updated_at'])
+        && request.resource.data.status in ['new', 'contacted', 'closed']
+        && request.resource.data.handled_by == request.auth.uid
+        && isValidDateOrTimestamp(request.resource.data.updated_at);
+      allow delete: if isSuperAdmin();
     }
 
     // Company settings (readable by authenticated users for bank details & letterhead; ai_api_key forbidden here)

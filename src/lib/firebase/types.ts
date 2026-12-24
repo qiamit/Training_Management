@@ -89,6 +89,8 @@ export type Profile = {
   department: string | null;
   created_at: string;
   updated_at: string;
+  /** Set on self-signed-up organization employees: the invite they accepted. */
+  invite_id?: string | null;
 };
 
 export type LearnerEducation = {
@@ -158,6 +160,8 @@ export type ProgrammeTrainingAsset = {
   mime_type: string | null;
   uploaded_by: string | null;
   content_json?: unknown | null;
+  /** Absent on older files, which means not shared. */
+  shared_with_learners?: boolean | null;
   created_at: string;
 };
 
@@ -275,6 +279,38 @@ export type Certificate = {
   created_at: string;
 };
 
+/** Party block snapshotted onto an invoice (supplier or buyer). */
+export type InvoiceParty = {
+  name: string;
+  address: string | null;
+  gstin: string | null;
+  pan: string | null;
+  state: string | null;
+  /** Two-digit GST state code, e.g. "07" for Delhi. */
+  state_code: string | null;
+  email: string | null;
+};
+
+export type InvoiceLineItem = {
+  description: string;
+  /** Service Accounting Code. Null on a non-GST invoice. */
+  sac: string | null;
+  quantity: number;
+  /** Rate per unit in paise, tax-exclusive. */
+  rate_cents: number;
+  /** quantity x rate_cents, in paise. */
+  taxable_cents: number;
+};
+
+export type InvoiceKind = "tax_invoice" | "invoice";
+export type InvoiceTaxType = "intra" | "inter" | "none";
+
+/**
+ * `amount_cents` is always the grand total payable (taxable value + GST).
+ * Every field after `created_at` is a snapshot written when the invoice is
+ * issued; invoices created before GST support have none of them and render as
+ * a plain legacy invoice.
+ */
 export type Invoice = {
   id: string;
   org_id: string | null;
@@ -288,14 +324,60 @@ export type Invoice = {
   training_request_id: string | null;
   user_id: string | null;
   created_at: string;
+  updated_at?: string | null;
+  invoice_kind?: InvoiceKind | null;
+  /** Indian financial year, e.g. "2026-27". */
+  financial_year?: string | null;
+  /** Running number within the financial year. Never reused. */
+  sequence_number?: number | null;
+  /** "org-<orgId>" or "user-<userId>": who is billed for the training. */
+  payer_key?: string | null;
+  payment_ids?: string[] | null;
+  supplier?: InvoiceParty | null;
+  buyer?: InvoiceParty | null;
+  buyer_kind?: "organization" | "individual" | null;
+  place_of_supply?: string | null;
+  /** True when the buyer's state was unknown and intra-state was assumed. */
+  place_of_supply_assumed?: boolean | null;
+  line_items?: InvoiceLineItem[] | null;
+  gst_applicable?: boolean | null;
+  /** GST rate in basis points (18% = 1800). */
+  gst_rate_bps?: number | null;
+  tax_type?: InvoiceTaxType | null;
+  taxable_cents?: number | null;
+  cgst_cents?: number | null;
+  sgst_cents?: number | null;
+  igst_cents?: number | null;
+  tax_total_cents?: number | null;
+  amount_in_words?: string | null;
+  payment_reference?: string | null;
+  payment_method?: PaymentMethod | null;
+  paid_on?: string | null;
+  voided_at?: string | null;
+  voided_by?: string | null;
+  void_reason?: string | null;
 };
 
 export type TrainingParticipantPaymentStatus =
   | "pending"
   | "link_sent"
+  | "submitted"
   | "paid"
   | "waived";
 
+export type PaymentMethod =
+  | "upi"
+  | "neft"
+  | "imps"
+  | "rtgs"
+  | "cheque"
+  | "cash"
+  | "other";
+
+/**
+ * `amount_cents` is the tax-exclusive training charge (taxable value). GST, when
+ * the provider is registered, is added on top on the payer's page and invoice.
+ */
 export type TrainingParticipantPayment = {
   id: string;
   training_request_id: string;
@@ -308,6 +390,19 @@ export type TrainingParticipantPayment = {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  /** UTR / transaction id supplied by the payer. */
+  payment_reference?: string | null;
+  payment_method?: PaymentMethod | null;
+  /** Date the payer made the payment (YYYY-MM-DD). */
+  paid_on?: string | null;
+  /** Storage path of the uploaded screenshot / PDF, if any. */
+  proof_storage_path?: string | null;
+  proof_submitted_at?: string | null;
+  proof_submitted_by?: string | null;
+  verified_at?: string | null;
+  verified_by?: string | null;
+  /** Set by staff when a proof is rejected; status returns to link_sent. */
+  rejection_reason?: string | null;
 };
 
 export type OrgInvite = {
@@ -358,6 +453,30 @@ export type TrainingRequest = {
   updated_at: string;
 };
 
+export type AttendanceStatus = "present" | "partial" | "absent";
+
+/**
+ * One learner on one training day. The id is
+ * `<training_request_id>_<attendance_date>_<user_id>`, so a day can never hold
+ * two marks for the same learner.
+ */
+export type TrainingAttendance = {
+  id: string;
+  training_request_id: string;
+  user_id: string;
+  /** Calendar day of the training, YYYY-MM-DD. */
+  attendance_date: string;
+  status: AttendanceStatus;
+  remark: string | null;
+  /** Name when marked, so the record stays readable if the profile goes. */
+  learner_name: string;
+  marked_by: string;
+  marked_by_name: string;
+  marked_at: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type CompanySettings = {
   org_id: string;
   ai_enabled: boolean;
@@ -381,6 +500,17 @@ export type CompanySettings = {
   bank_ifsc: string | null;
   bank_branch: string | null;
   bank_upi_id: string | null;
+  /** False when the provider is not GST-registered: invoices carry no tax. */
+  invoice_gst_applicable?: boolean | null;
+  /** Default GST rate in percent (e.g. 18). */
+  invoice_gst_rate_percent?: number | null;
+  invoice_sac_code?: string | null;
+  invoice_prefix?: string | null;
+  invoice_pan?: string | null;
+  /** Two-digit GST state code of the provider; derived from state when blank. */
+  invoice_state_code?: string | null;
+  /** Automatic reminders are sent only when true. */
+  reminders_enabled?: boolean | null;
   theme_primary_color: string | null;
   theme_accent_color: string | null;
   theme_mode: string;
@@ -421,12 +551,33 @@ export type CompanyAiSkill = {
   updated_at: string;
 };
 
+export type EnquiryStatus = "new" | "contacted" | "closed";
+
+/** An enquiry sent from the website's Contact page. */
+export type Enquiry = {
+  id: string;
+  name: string;
+  organization: string | null;
+  phone: string;
+  email: string;
+  service: string | null;
+  standard: string | null;
+  delivery_mode: string | null;
+  message: string | null;
+  status: EnquiryStatus;
+  handled_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AppNotification = {
   id: string;
   user_id: string;
   title: string;
   body: string;
   kind: string;
+  /** Page to open (/dashboard/...) or an outside address such as a meeting. */
+  link?: string | null;
   metadata: Record<string, unknown>;
   read_at: string | null;
   created_at: string;
