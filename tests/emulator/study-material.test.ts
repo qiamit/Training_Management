@@ -133,7 +133,7 @@ describe("opening study material", () => {
     expect(res.status).toBe(200);
     const { url } = (await res.json()) as { url: string };
     const link = new URL(url);
-    expect(link.pathname).toBe("/training-management-8b88e-mumbai/training-assets/iso/guide.pdf");
+    expect(link.pathname).toBe("/training-management-8b88e.firebasestorage.app/training-assets/iso/guide.pdf");
     expect(Number(link.searchParams.get("X-Goog-Expires"))).toBeLessThanOrEqual(300);
     expect(link.searchParams.get("response-content-disposition")).toBe("attachment");
     expect(await (await fetch(url)).text()).toBe("the guide file");

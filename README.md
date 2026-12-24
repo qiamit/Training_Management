@@ -20,7 +20,7 @@ Vite + React + TypeScript + Tailwind SPA backed by **Firebase** (Authentication,
 
 - **Project ID:** `training-management-8b88e`
 - **Auth Domain:** `training-management-8b88e.firebaseapp.com`
-- **Storage Bucket:** `training-management-8b88e-mumbai` (see [File storage](#file-storage))
+- **Storage Bucket:** `training-management-8b88e.firebasestorage.app` (see [File storage](#file-storage))
 
 ## Local setup
 
@@ -82,25 +82,23 @@ change them together. A database's location can never be changed.
 
 ## File storage
 
-Uploaded files are in the bucket `training-management-8b88e-mumbai`, next to the
-database. The project's default bucket (`…firebasestorage.app`) is in the US and
-is not used. The bucket is named in `functions/src/region.ts`,
-`VITE_FIREBASE_STORAGE_BUCKET` (`.env`, default in `src/lib/firebase/config.ts`)
-and `.firebaserc`, which decides where `storage.rules` is deployed.
+Uploaded files are in the project's default bucket,
+`training-management-8b88e.firebasestorage.app`. It is in the US, because Google
+gives free storage only in `us-central1`, `us-east1` and `us-west1`: 5 GB, and
+100 GB of downloads a month. A bucket in Mumbai is paid from the first file. The
+bucket is named in `functions/src/region.ts`, `VITE_FIREBASE_STORAGE_BUCKET`
+(`.env`, default in `src/lib/firebase/config.ts`) and `.firebaserc`, which
+decides where `storage.rules` is deployed.
 
 Set up once per project, **before** the first deploy that uses the bucket:
 
 ```bash
 PROJECT=training-management-8b88e
-BUCKET=$PROJECT-mumbai
+BUCKET=$PROJECT.firebasestorage.app
 ACCOUNT=1039820052211-compute@developer.gserviceaccount.com   # runs the functions
 
-# 1. The bucket, and Firebase's access to it
-gcloud storage buckets create gs://$BUCKET --project=$PROJECT --location=asia-south1 \
-  --uniform-bucket-level-access --public-access-prevention
-curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-  -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" -d '{}' \
-  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/${BUCKET}:addFirebase"
+# 1. It must print one of the three free regions
+gcloud storage buckets describe gs://$BUCKET --format="value(location)"
 
 # 2. Let the website read files with fetch (certificates, slides, study material)
 gcloud storage buckets update gs://$BUCKET --cors-file=storage.cors.json
@@ -186,6 +184,54 @@ curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   "https://identitytoolkit.googleapis.com/v1/projects/$PROJECT/accounts:update" \
   -d '{ "localId": "USER_ID", "mfa": {} }'
 ```
+
+## Staying free
+
+The app needs the Blaze plan, because Cloud Functions and Storage do not run
+without it. Blaze has these free amounts and bills only what is above them:
+
+| Part | Free | Above it |
+| --- | --- | --- |
+| Sign-in | 50,000 people a month | not expected |
+| Database | 50,000 reads, 20,000 writes a day, 1 GB | $0.03 for 100,000 reads |
+| Website | 360 MB a day, about 1,000 first visits | $0.15 for 1 GB |
+| Functions | 2 million calls, 180,000 CPU seconds a month | capped, see below |
+| Files | 5 GB, 100 GB of downloads a month (US bucket only) | about $0.02 for 1 GB kept, $0.12 downloaded |
+| Function images | 0.5 GB | $0.10 for 1 GB a month |
+| Secret Manager | 6 active versions | $0.06 each a month |
+
+Database backups have no free amount: $0.03 for 1 GB a month, which is nothing
+that shows on a bill while the database is small. AI is billed by the AI
+provider, not by Google Cloud.
+
+Set up once per project:
+
+```bash
+PROJECT=training-management-8b88e
+
+# 1. Must print True: only one database of a project has the free amounts
+gcloud firestore databases describe --database="(default)" --project=$PROJECT --format="value(freeTier)"
+# 2. Must print POINT_IN_TIME_RECOVERY_DISABLED: it has no free amount
+gcloud firestore databases describe --database="(default)" --project=$PROJECT \
+  --format="value(pointInTimeRecoveryEnablement)"
+# 3. Delete old function images after a day, also where the functions were before
+for REGION in asia-south1 us-central1; do
+  firebase functions:artifacts:setpolicy --project $PROJECT --location $REGION --days 1 --force
+done
+# 4. At most 6 active secret versions in the whole project
+for SECRET in $(gcloud secrets list --project=$PROJECT --format="value(name)"); do
+  gcloud secrets versions list $SECRET --project=$PROJECT --filter="state=ENABLED" --format="value(name)" |
+    sed "s|^|$SECRET |"
+done
+```
+
+5. Firebase Console, Settings, Usage and Billing, Details & Settings,
+   **Service-level spend caps**: a monthly cap for Cloud Functions. When it is
+   reached, the functions stop until the next month; the website, sign-in and
+   database go on. It counts the price before Google's discounts, so it can stop
+   the functions while they are still free: raise it when the 80% email comes.
+   There is no such cap for the database, files and website: the budget emails
+   are the warning there.
 
 ## Email and WhatsApp invitations
 
