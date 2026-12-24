@@ -797,7 +797,7 @@ service cloud.firestore {
           'id', 'org_id', 'programme_id', 'training_code', 'title', 'message',
           'preferred_date', 'status', 'requested_by', 'employee_ids', 'trainer_id',
           'training_date', 'session_id', 'invitation_sent_at', 'hidden_from_qi',
-          'created_at', 'updated_at'
+          'payer_org_ids', 'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'training_code', 'title', 'status', 'created_at'])
         && data.id == requestId
@@ -810,6 +810,7 @@ service cloud.firestore {
         && data.status in ['draft', 'pending', 'approved', 'hold', 'scheduled', 'in_progress', 'completed', 'cancelled', 'rejected']
         && isOptionalString(data, 'requested_by', 128)
         && isOptionalList(data, 'employee_ids', 500)
+        && isOptionalList(data, 'payer_org_ids', 100)
         && isOptionalString(data, 'trainer_id', 128)
         && isOptionalString(data, 'training_date', 64)
         && isOptionalString(data, 'session_id', 128)
@@ -1597,6 +1598,8 @@ service cloud.firestore {
       allow read: if (isActiveApproved() && (
           isQiStaff()
           || (isOrgAdmin() && ('org_id' in resource.data) && resource.data.org_id == myOrgId())
+          // An organization QI staff bill for its own people on a mixed training.
+          || (isOrgAdmin() && myOrgId() in resource.data.get('payer_org_ids', []))
           || (('requested_by' in resource.data) && isOwner(resource.data.requested_by))
           || (('trainer_id' in resource.data) && isOwner(resource.data.trainer_id))
           || request.auth.uid in resource.data.employee_ids
@@ -1615,6 +1618,7 @@ service cloud.firestore {
           && request.resource.data.status == 'pending'
           && isAbsentOrNull(request.resource.data, 'trainer_id')
           && isAbsentOrNull(request.resource.data, 'session_id')
+          && isAbsentOrNull(request.resource.data, 'payer_org_ids')
         )
       );
       allow update: if isValidTrainingRequest(request.resource.data, requestId)
@@ -1630,7 +1634,7 @@ service cloud.firestore {
             && areImmutableFieldsUnchanged([
               'id', 'org_id', 'requested_by', 'training_code', 'status',
               'trainer_id', 'session_id', 'training_date', 'invitation_sent_at',
-              'hidden_from_qi', 'created_at'
+              'hidden_from_qi', 'payer_org_ids', 'created_at'
             ])
           )
         );

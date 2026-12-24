@@ -32,7 +32,11 @@ import {
   rejectPayerGroup,
   verifyPayerGroup,
 } from "@/features/payments/payment-actions";
-import { payerGroupUserIds, paymentMethodLabel } from "@/features/payments/payer-group";
+import {
+  isIndividualPayer,
+  payerGroupUserIds,
+  paymentMethodLabel,
+} from "@/features/payments/payer-group";
 import { RejectProofDialog } from "@/features/payments/PaymentProofQueue";
 import { TaxSummary } from "@/features/invoices/TaxSummary";
 import { UpiQr } from "@/features/payments/UpiQr";
@@ -2573,6 +2577,32 @@ export function QiAssignProgrammesPage() {
     });
   }
 
+  /** The organization that pays for this participant, or null when they do. */
+  function payerOrgId(userId: string): string | null {
+    const person = participantProfiles.find((p) => p.id === userId);
+    if (!person?.org_id) return null;
+    const orgType = orgs.find((o) => o.id === person.org_id)?.type;
+    return isIndividualPayer(person, orgType) ? null : person.org_id;
+  }
+
+  /**
+   * On a mixed training, which belongs to no organization, names the paying
+   * organization so its admin can open the training and pay its share.
+   */
+  async function shareTrainingWithPayer(userId: string) {
+    const orgId = payerOrgId(userId);
+    if (!viewingParticipants || !orgId || viewingParticipants.org_id === orgId) return;
+    const current = viewingParticipants.payer_org_ids ?? [];
+    if (current.includes(orgId)) return;
+    const next = [...current, orgId];
+    const { error: shareErr } = await firebaseClient
+      .from("training_requests")
+      .update({ payer_org_ids: next, updated_at: new Date().toISOString() })
+      .eq("id", viewingParticipants.id);
+    if (shareErr) throw new Error(shareErr.message);
+    setViewingParticipants((row) => (row ? { ...row, payer_org_ids: next } : row));
+  }
+
   async function upsertParticipantPayment(
     userId: string,
     amountCents: number,
@@ -2584,6 +2614,7 @@ export function QiAssignProgrammesPage() {
     if (existing) {
       const patch: Partial<TrainingParticipantPayment> = {
         amount_cents: amountCents,
+        org_id: payerOrgId(userId),
         updated_at: now,
       };
       if (status) patch.payment_status = status;
@@ -2601,6 +2632,7 @@ export function QiAssignProgrammesPage() {
       .insert({
         training_request_id: viewingParticipants.id,
         user_id: userId,
+        org_id: payerOrgId(userId),
         amount_cents: amountCents,
         currency: "INR",
         payment_status: status ?? "pending",
@@ -2633,6 +2665,7 @@ export function QiAssignProgrammesPage() {
       const amountCents = parseChargeRupees(rawValue);
       const displayValue = String(amountCents / 100);
       const targetIds = sameOrgParticipantIds(userId);
+      await shareTrainingWithPayer(userId);
 
       // Auto-fill same amount for all employees of this organization
       applyChargesToSameOrg(userId, displayValue);
@@ -2714,6 +2747,7 @@ export function QiAssignProgrammesPage() {
         }
       }
 
+      await shareTrainingWithPayer(userId);
       // Marking paid goes through verifyPayerGroup below, so here the rows are
       // only created / given their charges; other statuses are written directly.
       for (const id of targetIds) {
@@ -2811,8 +2845,7 @@ export function QiAssignProgrammesPage() {
     }
 
     // Individuals pay themselves; organization staff are billed via Org Admin
-    const isIndividual =
-      person.role === "individual" || !person.org_id;
+    const isIndividual = payerOrgId(userId) === null;
 
     const mateIds = isIndividual
       ? [userId]
@@ -2912,6 +2945,7 @@ export function QiAssignProgrammesPage() {
       const amountCents = paymentLinkDraft.perPersonCents;
       const paymentsSnapshot = { ...participantPayments };
       const paymentUpdates: Record<string, TrainingParticipantPayment> = {};
+      await shareTrainingWithPayer(paymentLinkDraft.sourceUserId);
 
       for (const id of paymentLinkDraft.participantIds) {
         const existing = paymentsSnapshot[id];
@@ -2920,6 +2954,7 @@ export function QiAssignProgrammesPage() {
             .from("training_participant_payments")
             .update({
               amount_cents: amountCents,
+              org_id: paymentLinkDraft.orgId,
               payment_status: "link_sent",
               payment_link: paymentLink,
               payment_link_sent_at: now,
@@ -2937,6 +2972,7 @@ export function QiAssignProgrammesPage() {
             .insert({
               training_request_id: viewingParticipants.id,
               user_id: id,
+              org_id: paymentLinkDraft.orgId,
               amount_cents: amountCents,
               currency: "INR",
               payment_status: "link_sent",

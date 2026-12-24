@@ -12,6 +12,7 @@ import {
 } from "@/features/workspace/WorkspacePreview";
 import { ActionNotice } from "@/components/action-notice";
 import { AiMarksBar, AiMarksNote } from "@/features/evaluations/AiMarksBar";
+import { overallAttendance } from "@/features/evaluations/training-records";
 import { useAiMarks } from "@/features/evaluations/use-ai-marks";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
@@ -54,6 +55,7 @@ import {
 import { firebaseClient, firestore, inChunks } from "@/lib/firebase/client";
 import { usePagedRows, type PagedSource } from "@/lib/firebase/paging";
 import type {
+  AttendanceStatus,
   Certificate,
   CompanySettings,
   Organization,
@@ -63,6 +65,7 @@ import type {
   TraineeEvaluationAnswer,
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
+  TrainingAttendance,
   TrainingParticipantPayment,
   TrainingRequest,
 } from "@/lib/firebase/types";
@@ -99,7 +102,22 @@ type EvalRow = TraineeEvaluation & {
   trainee_email: string | null;
   trainee_mobile: string | null;
   trainee_org_name: string | null;
+  /** Over all training days; null when nothing was marked. */
+  attendance: AttendanceStatus | null;
 };
+
+function AttendanceNote({ status }: { status: AttendanceStatus | null }) {
+  if (status !== "absent" && status !== "partial") return null;
+  return (
+    <span
+      className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+        status === "absent" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"
+      }`}
+    >
+      {status === "absent" ? "Absent" : "Partly Present"}
+    </span>
+  );
+}
 
 function resolveTrainingCode(req?: TrainingRequest | null): string {
   if (req?.training_code?.trim()) return req.training_code.trim();
@@ -488,13 +506,18 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
     }
   }
 
-  const [rows, { data: people, error: peopleErr }] = await Promise.all([
+  const [rows, { data: people, error: peopleErr }, { data: marks }] = await Promise.all([
     withAnswerKeys(req.id, [...onePerTrainee.values()]),
     firebaseClient
       .from("profiles")
       .select("id, full_name, email, mobile, org_id, role")
       .in("id", [...onePerTrainee.keys()]),
+    firebaseClient
+      .from("training_attendance")
+      .select("*")
+      .eq("training_request_id", req.id),
   ]);
+  const attendanceById = overallAttendance((marks ?? []) as TrainingAttendance[]);
   if (peopleErr) throw new Error(peopleErr.message);
   const personById = new Map(((people ?? []) as Profile[]).map((p) => [p.id, p]));
 
@@ -527,6 +550,7 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
       training_code: group.training_code,
       training_date: group.training_date,
       trainee_name: person?.full_name?.trim() || person?.email || "Trainee",
+      attendance: attendanceById.get(e.user_id) ?? null,
       trainee_email: person?.email ?? null,
       trainee_mobile: person?.mobile ?? null,
       trainee_org_name: isOrgLearnerRole(person?.role)
@@ -2576,13 +2600,16 @@ export function QiEvaluationPage() {
     await reloadTrainees();
   }
 
-  const toSendLink = rows.filter((row) => row.status === "pending_send");
+  const toSendLink = rows.filter(
+    (row) => row.status === "pending_send" && row.attendance !== "absent",
+  );
   const certBusy = certBusyId !== null || certProgress !== null;
   const certificateRows = certificatesGroup && certificatesLoaded ? rows : [];
   const toGenerate = certificateRows.filter(
     (row) =>
       row.status === "evaluated" &&
       row.passed !== false &&
+      row.attendance !== "absent" &&
       !certificatesByUser[row.user_id],
   );
   const toSend = certificateRows.filter(
@@ -2839,8 +2866,8 @@ export function QiEvaluationPage() {
                   </button>
                 ) : null}
                 <InfoHint label="About certificates for all trainees">
-                  Generate All makes certificates for everyone who passed. Send
-                  All releases those whose payment is received or waived.
+                  Generate All makes certificates for everyone who passed and was
+                  not absent. Send All releases those whose payment is received or waived.
                   {notCharged.length && !isTrainerView
                     ? " Some trainees have no charges saved: press Waive Charges for a free training, or save the charges in Assign Programmes."
                     : ""}
@@ -2902,6 +2929,7 @@ export function QiEvaluationPage() {
                           <div className="text-xs text-slate-500">
                             {row.trainee_email || "—"}
                           </div>
+                          <AttendanceNote status={row.attendance} />
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                           {row.score != null
@@ -3197,7 +3225,7 @@ export function QiEvaluationPage() {
             </div>
             <ActionNotice error={error} message={message} />
             {toSendLink.length > 1 ? (
-              <div className="mb-4">
+              <div className="mb-4 flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void openSendLinkModal(toSendLink)}
@@ -3205,6 +3233,11 @@ export function QiEvaluationPage() {
                 >
                   Send Link to All ({toSendLink.length})
                 </button>
+                <InfoHint label="Who gets the link">
+                  Everyone who has no question paper yet. Trainees marked absent
+                  are left out; use Send Link on their row if they should still
+                  take the test.
+                </InfoHint>
               </div>
             ) : null}
             {profile ? (
@@ -3267,6 +3300,7 @@ export function QiEvaluationPage() {
                           <div className="mt-1 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
+                          <AttendanceNote status={row.attendance} />
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
