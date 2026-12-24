@@ -192,6 +192,22 @@ it("tries again when the AI service is busy, then says what went wrong", async (
   expect(wrongKey).toHaveLength(1);
 });
 
+it("AI is on while a provider is active, whatever an old settings save wrote", async () => {
+  await seed(env, {
+    "company_settings/platform-org": { org_id: "platform-org", ai_enabled: false, created_at: NOW },
+  });
+  const prompts = aiAnswers(marks(5));
+  expect(await askAndRun("a")).toMatchObject({ status: "done", score: 7 });
+
+  await env.withSecurityRulesDisabled(async (admin) => {
+    await updateDoc(doc(admin.firestore(), "company_ai_providers/p"), { is_active: false });
+  });
+  expect(await askAndRun("a")).toMatchObject({
+    status: "failed", error: expect.stringContaining("AI is off"),
+  });
+  expect(prompts).toHaveLength(1);
+});
+
 it("marks nothing that is not waiting to be marked", async () => {
   const prompts = aiAnswers(marks(5));
   await seed(env, {
