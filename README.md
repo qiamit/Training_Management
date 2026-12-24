@@ -100,7 +100,7 @@ gcloud storage buckets create gs://$BUCKET --project=$PROJECT --location=asia-so
   --uniform-bucket-level-access --public-access-prevention
 curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" -d '{}' \
-  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/$BUCKET:addFirebase"
+  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/${BUCKET}:addFirebase"
 
 # 2. Let the website read files with fetch (certificates, slides, study material)
 gcloud storage buckets update gs://$BUCKET --cors-file=storage.cors.json
