@@ -140,6 +140,7 @@ export function OrgTrainingPaymentPage() {
     try {
       const [
         { data: requests, error: reqErr },
+        { data: sharedRequests, error: sharedErr },
         { data: bankRows, error: bankErr },
         billingSettings,
         { data: orgRow },
@@ -151,6 +152,11 @@ export function OrgTrainingPaymentPage() {
             .eq("org_id", profile.org_id)
             .in("status", ["approved", "hold", "scheduled", "completed"])
             .order("updated_at", { ascending: false }),
+          // Trainings of a mixed group, where this organization pays its share.
+          firebaseClient
+            .from("training_requests")
+            .select("*")
+            .contains("payer_org_ids", [profile.org_id]),
           firebaseClient.rpc("get_platform_bank_details"),
           loadBillingSettings(),
           firebaseClient
@@ -160,6 +166,7 @@ export function OrgTrainingPaymentPage() {
             .maybeSingle(),
         ]);
       if (reqErr) throw new Error(reqErr.message);
+      if (sharedErr) throw new Error(sharedErr.message);
       if (bankErr) throw new Error(bankErr.message);
       setBilling(billingSettings.config);
       setOwnOrg((orgRow as Organization | null) ?? null);
@@ -167,7 +174,16 @@ export function OrgTrainingPaymentPage() {
       const bankList = (bankRows ?? []) as BankDetails[];
       setBank(bankList[0] ?? null);
 
-      const requestList = (requests ?? []) as TrainingRequest[];
+      const ownRequests = (requests ?? []) as TrainingRequest[];
+      const ownIds = new Set(ownRequests.map((r) => r.id));
+      const requestList = [
+        ...ownRequests,
+        ...((sharedRequests ?? []) as TrainingRequest[]).filter(
+          (r) =>
+            !ownIds.has(r.id) &&
+            ["approved", "hold", "scheduled", "completed"].includes(r.status),
+        ),
+      ];
       if (requestList.length === 0) {
         setRows([]);
         return;
@@ -185,12 +201,16 @@ export function OrgTrainingPaymentPage() {
       const [paymentResults, { data: programmes }, { data: invoices }] =
         await Promise.all([
           Promise.all(
-            requestIds.map((reqId) =>
-              firebaseClient
+            requestIds.map((reqId) => {
+              const payments = firebaseClient
                 .from("training_participant_payments")
                 .select("*")
-                .eq("training_request_id", reqId),
-            ),
+                .eq("training_request_id", reqId);
+              // On a shared training only this organization's own rows.
+              return ownIds.has(reqId)
+                ? payments
+                : payments.eq("org_id", profile.org_id!);
+            }),
           ),
           programmeIds.length
             ? firebaseClient

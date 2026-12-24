@@ -11,6 +11,10 @@ import {
   useWorkspaceScopedProfile,
 } from "@/features/workspace/WorkspacePreview";
 import { AiMarksBar, AiMarksNote } from "@/features/evaluations/AiMarksBar";
+import {
+  certificateIsForSession,
+  overallAttendance,
+} from "@/features/evaluations/training-records";
 import { useAiMarks } from "@/features/evaluations/use-ai-marks";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
@@ -48,6 +52,7 @@ import {
 import { firebaseClient, firestore, inChunks } from "@/lib/firebase/client";
 import { usePagedRows, type PagedSource } from "@/lib/firebase/paging";
 import type {
+  AttendanceStatus,
   Certificate,
   CompanySettings,
   Organization,
@@ -57,6 +62,7 @@ import type {
   TraineeEvaluationAnswer,
   TraineeEvaluationQuestion,
   TraineeQuestionEvaluation,
+  TrainingAttendance,
   TrainingParticipantPayment,
   TrainingRequest,
 } from "@/lib/firebase/types";
@@ -92,7 +98,22 @@ type EvalRow = TraineeEvaluation & {
   trainee_email: string | null;
   trainee_mobile: string | null;
   trainee_org_name: string | null;
+  /** Over all training days; null when nothing was marked. */
+  attendance: AttendanceStatus | null;
 };
+
+function AttendanceNote({ status }: { status: AttendanceStatus | null }) {
+  if (status !== "absent" && status !== "partial") return null;
+  return (
+    <span
+      className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+        status === "absent" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"
+      }`}
+    >
+      {status === "absent" ? "Absent" : "Partly Present"}
+    </span>
+  );
+}
 
 function resolveTrainingCode(req?: TrainingRequest | null): string {
   if (req?.training_code?.trim()) return req.training_code.trim();
@@ -495,13 +516,18 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
     }
   }
 
-  const [rows, { data: people, error: peopleErr }] = await Promise.all([
+  const [rows, { data: people, error: peopleErr }, { data: marks }] = await Promise.all([
     withAnswerKeys(req.id, [...onePerTrainee.values()]),
     firebaseClient
       .from("profiles")
       .select("id, full_name, email, mobile, org_id, role")
       .in("id", [...onePerTrainee.keys()]),
+    firebaseClient
+      .from("training_attendance")
+      .select("*")
+      .eq("training_request_id", req.id),
   ]);
+  const attendanceById = overallAttendance((marks ?? []) as TrainingAttendance[]);
   if (peopleErr) throw new Error(peopleErr.message);
   const personById = new Map(((people ?? []) as Profile[]).map((p) => [p.id, p]));
 
@@ -534,6 +560,7 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
       training_code: group.training_code,
       training_date: group.training_date,
       trainee_name: person?.full_name?.trim() || person?.email || "Trainee",
+      attendance: attendanceById.get(e.user_id) ?? null,
       trainee_email: person?.email ?? null,
       trainee_mobile: person?.mobile ?? null,
       trainee_org_name: isOrgLearnerRole(person?.role)
@@ -645,7 +672,9 @@ export function QiEvaluationPage() {
     signatoryName: "",
     signatoryDesignation: "",
   });
-  const [sendLinkRow, setSendLinkRow] = useState<EvalRow | null>(null);
+  const [sendLinkRows, setSendLinkRows] = useState<EvalRow[]>([]);
+  const sendLinkRow: EvalRow | null = sendLinkRows[0] ?? null;
+  const [certBulkBusy, setCertBulkBusy] = useState(false);
   const [sendPapers, setSendPapers] = useState<ProgrammeTrainingAsset[]>([]);
   const [sendPaperId, setSendPaperId] = useState("");
   const [sendInstructions, setSendInstructions] = useState("");
@@ -660,6 +689,21 @@ export function QiEvaluationPage() {
   >({});
   const [aiEvaluating, setAiEvaluating] = useState(false);
 
+  const toGenerate = certificatesLoaded
+    ? rows.filter(
+        (r) =>
+          r.status === "evaluated" &&
+          r.passed !== false &&
+          r.attendance !== "absent" &&
+          !certificatesByUser[r.user_id],
+      )
+    : [];
+  const toSend = certificatesLoaded
+    ? rows.filter((r) => r.passed !== false && certificatesByUser[r.user_id]?.held)
+    : [];
+  const awaitingPaper = rows.filter(
+    (r) => r.status === "pending_send" && r.attendance !== "absent",
+  );
   const selectedSendPaper = sendPapers.find((p) => p.id === sendPaperId);
   const sendPaperUnreadable =
     selectedSendPaper != null &&
@@ -901,17 +945,19 @@ export function QiEvaluationPage() {
     );
   }
 
-  async function openSendLinkModal(row: EvalRow) {
+  async function openSendLinkModal(targets: EvalRow[]) {
+    const row = targets[0];
+    if (!row) return;
     setError(null);
     setMessage(null);
     setSendError(null);
-    setSendLinkRow(row);
+    setSendLinkRows(targets);
     setSendInstructions("");
     setSendPaperId("");
     setSendPapers([]);
     if (!row.programme_id) {
       setError("Programme is missing on this evaluation row.");
-      setSendLinkRow(null);
+      setSendLinkRows([]);
       return;
     }
     setLoadingSendPapers(true);
@@ -924,7 +970,7 @@ export function QiEvaluationPage() {
         .order("created_at", { ascending: false });
       if (loadErr) {
         setError(loadErr.message);
-        setSendLinkRow(null);
+        setSendLinkRows([]);
         return;
       }
       const papers = (data ?? []) as ProgrammeTrainingAsset[];
@@ -938,18 +984,80 @@ export function QiEvaluationPage() {
     }
   }
 
+  /** Sends one trainee the paper. Returns what went wrong, or null. */
+  async function sendQuestionPaper(
+    row: EvalRow,
+    questions: TraineeEvaluationQuestion[],
+    paper: { paperId: string; paperLabel: string; instructions: string },
+  ): Promise<string | null> {
+    const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
+    // Keys first: if this fails the trainee never receives a paper that
+    // cannot be marked, and the paper itself never carries the answers.
+    const { publicQuestions, keys } = splitAnswerKeys(questions);
+    try {
+      await saveAnswerKeys(row.id, row.training_request_id, keys);
+    } catch (keyErr) {
+      return keyErr instanceof Error ? keyErr.message : "Could not save the answer key.";
+    }
+    const now = new Date().toISOString();
+    const { error: updErr } = await firebaseClient
+      .from("trainee_evaluations")
+      .update({
+        questions: publicQuestions,
+        max_score: maxScore,
+        // Answers are matched by question number, so answers to a different
+        // paper must not carry over to this one.
+        ...(sameQuestions(row.questions, publicQuestions)
+          ? {}
+          : { answers: null, submitted_at: null }),
+        status: "link_sent",
+        link_sent_at: now,
+        updated_at: now,
+      })
+      .eq("id", row.id);
+    if (updErr) return updErr.message;
+
+    const { data: trainee } = await firebaseClient
+      .from("profiles")
+      .select("role")
+      .eq("id", row.user_id)
+      .maybeSingle();
+    await firebaseClient.from("app_notifications").insert({
+      user_id: row.user_id,
+      title: `Question paper: ${row.programme_title}`,
+      body: [
+        `Please open My Evaluations and submit your online answers for "${row.programme_title}".`,
+        `Paper: ${paper.paperLabel}.`,
+        paper.instructions ? `Instructions: ${paper.instructions}` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      link:
+        (trainee as Profile | null)?.role === "org_admin"
+          ? "/dashboard/organization/evaluations"
+          : "/dashboard/individual/evaluations",
+      kind: "evaluation_invite",
+      metadata: {
+        evaluation_id: row.id,
+        question_paper_asset_id: paper.paperId,
+        instructions: paper.instructions || null,
+      },
+    });
+    return null;
+  }
+
   async function confirmSendQuestionLink() {
     if (!sendLinkRow?.programme_id) return;
     if (!sendPaperId) {
       setSendError("Select a question paper for this training programme.");
       return;
     }
-    const row = sendLinkRow;
+    const targets = sendLinkRows;
     const programmeId = sendLinkRow.programme_id;
     const instructions = sendInstructions.trim();
     setSendError(null);
     setMessage(null);
-    setBusyId(row.id);
+    setBusyId(sendLinkRow.id);
     try {
       let questions: TraineeEvaluationQuestion[];
       try {
@@ -968,73 +1076,35 @@ export function QiEvaluationPage() {
         );
         return;
       }
-      const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
-      const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
-      // Keys first: if this fails the trainee never receives a paper that
-      // cannot be marked, and the paper itself never carries the answers.
-      const { publicQuestions, keys } = splitAnswerKeys(questions);
-      try {
-        await saveAnswerKeys(row.id, row.training_request_id, keys);
-      } catch (keyErr) {
-        setSendError(
-          keyErr instanceof Error
-            ? keyErr.message
-            : "Could not save the answer key.",
-        );
-        return;
-      }
-      const { error: updErr } = await firebaseClient
-        .from("trainee_evaluations")
-        .update({
-          questions: publicQuestions,
-          max_score: maxScore,
-          // Answers are matched by question number, so answers to a different
-          // paper must not carry over to this one.
-          ...(sameQuestions(row.questions, publicQuestions)
-            ? {}
-            : { answers: null, submitted_at: null }),
-          status: "link_sent",
-          link_sent_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", row.id);
-      if (updErr) {
-        setSendError(updErr.message);
-        return;
+      const paperLabel =
+        sendPapers.find((p) => p.id === sendPaperId)?.file_name || "Question paper";
+      const sent: string[] = [];
+      for (const row of targets) {
+        const problem = await sendQuestionPaper(row, questions, {
+          paperId: sendPaperId,
+          paperLabel,
+          instructions,
+        });
+        if (problem) {
+          // Those already sent stay sent; the window keeps the rest to retry.
+          setSendLinkRows(targets.slice(sent.length));
+          setSendError(
+            sent.length
+              ? `Sent to ${sent.length}. Stopped at ${row.trainee_name}: ${problem}`
+              : problem,
+          );
+          await reloadTrainees();
+          return;
+        }
+        sent.push(row.trainee_name);
       }
 
-      const { data: trainee } = await firebaseClient
-        .from("profiles")
-        .select("role")
-        .eq("id", row.user_id)
-        .maybeSingle();
-      const evalPath =
-        (trainee as Profile | null)?.role === "org_admin"
-          ? "/dashboard/organization/evaluations"
-          : "/dashboard/individual/evaluations";
-
-      const paperLabel = selectedPaper?.file_name || "Question paper";
-      const bodyParts = [
-        `Please open My Evaluations and submit your online answers for "${row.programme_title}".`,
-        `Paper: ${paperLabel}.`,
-        instructions ? `Instructions: ${instructions}` : "",
-      ].filter(Boolean);
-
-      await firebaseClient.from("app_notifications").insert({
-        user_id: row.user_id,
-        title: `Question paper: ${row.programme_title}`,
-        body: bodyParts.join(" "),
-        link: evalPath,
-        kind: "evaluation_invite",
-        metadata: {
-          evaluation_id: row.id,
-          question_paper_asset_id: sendPaperId,
-          instructions: instructions || null,
-        },
-      });
-
-      setMessage(`Question paper link sent to ${row.trainee_name}.`);
-      setSendLinkRow(null);
+      setMessage(
+        sent.length === 1
+          ? `Question paper link sent to ${sent[0]}.`
+          : `Question paper link sent to ${sent.length} trainees.`,
+      );
+      setSendLinkRows([]);
       setSendPapers([]);
       setSendPaperId("");
       setSendInstructions("");
@@ -1199,10 +1269,14 @@ export function QiEvaluationPage() {
       if (ticket !== openTicket.current) return;
       const map: Record<string, StaffCertificate> = {};
       // A released certificate wins over a held one for the same trainee.
-      for (const c of released) {
+      // A repeat of the same programme is a new training with its own certificate.
+      const sessionByUser = new Map(trainees.map((t) => [t.user_id, t.session_id]));
+      const ofThisTraining = (c: Certificate) =>
+        certificateIsForSession(c, sessionByUser.get(c.user_id));
+      for (const c of released.filter(ofThisTraining)) {
         if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
       }
-      for (const c of held) {
+      for (const c of held.filter(ofThisTraining)) {
         if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
       }
       setCertificatesByUser(map);
@@ -1915,19 +1989,19 @@ export function QiEvaluationPage() {
     return `${row.trainee_name} did not pass the assessment, so no certificate can be issued.`;
   }
 
-  async function generateCertificate(row: EvalRow) {
-    if (!certificatesGroup) return;
+  async function generateCertificate(row: EvalRow): Promise<boolean> {
+    if (!certificatesGroup) return false;
     setError(null);
     setMessage(null);
     if (row.status !== "evaluated") {
       setError(
         `Evaluate ${row.trainee_name} first — a certificate is issued only after evaluation.`,
       );
-      return;
+      return false;
     }
     if (row.passed === false) {
       setError(notPassedMessage(row));
-      return;
+      return false;
     }
     setCertBusyId(row.id);
     try {
@@ -1966,7 +2040,7 @@ export function QiEvaluationPage() {
         });
       if (uploadErr) {
         setError(uploadErr.message);
-        return;
+        return false;
       }
 
       // Saved before the certificate row, so a printed QR code never points at
@@ -1994,7 +2068,7 @@ export function QiEvaluationPage() {
           .single();
         if (updErr) {
           setError(updErr.message);
-          return;
+          return false;
         }
         setCertificatesByUser((prev) => ({
           ...prev,
@@ -2019,7 +2093,7 @@ export function QiEvaluationPage() {
           .single();
         if (insErr) {
           setError(insErr.message);
-          return;
+          return false;
         }
         setCertificatesByUser((prev) => ({
           ...prev,
@@ -2031,10 +2105,12 @@ export function QiEvaluationPage() {
           ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
           : `Certificate regenerated for ${row.trainee_name}.`,
       );
+      return true;
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not generate the certificate.",
       );
+      return false;
     } finally {
       setCertBusyId(null);
     }
@@ -2056,6 +2132,30 @@ export function QiEvaluationPage() {
       first_issued_at: cert.created_at,
       issued_at: cert.issued_at,
     };
+  }
+
+  /** Runs one certificate step for several trainees and reports once. */
+  async function forEachTrainee(
+    targets: EvalRow[],
+    step: (row: EvalRow) => Promise<boolean>,
+    done: string,
+  ) {
+    const failed: string[] = [];
+    setCertBulkBusy(true);
+    try {
+      for (const row of targets) {
+        if (!(await step(row))) failed.push(row.trainee_name);
+      }
+    } finally {
+      setCertBulkBusy(false);
+    }
+    const count = targets.length - failed.length;
+    setMessage(count ? `${done} ${count} of ${targets.length} trainees.` : null);
+    setError(
+      failed.length
+        ? `Not done for: ${failed.join(", ")}. Use the button on their row to see why.`
+        : null,
+    );
   }
 
   async function viewCertificate(row: EvalRow) {
@@ -2129,16 +2229,16 @@ export function QiEvaluationPage() {
     };
   }, [viewCert, viewFrameLoadCount]);
 
-  async function sendCertificate(row: EvalRow) {
+  async function sendCertificate(row: EvalRow): Promise<boolean> {
     const cert = certificatesByUser[row.user_id];
     if (!cert) {
       setError("Generate the certificate first.");
-      return;
+      return false;
     }
     // The result may have changed to Fail after the certificate was generated.
     if (row.passed === false) {
       setError(notPassedMessage(row));
-      return;
+      return false;
     }
     setError(null);
     setMessage(null);
@@ -2154,7 +2254,7 @@ export function QiEvaluationPage() {
           .eq("user_id", row.user_id);
         if (payErr) {
           setError(payErr.message);
-          return;
+          return false;
         }
         const rows = (payments ?? []) as TrainingParticipantPayment[];
         // Charges must have been raised (or waived): no row at all means the
@@ -2163,7 +2263,7 @@ export function QiEvaluationPage() {
           setError(
             `No training charges have been raised for ${row.trainee_name} yet. Save the charges (or waive them) under Approved Trainings → Participants, then send the certificate.`,
           );
-          return;
+          return false;
         }
         const due = rows.filter(
           (p) =>
@@ -2175,7 +2275,7 @@ export function QiEvaluationPage() {
           setError(
             `Payment from ${row.trainee_name} has not been received yet. The certificate stays on hold until it is marked paid.`,
           );
-          return;
+          return false;
         }
         const { held: _held, ...certificate } = cert;
         const { error: releaseErr } = await firebaseClient
@@ -2183,7 +2283,7 @@ export function QiEvaluationPage() {
           .insert(certificate);
         if (releaseErr) {
           setError(releaseErr.message);
-          return;
+          return false;
         }
         await firebaseClient
           .from(CERTIFICATE_HOLDS_COLLECTION)
@@ -2225,13 +2325,15 @@ export function QiEvaluationPage() {
         });
       if (notifyErr) {
         setError(notifyErr.message);
-        return;
+        return false;
       }
       setMessage(`Certificate notification sent to ${row.trainee_name}.`);
+      return true;
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not send the certificate.",
       );
+      return false;
     } finally {
       setCertBusyId(null);
     }
@@ -2618,6 +2720,47 @@ export function QiEvaluationPage() {
                   <Icon name="close" />
                 </button>
             </div>
+            {toGenerate.length > 1 || toSend.length > 1 ? (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                {toGenerate.length > 1 ? (
+                  <button
+                    type="button"
+                    disabled={certBulkBusy || Boolean(certBusyId)}
+                    onClick={() =>
+                      void forEachTrainee(
+                        toGenerate,
+                        generateCertificate,
+                        "Certificate generated for",
+                      )
+                    }
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    Generate All ({toGenerate.length})
+                  </button>
+                ) : null}
+                {toSend.length > 1 ? (
+                  <button
+                    type="button"
+                    disabled={certBulkBusy || Boolean(certBusyId)}
+                    onClick={() =>
+                      void forEachTrainee(
+                        toSend,
+                        sendCertificate,
+                        "Certificate sent to",
+                      )
+                    }
+                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    Send All ({toSend.length})
+                  </button>
+                ) : null}
+                <InfoHint label="About Generate All and Send All">
+                  Generate All covers trainees who passed, were not absent and
+                  have no certificate yet. Send All covers certificates on hold;
+                  one whose payment is not received stays on hold.
+                </InfoHint>
+              </div>
+            ) : null}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
@@ -2664,6 +2807,7 @@ export function QiEvaluationPage() {
                           <div className="text-xs text-slate-500">
                             {row.trainee_email || "—"}
                           </div>
+                          <AttendanceNote status={row.attendance} />
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                           {row.score != null
@@ -2945,6 +3089,23 @@ export function QiEvaluationPage() {
                 }}
               />
             ) : null}
+            {awaitingPaper.length > 1 ? (
+              <div className="mb-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(busyId)}
+                  onClick={() => void openSendLinkModal(awaitingPaper)}
+                  className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  Send Link to All ({awaitingPaper.length})
+                </button>
+                <InfoHint label="Who gets the link">
+                  Everyone who has not been sent a question paper yet. Trainees
+                  marked absent are left out; use Send Link on their row if they
+                  should still take the test.
+                </InfoHint>
+              </div>
+            ) : null}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
@@ -2993,12 +3154,13 @@ export function QiEvaluationPage() {
                           <div className="mt-1 text-[10px] font-semibold text-slate-400">
                             {statusLabel(row.status)}
                           </div>
+                          <AttendanceNote status={row.attendance} />
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           <button
                             type="button"
                             disabled={busy || row.status === "evaluated"}
-                            onClick={() => void openSendLinkModal(row)}
+                            onClick={() => void openSendLinkModal([row])}
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                           >
                             {row.link_sent_at
@@ -3107,7 +3269,10 @@ export function QiEvaluationPage() {
                   Send Question Paper Link
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  {sendLinkRow.trainee_name} · {sendLinkRow.programme_title}
+                  {sendLinkRows.length > 1
+                    ? `${sendLinkRows.length} Trainees`
+                    : sendLinkRow.trainee_name}{" "}
+                  · {sendLinkRow.programme_title}
                 </p>
               </div>
               <button
@@ -3115,7 +3280,7 @@ export function QiEvaluationPage() {
                 className="modal-close"
                 disabled={busyId === sendLinkRow.id}
                 onClick={() => {
-                  setSendLinkRow(null);
+                  setSendLinkRows([]);
                   setSendPapers([]);
                   setSendPaperId("");
                   setSendInstructions("");
@@ -3212,7 +3377,7 @@ export function QiEvaluationPage() {
                 className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
                 disabled={busyId === sendLinkRow.id}
                 onClick={() => {
-                  setSendLinkRow(null);
+                  setSendLinkRows([]);
                   setSendPapers([]);
                   setSendPaperId("");
                   setSendInstructions("");

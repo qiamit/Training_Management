@@ -384,6 +384,8 @@ export type TrainingParticipantPayment = {
   id: string;
   training_request_id: string;
   user_id: string;
+  /** Set when an organization pays for this learner. */
+  org_id?: string | null;
   amount_cents: number;
   currency: string;
   payment_status: TrainingParticipantPaymentStatus;
@@ -450,6 +452,11 @@ export type TrainingRequest = {
   training_date: string | null;
   session_id: string | null;
   invitation_sent_at: string | null;
+  /**
+   * Organizations billed for their own people on a training that belongs to no
+   * organization (staff assigned a mixed group). Lets each pay its share.
+   */
+  payer_org_ids?: string[] | null;
   hidden_from_qi: boolean;
   created_at: string;
   updated_at: string;

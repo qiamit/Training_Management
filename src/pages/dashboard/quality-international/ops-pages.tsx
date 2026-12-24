@@ -3802,9 +3802,10 @@ export function QiTrainingRequestsPage() {
                             onClick={() =>
                               void openOrgDetails(r.org_id!, r.requester_name)
                             }
+                            title="View organization details"
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                           >
-                            View
+                            {r.org_name || "View"}
                           </button>
                         ) : (
                           r.requester_name || "—"

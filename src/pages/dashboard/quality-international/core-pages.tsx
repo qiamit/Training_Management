@@ -26,7 +26,16 @@ import {
   rejectPayerGroup,
   verifyPayerGroup,
 } from "@/features/payments/payment-actions";
-import { payerGroupUserIds, paymentMethodLabel } from "@/features/payments/payer-group";
+import {
+  isIndividualPayer,
+  payerGroupUserIds,
+  paymentMethodLabel,
+} from "@/features/payments/payer-group";
+import {
+  TRAINING_MODES,
+  trainingMode,
+  type TrainingMode,
+} from "@/lib/meetings/links";
 import { RejectProofDialog } from "@/features/payments/PaymentProofQueue";
 import { TaxSummary } from "@/features/invoices/TaxSummary";
 import { UpiQr } from "@/features/payments/UpiQr";
@@ -1334,6 +1343,7 @@ function buildInviteEmailHtml(args: {
   title: string;
   when: string;
   platformLabel: string;
+  venue: string;
   trainer: string;
   link: string;
   password?: string;
@@ -1347,7 +1357,8 @@ function buildInviteEmailHtml(args: {
       <ul>
         <li><strong>Programme:</strong> ${args.title}</li>
         <li><strong>Date &amp; time:</strong> ${args.when}</li>
-        <li><strong>Platform:</strong> ${args.platformLabel}</li>
+        ${args.platformLabel ? `<li><strong>Platform:</strong> ${args.platformLabel}</li>` : ""}
+        ${args.venue ? `<li><strong>Venue:</strong> ${args.venue}</li>` : ""}
         <li><strong>Trainer:</strong> ${args.trainer}</li>
         ${
           password
@@ -1358,7 +1369,9 @@ function buildInviteEmailHtml(args: {
       ${
         args.link
           ? `<p><a href="${args.link}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 14px;border-radius:8px;text-decoration:none;font-weight:600">Join Meeting</a></p><p style="font-size:12px;color:#64748b">Or open: ${args.link}</p>`
-          : "<p style=\"color:#64748b\">Meeting link will appear once added.</p>"
+          : args.platformLabel
+            ? "<p style=\"color:#64748b\">Meeting link will appear once added.</p>"
+            : ""
       }
       <p style="margin-top:18px;font-size:13px;color:#64748b">
         This training is also available in your portal under <strong>Assigned Trainings</strong>.
@@ -1446,6 +1459,8 @@ export function QiAssignProgrammesPage() {
   const [inviteSelectedIds, setInviteSelectedIds] = useState<string[]>([]);
   const [inviteLoadingPeople, setInviteLoadingPeople] = useState(false);
   const [inviteForm, setInviteForm] = useState({
+    mode: "online" as TrainingMode,
+    venue: "",
     platform: "zoom",
     meetingLink: "",
     meetingPassword: "",
@@ -2085,6 +2100,8 @@ export function QiAssignProgrammesPage() {
     }
     setInviteRow(row);
     setInviteForm({
+      mode: "online",
+      venue: "",
       platform: "zoom",
       meetingLink: "",
       meetingPassword: "",
@@ -2095,20 +2112,33 @@ export function QiAssignProgrammesPage() {
     setInviteParticipants([]);
     setInviteLoadingPeople(true);
     try {
-      const [{ data }, sessionResult] = await Promise.all([
+      const [{ data }, { data: programme }, sessionResult] = await Promise.all([
         firebaseClient.from("profiles").select("*").in("id", ids),
+        firebaseClient
+          .from("training_programmes")
+          .select("delivery_mode")
+          .eq("id", row.programme_id)
+          .maybeSingle(),
         row.session_id
           ? firebaseClient
               .from("training_sessions")
               .select(
-                "meeting_platform, meeting_link, meeting_password, starts_at",
+                "mode, location, meeting_platform, meeting_link, meeting_password, starts_at",
               )
               .eq("id", row.session_id)
               .maybeSingle()
           : Promise.resolve({ data: null }),
       ]);
       setInviteParticipants((data ?? []) as Profile[]);
+      setInviteForm((f) => ({
+        ...f,
+        mode: trainingMode(
+          (programme as { delivery_mode?: string | null } | null)?.delivery_mode,
+        ),
+      }));
       const session = sessionResult.data as {
+        mode: string | null;
+        location: string | null;
         meeting_platform: string | null;
         meeting_link: string | null;
         meeting_password: string | null;
@@ -2118,6 +2148,9 @@ export function QiAssignProgrammesPage() {
         const starts = session.starts_at ? new Date(session.starts_at) : null;
         setInviteForm((f) => ({
           ...f,
+          mode: trainingMode(session.mode),
+          venue:
+            trainingMode(session.mode) === "online" ? "" : session.location || "",
           platform:
             session.meeting_platform && session.meeting_platform !== "in_app"
               ? session.meeting_platform
@@ -2125,7 +2158,8 @@ export function QiAssignProgrammesPage() {
           meetingLink: session.meeting_link || "",
           meetingPassword: session.meeting_password || "",
           trainingDate: starts
-            ? starts.toISOString().slice(0, 10)
+            ? // The local day: toISOString() gives the day before until 5:30 am.
+              starts.toLocaleDateString("en-CA")
             : f.trainingDate,
           trainingTime: starts
             ? `${String(starts.getHours()).padStart(2, "0")}:${String(
@@ -2156,11 +2190,23 @@ export function QiAssignProgrammesPage() {
     });
   }
 
-  function inviteDraftPreview() {
-    if (!inviteRow) return null;
-    const platformLabel =
+  /** Platform and venue as invited; each is empty when the mode has none. */
+  function invitePlace() {
+    const platform =
       meetingPlatforms.find((p) => p.value === inviteForm.platform)?.label ||
       "Online Meeting";
+    return {
+      platformLabel: inviteForm.mode === "onsite" ? "" : platform,
+      venue: inviteForm.mode === "online" ? "" : inviteForm.venue.trim(),
+      link: inviteForm.mode === "onsite" ? "" : inviteForm.meetingLink.trim(),
+      password:
+        inviteForm.mode === "onsite" ? "" : inviteForm.meetingPassword.trim(),
+    };
+  }
+
+  function inviteDraftPreview() {
+    if (!inviteRow) return null;
+    const place = invitePlace();
     const trainerName =
       trainers.find((t) => t.id === inviteRow.trainer_id)?.full_name?.trim() ||
       trainers.find((t) => t.id === inviteRow.trainer_id)?.email ||
@@ -2185,10 +2231,11 @@ export function QiAssignProgrammesPage() {
           inviteForm.trainingDate,
           inviteForm.trainingTime,
         ),
-        platformLabel,
+        platformLabel: place.platformLabel,
+        venue: place.venue,
         trainer: trainerName,
-        link: inviteForm.meetingLink.trim(),
-        password: inviteForm.meetingPassword.trim(),
+        link: place.link,
+        password: place.password,
       }),
       htmlTemplate: null as string | null,
     };
@@ -2199,9 +2246,7 @@ export function QiAssignProgrammesPage() {
     setInviteDraftAiError(null);
     setInviteDraftAiBusy(true);
     try {
-      const platformLabel =
-        meetingPlatforms.find((p) => p.value === inviteForm.platform)?.label ||
-        "Online Meeting";
+      const place = invitePlace();
       const trainerName =
         trainers.find((t) => t.id === inviteRow.trainer_id)?.full_name?.trim() ||
         trainers.find((t) => t.id === inviteRow.trainer_id)?.email ||
@@ -2222,10 +2267,15 @@ export function QiAssignProgrammesPage() {
             inviteForm.trainingDate,
             inviteForm.trainingTime,
           ),
-          platformLabel,
+          platformLabel: [
+            place.platformLabel,
+            place.venue ? `Venue: ${place.venue}` : "",
+          ]
+            .filter(Boolean)
+            .join(" + "),
           trainerName,
-          meetingLink: inviteForm.meetingLink.trim(),
-          meetingPassword: inviteForm.meetingPassword.trim(),
+          meetingLink: place.link,
+          meetingPassword: place.password,
           tone: inviteDraftAi.tone,
           messageType: inviteDraftAi.messageType,
           language: inviteDraftAi.language,
@@ -2289,8 +2339,13 @@ export function QiAssignProgrammesPage() {
       setError("Select training time.");
       return;
     }
-    if (!inviteForm.meetingLink.trim()) {
+    const place = invitePlace();
+    if (inviteForm.mode !== "onsite" && !place.link) {
       setError("Meeting link is required.");
+      return;
+    }
+    if (inviteForm.mode !== "online" && !place.venue) {
+      setError("Enter the venue.");
       return;
     }
     if (inviteSelectedIds.length === 0) {
@@ -2306,9 +2361,6 @@ export function QiAssignProgrammesPage() {
       return;
     }
     const startsAtIso = startsAt.toISOString();
-    const platformLabel =
-      meetingPlatforms.find((p) => p.value === inviteForm.platform)?.label ||
-      "Online Meeting";
     const trainerName =
       trainers.find((t) => t.id === inviteRow.trainer_id)?.full_name?.trim() ||
       trainers.find((t) => t.id === inviteRow.trainer_id)?.email ||
@@ -2326,12 +2378,15 @@ export function QiAssignProgrammesPage() {
         trainer_id: inviteRow.trainer_id,
         status: "scheduled" as const,
         capacity: inviteSelectedIds.length,
-        mode: "online",
-        location: platformLabel,
-        meeting_platform: inviteForm.platform,
-        meeting_link: inviteForm.meetingLink.trim(),
-        meeting_password: inviteForm.meetingPassword.trim() || null,
-        notes: `Invitation via ${platformLabel}`,
+        mode: inviteForm.mode,
+        location: place.venue || place.platformLabel,
+        meeting_platform:
+          inviteForm.mode === "onsite" ? null : inviteForm.platform,
+        meeting_link: place.link || null,
+        meeting_password: place.password || null,
+        notes: place.platformLabel
+          ? `Invitation via ${place.platformLabel}`
+          : "Onsite training",
         updated_at: new Date().toISOString(),
       };
 
@@ -2358,8 +2413,6 @@ export function QiAssignProgrammesPage() {
         }
         sessionId = session.id;
       }
-
-      const meetingLink = inviteForm.meetingLink.trim();
 
       const enrollmentRows = inviteSelectedIds.map((userId) => ({
         session_id: sessionId!,
@@ -2397,9 +2450,12 @@ export function QiAssignProgrammesPage() {
           sessionId: sessionId!,
           trainingRequestId: inviteRow.id,
           programmeTitle: inviteRow.programme_title,
-          meetingPlatform: inviteForm.platform,
-          meetingLink,
-          meetingPassword: inviteForm.meetingPassword.trim() || undefined,
+          mode: inviteForm.mode,
+          venue: place.venue || undefined,
+          meetingPlatform:
+            inviteForm.mode === "onsite" ? undefined : inviteForm.platform,
+          meetingLink: place.link,
+          meetingPassword: place.password || undefined,
           startsAt: startsAtIso,
           trainerName,
           emailSubject: inviteDraftCustom?.subject,
@@ -2458,8 +2514,15 @@ export function QiAssignProgrammesPage() {
         .catch(() => setBillingConfig(null));
     }
     try {
-      const [{ data: people }, { data: payments }] = await Promise.all([
+      const [{ data: people }, { data: programme }, { data: payments }] = await Promise.all([
         firebaseClient.from("profiles").select("*").in("id", ids),
+        row.programme_id && !isTrainerView
+          ? firebaseClient
+              .from("training_programmes")
+              .select("price_cents")
+              .eq("id", row.programme_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
         // Trainers see who takes part, not what they pay.
         isTrainerView
           ? Promise.resolve({ data: [] as TrainingParticipantPayment[] })
@@ -2475,12 +2538,15 @@ export function QiAssignProgrammesPage() {
 
       const paymentMap: Record<string, TrainingParticipantPayment> = {};
       const drafts: Record<string, string> = {};
+      const listPrice =
+        (programme as { price_cents?: number | null } | null)?.price_cents ?? 0;
       for (const pay of (payments ?? []) as TrainingParticipantPayment[]) {
         paymentMap[pay.user_id] = pay;
         drafts[pay.user_id] = String(pay.amount_cents / 100);
       }
       for (const p of profiles) {
-        if (drafts[p.id] == null) drafts[p.id] = "0";
+        // Nothing saved yet: start from the programme's own price.
+        if (drafts[p.id] == null) drafts[p.id] = String(listPrice / 100);
       }
       setParticipantPayments(paymentMap);
       setChargeDrafts(drafts);
@@ -2515,6 +2581,32 @@ export function QiAssignProgrammesPage() {
     });
   }
 
+  /** The organization that pays for this participant, or null when they do. */
+  function payerOrgId(userId: string): string | null {
+    const person = participantProfiles.find((p) => p.id === userId);
+    if (!person?.org_id) return null;
+    const orgType = orgs.find((o) => o.id === person.org_id)?.type;
+    return isIndividualPayer(person, orgType) ? null : person.org_id;
+  }
+
+  /**
+   * On a mixed training, which belongs to no organization, names the paying
+   * organization so its admin can open the training and pay its share.
+   */
+  async function shareTrainingWithPayer(userId: string) {
+    const orgId = payerOrgId(userId);
+    if (!viewingParticipants || !orgId || viewingParticipants.org_id === orgId) return;
+    const current = viewingParticipants.payer_org_ids ?? [];
+    if (current.includes(orgId)) return;
+    const next = [...current, orgId];
+    const { error: shareErr } = await firebaseClient
+      .from("training_requests")
+      .update({ payer_org_ids: next, updated_at: new Date().toISOString() })
+      .eq("id", viewingParticipants.id);
+    if (shareErr) throw new Error(shareErr.message);
+    setViewingParticipants((row) => (row ? { ...row, payer_org_ids: next } : row));
+  }
+
   async function upsertParticipantPayment(
     userId: string,
     amountCents: number,
@@ -2526,6 +2618,7 @@ export function QiAssignProgrammesPage() {
     if (existing) {
       const patch: Partial<TrainingParticipantPayment> = {
         amount_cents: amountCents,
+        org_id: payerOrgId(userId),
         updated_at: now,
       };
       if (status) patch.payment_status = status;
@@ -2543,6 +2636,7 @@ export function QiAssignProgrammesPage() {
       .insert({
         training_request_id: viewingParticipants.id,
         user_id: userId,
+        org_id: payerOrgId(userId),
         amount_cents: amountCents,
         currency: "INR",
         payment_status: status ?? "pending",
@@ -2575,6 +2669,7 @@ export function QiAssignProgrammesPage() {
       const amountCents = parseChargeRupees(rawValue);
       const displayValue = String(amountCents / 100);
       const targetIds = sameOrgParticipantIds(userId);
+      await shareTrainingWithPayer(userId);
 
       // Auto-fill same amount for all employees of this organization
       applyChargesToSameOrg(userId, displayValue);
@@ -2656,6 +2751,7 @@ export function QiAssignProgrammesPage() {
         }
       }
 
+      await shareTrainingWithPayer(userId);
       // Marking paid goes through verifyPayerGroup below, so here the rows are
       // only created / given their charges; other statuses are written directly.
       for (const id of targetIds) {
@@ -2854,6 +2950,7 @@ export function QiAssignProgrammesPage() {
       const amountCents = paymentLinkDraft.perPersonCents;
       const paymentsSnapshot = { ...participantPayments };
       const paymentUpdates: Record<string, TrainingParticipantPayment> = {};
+      await shareTrainingWithPayer(paymentLinkDraft.sourceUserId);
 
       for (const id of paymentLinkDraft.participantIds) {
         const existing = paymentsSnapshot[id];
@@ -2862,6 +2959,7 @@ export function QiAssignProgrammesPage() {
             .from("training_participant_payments")
             .update({
               amount_cents: amountCents,
+              org_id: paymentLinkDraft.orgId,
               payment_status: "link_sent",
               payment_link: paymentLink,
               payment_link_sent_at: now,
@@ -2879,6 +2977,7 @@ export function QiAssignProgrammesPage() {
             .insert({
               training_request_id: viewingParticipants.id,
               user_id: id,
+              org_id: paymentLinkDraft.orgId,
               amount_cents: amountCents,
               currency: "INR",
               payment_status: "link_sent",
@@ -4141,6 +4240,43 @@ export function QiAssignProgrammesPage() {
               <p className="mb-3 text-sm text-red-600">{error}</p>
             ) : null}
 
+            <div className="mb-3 grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-slate-600">
+                Training Mode *
+                <select
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                  value={inviteForm.mode}
+                  onChange={(e) =>
+                    setInviteForm((f) => ({
+                      ...f,
+                      mode: trainingMode(e.target.value),
+                    }))
+                  }
+                >
+                  {TRAINING_MODES.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {inviteForm.mode === "online" ? null : (
+                <label className="text-xs font-semibold text-slate-600">
+                  Venue *
+                  <input
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                    placeholder="Address where the training is held"
+                    maxLength={300}
+                    value={inviteForm.venue}
+                    onChange={(e) =>
+                      setInviteForm((f) => ({ ...f, venue: e.target.value }))
+                    }
+                  />
+                </label>
+              )}
+            </div>
+
+            {inviteForm.mode === "onsite" ? null : (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-xs font-semibold text-slate-600">
                 Meeting Platform *
@@ -4176,8 +4312,10 @@ export function QiAssignProgrammesPage() {
                 />
               </label>
             </div>
+            )}
 
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {inviteForm.mode === "onsite" ? null : (
               <label className="text-xs font-semibold text-slate-600">
                 Meeting Password
                 <input
@@ -4192,6 +4330,7 @@ export function QiAssignProgrammesPage() {
                   }
                 />
               </label>
+              )}
               <label className="text-xs font-semibold text-slate-600">
                 Training Date *
                 <input

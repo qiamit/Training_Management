@@ -13,7 +13,8 @@ import { useWorkspaceScopedProfile as useAuth, useWorkspaceNavBase, useWorkspace
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import {
   externalMeetingHref,
-  meetingPlatformLabel,
+  showsMeetingLink,
+  trainingPlaceLabel,
 } from "@/lib/meetings/links";
 import {
   certificatePdfFileName,
@@ -1141,9 +1142,7 @@ function assignedPlatformLabel(
   platform: string | null | undefined,
   location: string | null | undefined,
 ) {
-  if (platform === "in_app") return "Online Meeting";
-  const label = meetingPlatformLabel(platform);
-  return label !== "—" ? label : location || "—";
+  return trainingPlaceLabel(platform, location);
 }
 
 function externalJoinHref(raw: string | null | undefined): string | null {
@@ -1287,7 +1286,7 @@ export function IndividualAssignedTrainingsPage() {
           id: `enr-${e.id}`,
           programme: session?.title ?? "Session",
           date: session?.starts_at ?? null,
-          status: e.status,
+          status: linkedRequest?.status === "completed" ? "completed" : e.status,
           location: session?.location ?? null,
           meeting_platform: session?.meeting_platform ?? null,
           meeting_link: session?.meeting_link ?? null,
@@ -1579,7 +1578,9 @@ export function IndividualAssignedTrainingsPage() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         {(() => {
-                          const href = externalJoinHref(r.meeting_link);
+                          const href = showsMeetingLink(r.status, r.date)
+                            ? externalJoinHref(r.meeting_link)
+                            : null;
                           if (!href) {
                             return <span className="text-slate-400">—</span>;
                           }

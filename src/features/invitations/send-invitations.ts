@@ -1,4 +1,5 @@
 import { firebaseClient } from "@/lib/firebase/client";
+import type { TrainingMode } from "@/lib/meetings/links";
 
 export type ChannelResult = {
   status: "sent" | "failed" | "not_configured";
@@ -25,7 +26,9 @@ type InvitationDetails = {
   sessionId: string;
   trainingRequestId: string;
   programmeTitle: string;
-  meetingPlatform: string;
+  mode: TrainingMode;
+  venue?: string;
+  meetingPlatform?: string;
   meetingLink: string;
   meetingPassword?: string;
   startsAt: string;

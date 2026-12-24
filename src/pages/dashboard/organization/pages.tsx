@@ -14,7 +14,8 @@ import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceNavBase, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import {
   externalMeetingHref,
-  meetingPlatformLabel,
+  showsMeetingLink,
+  trainingPlaceLabel,
 } from "@/lib/meetings/links";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import { withCacheBuster } from "@/lib/security/sanitize-html";
@@ -2804,9 +2805,7 @@ export function OrgAssignedTrainingsPage() {
   }
 
   function platformLabel(value: string | null, location: string | null) {
-    if (value === "in_app") return "Online Meeting";
-    const label = meetingPlatformLabel(value ?? undefined);
-    return label !== "—" ? label : location || "—";
+    return trainingPlaceLabel(value, location);
   }
 
   function externalJoinHref(raw: string | null | undefined): string | null {
@@ -2898,7 +2897,9 @@ export function OrgAssignedTrainingsPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       {(() => {
-                        const href = externalJoinHref(s.meeting_link);
+                        const href = showsMeetingLink(s.status, s.starts_at)
+                          ? externalJoinHref(s.meeting_link)
+                          : null;
                         if (!href) {
                           return <span className="text-slate-400">—</span>;
                         }

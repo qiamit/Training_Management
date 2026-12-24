@@ -25,6 +25,10 @@ type Body = {
   trainingRequestId?: string;
   participantIds?: string[];
   programmeTitle?: string;
+  /** online (default), onsite or hybrid. */
+  mode?: string;
+  /** Address of an onsite or hybrid training. */
+  venue?: string;
   meetingPlatform?: string;
   meetingLink?: string;
   meetingPassword?: string;
@@ -111,11 +115,21 @@ async function runHandler(req: Request): Promise<JsonResult> {
       return json({ error: "Failed to load participants." }, 500);
     }
 
-    const platformLabel = platformName(body.meetingPlatform || "other");
+    const mode = body.mode === "onsite" || body.mode === "hybrid" ? body.mode : "online";
+    const platformLabel =
+      mode === "onsite" ? "" : platformName(body.meetingPlatform || "other");
+    const venue =
+      mode === "online"
+        ? ""
+        : String(body.venue ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (mode !== "online" && !venue) {
+      return json({ error: "Enter the venue of this training." }, 400);
+    }
     const when = formatStartsAtIst(body.startsAt);
     const title = String(body.programmeTitle || "Training Session").trim().slice(0, 200);
-    const link = sanitizeHttpUrl(body.meetingLink);
-    const password = String(body.meetingPassword ?? "").trim().slice(0, 120);
+    const link = mode === "onsite" ? "" : sanitizeHttpUrl(body.meetingLink);
+    const password =
+      mode === "onsite" ? "" : String(body.meetingPassword ?? "").trim().slice(0, 120);
     const trainer = String(body.trainerName || "Trainer").trim().slice(0, 120);
 
     const personList = (people ?? []) as Array<{
@@ -133,6 +147,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
         title,
         when,
         platformLabel,
+        venue,
         trainer,
         link,
         password,
@@ -143,7 +158,8 @@ async function runHandler(req: Request): Promise<JsonResult> {
         session_id: body.sessionId ?? null,
         training_request_id: body.trainingRequestId ?? null,
         programme_title: title,
-        meeting_platform: body.meetingPlatform ?? null,
+        meeting_platform: mode === "onsite" ? null : (body.meetingPlatform ?? null),
+        venue: venue || null,
         meeting_password: password || null,
         starts_at: body.startsAt ?? null,
       },
@@ -184,6 +200,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
           title,
           when,
           platformLabel,
+          venue,
           trainer,
           link,
           password,
@@ -221,7 +238,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
                 name,
                 title,
                 when,
-                platformLabel,
+                [platformLabel, venue].filter(Boolean).join(" + "),
                 trainer,
                 link || "See your portal",
                 password || "Not required",
@@ -322,6 +339,7 @@ function buildPlainText(args: {
   title: string;
   when: string;
   platformLabel: string;
+  venue: string;
   trainer: string;
   link: string;
   password?: string;
@@ -332,7 +350,8 @@ function buildPlainText(args: {
     "You are invited to the following training:",
     `Programme: ${args.title}`,
     `Date & time: ${args.when}`,
-    `Platform: ${args.platformLabel}`,
+    args.platformLabel ? `Platform: ${args.platformLabel}` : "",
+    args.venue ? `Venue: ${args.venue}` : "",
     `Trainer: ${args.trainer}`,
     args.link ? `Join meeting: ${args.link}` : "",
     args.password ? `Meeting password: ${args.password}` : "",
@@ -348,6 +367,7 @@ function buildEmailHtml(args: {
   title: string;
   when: string;
   platformLabel: string;
+  venue: string;
   trainer: string;
   link: string;
   password?: string;
@@ -361,7 +381,8 @@ function buildEmailHtml(args: {
       <ul>
         <li><strong>Programme:</strong> ${escapeHtml(args.title)}</li>
         <li><strong>Date &amp; time:</strong> ${escapeHtml(args.when)}</li>
-        <li><strong>Platform:</strong> ${escapeHtml(args.platformLabel)}</li>
+        ${args.platformLabel ? `<li><strong>Platform:</strong> ${escapeHtml(args.platformLabel)}</li>` : ""}
+        ${args.venue ? `<li><strong>Venue:</strong> ${escapeHtml(args.venue)}</li>` : ""}
         <li><strong>Trainer:</strong> ${escapeHtml(args.trainer)}</li>
         ${
           password

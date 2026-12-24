@@ -14,6 +14,9 @@ if (getApps().length === 0) {
 
 export const adminAuth = getAuth();
 export const adminDb = getFirestore();
+// AI answers leave optional fields out (a written question has no options).
+// Without this, one such field makes Firestore refuse the whole document.
+adminDb.settings({ ignoreUndefinedProperties: true });
 export const adminBucket = getStorage().bucket(STORAGE_BUCKET);
 
 export function nowIso(): string {

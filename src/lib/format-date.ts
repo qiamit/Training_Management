@@ -21,8 +21,14 @@ export function formatDate(value: DateInput, fallback = "—") {
   );
 }
 
-/** "28 Dec 2026, 2:22 pm" */
+/**
+ * "28 Dec 2026, 2:22 pm". A day saved without a time shows the day alone: read
+ * as a moment it is midnight UTC, which Indian screens showed as 5:30 am.
+ */
 export function formatDateTime(value: DateInput, fallback = "—") {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return formatDate(value, fallback);
+  }
   return format(
     value,
     {
