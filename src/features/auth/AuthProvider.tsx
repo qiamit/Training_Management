@@ -16,6 +16,7 @@ import {
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   type User,
+  type UserCredential,
 } from "firebase/auth";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import { bootstrapSuperAdminEmails } from "@/lib/firebase/config";
@@ -26,6 +27,7 @@ import {
   savePendingSignup,
 } from "@/lib/firebase/auth-provisioning";
 import type { AppRole, Profile } from "@/lib/firebase/types";
+import { secondStep } from "@/lib/auth/two-step";
 import {
   effectiveQiMode,
   dashboardPathForRole,
@@ -36,6 +38,13 @@ import {
 
 export type AuthSession = {
   user: User;
+};
+
+export type SignInResult = {
+  error?: string;
+  profile?: Profile | null;
+  /** The password was right and 2-step login is on: call this with the code. */
+  enterCode?: (code: string) => Promise<SignInResult>;
 };
 
 type AuthContextValue = {
@@ -54,7 +63,7 @@ type AuthContextValue = {
     email: string,
     password: string,
     continuePath?: string,
-  ) => Promise<{ error?: string; profile?: Profile | null }>;
+  ) => Promise<SignInResult>;
   signUp: (
     portal: LoginRole,
     form: Record<string, string>,
@@ -251,12 +260,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (email: string, password: string, continuePath?: string) => {
-      try {
-        const cred = await signInWithEmailAndPassword(
-          firebaseAuth,
-          email.trim(),
-          password,
-        );
+      const finish = async (cred: UserCredential): Promise<SignInResult> => {
         let loadedProfile = await reloadProfile();
 
         // First sign-in after signup: the profile is created only once the
@@ -290,12 +294,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
         return { profile: loadedProfile };
-      } catch (err) {
-        return {
-          error:
-            err instanceof Error ? err.message : "Failed to sign in.",
-        };
-      }
+      };
+      const attempt = async (
+        step: () => Promise<UserCredential>,
+      ): Promise<SignInResult> => {
+        try {
+          return await finish(await step());
+        } catch (err) {
+          const next = secondStep(err);
+          if (next) return { enterCode: (code) => attempt(() => next(code)) };
+          return {
+            error:
+              err instanceof Error ? err.message : "Failed to sign in.",
+          };
+        }
+      };
+      return attempt(() =>
+        signInWithEmailAndPassword(firebaseAuth, email.trim(), password),
+      );
     },
     [reloadProfile],
   );

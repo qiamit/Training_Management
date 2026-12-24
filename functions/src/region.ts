@@ -5,8 +5,9 @@
 export const REGION = "asia-south1";
 
 /**
- * Uploaded files. This bucket is in the same region as the functions; the
- * project's default bucket is in the US and is not used. The website's bucket
+ * Uploaded files: the project's default bucket, in the US. Google's free
+ * storage (5 GB, and 100 GB of downloads a month) exists only in three US
+ * regions; a bucket in Mumbai is paid from the first file. The website's bucket
  * (`VITE_FIREBASE_STORAGE_BUCKET`) and `.firebaserc` must name the same one.
  */
-export const STORAGE_BUCKET = "training-management-8b88e-mumbai";
+export const STORAGE_BUCKET = "training-management-8b88e.firebasestorage.app";

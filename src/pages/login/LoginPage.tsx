@@ -9,7 +9,7 @@ import {
 import { BrandLockup } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
 import { InfoHint } from "@/components/info-hint";
-import { useAuth } from "@/features/auth/AuthProvider";
+import { useAuth, type SignInResult } from "@/features/auth/AuthProvider";
 import {
   TRAINING_PARAM,
   forgetTraining,
@@ -21,6 +21,7 @@ import {
   useTrainingLookup,
   withTraining,
 } from "@/features/join-training/chosen-training";
+import { authErrorMessage } from "@/lib/auth/auth-errors";
 import { BRAND } from "@/lib/brand";
 import { formatDate } from "@/lib/format-date";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
@@ -57,23 +58,6 @@ const portalQuotes: Record<LoginRole, { quote: string; author: string }> = {
     author: "Mahatma Gandhi",
   },
 };
-
-/** Plain wording for the sign-in errors people actually meet. */
-function authErrorMessage(message: string): string {
-  if (/invalid-credential|user-not-found|wrong-password/.test(message)) {
-    return "Email or password is incorrect.";
-  }
-  if (message.includes("email-already-in-use")) {
-    return "An account with this email already exists. Sign in instead.";
-  }
-  if (message.includes("too-many-requests")) {
-    return "Too many attempts. Please wait a few minutes and try again.";
-  }
-  if (message.includes("network-request-failed")) {
-    return "No internet connection. Please check and try again.";
-  }
-  return message;
-}
 
 export function LoginPage() {
   const { role: roleParam } = useParams();
@@ -150,9 +134,12 @@ export function LoginPage() {
   }
 
   const [resettingPassword, setResettingPassword] = useState(false);
+  // Set once the password was right and the account asks for its second step.
+  const [enterCode, setEnterCode] = useState<SignInResult["enterCode"]>();
 
   useEffect(() => {
     setMode(initialMode);
+    setEnterCode(undefined);
     setError(null);
     setMessage(null);
     setForm(() => {
@@ -249,11 +236,13 @@ export function LoginPage() {
 
     try {
       if (mode === "login") {
-        const result = await signIn(
-          form.email ?? "",
-          form.password ?? "",
-          continuePath,
-        );
+        const result = enterCode
+          ? await enterCode(form.code ?? "")
+          : await signIn(form.email ?? "", form.password ?? "", continuePath);
+        if (result.enterCode) {
+          setEnterCode(() => result.enterCode);
+          return;
+        }
         if (result.error) {
           setError(authErrorMessage(result.error));
           return;
@@ -410,9 +399,24 @@ export function LoginPage() {
     },
   ];
 
+  const codeFields: SignupField[] = [
+    {
+      name: "code",
+      label: "6-Digit Code",
+      type: "text",
+      required: true,
+      placeholder: "123456",
+      fullWidth: true,
+      helpText:
+        "Open the authenticator app on your phone and enter the code it shows for this account.",
+    },
+  ];
+
   const fields =
     mode === "login"
-      ? loginFields
+      ? enterCode
+        ? codeFields
+        : loginFields
       : inviteToken || form.inviteToken
         ? inviteFields
         : activeConfig.signupFields;
@@ -452,6 +456,11 @@ export function LoginPage() {
     setMessage(null);
   }
 
+  function leaveCode() {
+    setEnterCode(undefined);
+    setForm((prev) => ({ ...prev, password: "", code: "" }));
+  }
+
   return (
     <div className="app-theme flex h-dvh flex-col overflow-y-auto bg-surface-alt text-ink">
       <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between border-b border-line bg-bar px-4 backdrop-blur-xl sm:px-8">
@@ -487,7 +496,7 @@ export function LoginPage() {
           </div>
 
           <div className="mt-6 rounded-2xl bg-white p-5 shadow-card sm:p-7">
-            {isTrainerPortal ? null : (
+            {isTrainerPortal || enterCode ? null : (
               <div
                 className="segmented mb-5 grid grid-cols-2"
                 role="group"
@@ -589,6 +598,13 @@ export function LoginPage() {
                       type={field.type}
                       required={field.required}
                       placeholder={field.placeholder}
+                      {...(field.name === "code"
+                        ? {
+                            inputMode: "numeric" as const,
+                            autoComplete: "one-time-code",
+                            autoFocus: true,
+                          }
+                        : {})}
                       value={
                         form[field.name] ??
                         (field.name === "inviteToken" ? inviteToken : "")
@@ -616,7 +632,21 @@ export function LoginPage() {
                 </p>
               ) : null}
 
-              {mode === "login" ? (
+              {enterCode ? (
+                <div className="col-span-full flex justify-end">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setError(null);
+                      leaveCode();
+                    }}
+                    className="text-xs font-medium text-accent-ink hover:text-accent disabled:opacity-60"
+                  >
+                    Back to Sign In
+                  </button>
+                </div>
+              ) : mode === "login" ? (
                 <div className="col-span-full flex justify-end">
                   <button
                     type="button"
