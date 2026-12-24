@@ -20,14 +20,14 @@ Vite + React + TypeScript + Tailwind SPA backed by **Firebase** (Authentication,
 
 - **Project ID:** `training-management-8b88e`
 - **Auth Domain:** `training-management-8b88e.firebaseapp.com`
-- **Storage Bucket:** `training-management-8b88e.firebasestorage.app`
+- **Storage Bucket:** `training-management-8b88e-mumbai` (see [File storage](#file-storage))
 
 ## Local setup
 
 1. In the [Firebase Console](https://console.firebase.google.com/project/training-management-8b88e), enable:
    - **Authentication** → Sign-in method → **Email/Password**
    - **Cloud Firestore** (in Production mode)
-   - **Storage** (default bucket `training-management-8b88e.firebasestorage.app`)
+   - **Storage**, with the bucket from [File storage](#file-storage)
    - **Hosting**
    - **Functions** (Blaze plan required for Cloud Functions)
 
@@ -79,6 +79,43 @@ The database and the Cloud Functions are both in Mumbai (`asia-south1`). The
 functions' region is set in `functions/src/region.ts`, the one the website calls
 in `VITE_FIREBASE_FUNCTIONS_REGION` (default in `src/lib/firebase/config.ts`):
 change them together. A database's location can never be changed.
+
+## File storage
+
+Uploaded files are in the bucket `training-management-8b88e-mumbai`, next to the
+database. The project's default bucket (`…firebasestorage.app`) is in the US and
+is not used. The bucket is named in `functions/src/region.ts`,
+`VITE_FIREBASE_STORAGE_BUCKET` (`.env`, default in `src/lib/firebase/config.ts`)
+and `.firebaserc`, which decides where `storage.rules` is deployed.
+
+Set up once per project, **before** the first deploy that uses the bucket:
+
+```bash
+PROJECT=training-management-8b88e
+BUCKET=$PROJECT-mumbai
+ACCOUNT=1039820052211-compute@developer.gserviceaccount.com   # runs the functions
+
+# 1. The bucket, and Firebase's access to it
+gcloud storage buckets create gs://$BUCKET --project=$PROJECT --location=asia-south1 \
+  --uniform-bucket-level-access --public-access-prevention
+curl -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" -d '{}' \
+  "https://firebasestorage.googleapis.com/v1beta/projects/$PROJECT/buckets/$BUCKET:addFirebase"
+
+# 2. Let the website read files with fetch (certificates, slides, study material)
+gcloud storage buckets update gs://$BUCKET --cors-file=storage.cors.json
+
+# 3. Let the functions make links to study material
+gcloud services enable iamcredentials.googleapis.com --project=$PROJECT
+gcloud iam service-accounts add-iam-policy-binding $ACCOUNT --project=$PROJECT \
+  --member="serviceAccount:$ACCOUNT" --role=roles/iam.serviceAccountTokenCreator
+```
+
+Learners open study material through a link that `studyMaterial` makes after
+checking their trainings. It opens one file, straight from storage, for five
+minutes. Without step 3 the function sends the file itself: that works, but many
+learners opening large files together would fill it up. AI slides always go
+through the function, which removes the trainer notes.
 
 ## Email and WhatsApp invitations
 
@@ -167,8 +204,9 @@ tests/               Automatic tests (unit, and rules and flows on emulators)
 firestore.rules      Role-based Firestore security rules
 firestore.indexes.json
 storage.rules        Firebase Storage rules (org-assets, training-assets, certificates)
+storage.cors.json    Websites that may read files from the storage bucket
 firebase.json        Firebase Hosting, Firestore, Storage, and Functions configuration
-.firebaserc          Default Firebase project alias (training-management-8b88e)
+.firebaserc          Default Firebase project and the bucket storage.rules is deployed to
 ```
 
 ## Scripts
@@ -179,8 +217,8 @@ firebase.json        Firebase Hosting, Firestore, Storage, and Functions configu
 | `npm run build` | Type-check (`tsc -b`) and production build (`dist/`) |
 | `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
 | `npm run lint` | Lint with Oxlint |
-| `npm test` | Tests for GST, invoices, QR codes, payers and question papers |
-| `npm run test:emulators` | Tests for the database and file rules, payments, certificates and reminders, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
+| `npm test` | Tests for GST, invoices, QR codes, payers, question papers and opening study material |
+| `npm run test:emulators` | Tests for the database and file rules, payments, certificates, reminders and study material, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build and deploy everything to Firebase |
 | `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |

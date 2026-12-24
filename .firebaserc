@@ -1,5 +1,14 @@
 {
   "projects": {
     "default": "training-management-8b88e"
+  },
+  "targets": {
+    "training-management-8b88e": {
+      "storage": {
+        "files": [
+          "training-management-8b88e-mumbai"
+        ]
+      }
+    }
   }
 }

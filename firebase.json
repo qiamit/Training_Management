@@ -53,9 +53,12 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
-  "storage": {
-    "rules": "storage.rules"
-  },
+  "storage": [
+    {
+      "target": "files",
+      "rules": "storage.rules"
+    }
+  ],
   "functions": [
     {
       "source": "functions",
