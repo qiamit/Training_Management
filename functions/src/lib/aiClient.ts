@@ -44,25 +44,27 @@ export async function resolvePlatformAiConfig(
       .maybeSingle(),
   ]);
 
-  if (!settings?.ai_enabled) {
+  // An active provider means AI is on. ai_enabled only repeats that, and a save
+  // from a settings page opened earlier can write an old value over it.
+  if (!activeProvider && !settings?.ai_enabled) {
     return {
-      error: "AI is disabled. Enable it in Company Setting → AI Setting.",
+      error: "AI is off. Set a provider to Active in Company Setting → AI Setting.",
       status: 400,
     };
   }
 
   const provider = String(
-    activeProvider?.provider || settings.ai_provider || "openai",
+    activeProvider?.provider || settings?.ai_provider || "openai",
   )
     .toLowerCase()
     .trim();
   const isAnthropic = provider === "anthropic" || provider === "claude";
   const model = String(
     activeProvider?.model_name ||
-      settings.ai_model ||
+      settings?.ai_model ||
       (isAnthropic ? DEFAULT_ANTHROPIC_MODEL : "gpt-4o-mini"),
   ).trim();
-  const apiKey = (await providerKey(activeProvider)) || String(settings.ai_api_key ?? "").trim();
+  const apiKey = (await providerKey(activeProvider)) || String(settings?.ai_api_key ?? "").trim();
 
   if (!apiKey) {
     return {
@@ -77,7 +79,7 @@ export async function resolvePlatformAiConfig(
       provider,
       model,
       apiKey,
-      systemPrompt: String(settings.ai_system_prompt ?? "").trim(),
+      systemPrompt: String(settings?.ai_system_prompt ?? "").trim(),
       platformOrgId: String(platformOrg.id),
     },
   };
