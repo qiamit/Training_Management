@@ -30,6 +30,7 @@ import type {
   TrainingRequest,
 } from "@/lib/firebase/types";
 import { loadBillingSettings } from "@/lib/invoices/billing-settings";
+import { formatInrShort } from "@/lib/invoices/money";
 import {
   computeInvoiceTotals,
   organizationBuyer,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/invoices/snapshot";
 import { Icon } from "@/components/icon";
 import { formatDate, formatDateTime } from "@/lib/format-date";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 
 type BankDetails = {
   bank_name: string | null;
@@ -70,14 +72,6 @@ type TrainingPaymentRow = {
   linkSentAt: string | null;
   invoice: Invoice | null;
 };
-
-function inr(cents: number) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(cents / 100);
-}
 
 function statusLabel(status: TrainingParticipantPaymentStatus) {
   switch (status) {
@@ -259,6 +253,7 @@ export function OrgTrainingPaymentPage() {
             payment: pay,
           };
         });
+        participants.sort((a, b) => a.name.localeCompare(b.name));
         const amounts = pays.map((p) => p.amount_cents);
         const perPersonCents = amounts[0] ?? 0;
         const totalCents = pays
@@ -277,7 +272,7 @@ export function OrgTrainingPaymentPage() {
           trainingCode: r.training_code || "—",
           title:
             (r.programme_id && programmeMap.get(r.programme_id)) ||
-            r.title.replace(/^(Request|Assigned):\s*/i, "") ||
+            plainTrainingTitle(r.title) ||
             "Training",
           trainingDate: r.training_date,
           status: r.status,
@@ -450,10 +445,10 @@ export function OrgTrainingPaymentPage() {
                       {row.participants.length}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-right text-slate-800">
-                      {inr(row.perPersonCents)}
+                      {formatInrShort(row.perPersonCents)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-right font-semibold text-slate-900">
-                      {inr(payableFor(row))}
+                      {formatInrShort(payableFor(row))}
                       {payableFor(row) !== row.totalCents ? (
                         <span className="block text-[10px] font-normal text-slate-500">
                           incl. GST
@@ -564,7 +559,7 @@ export function OrgTrainingPaymentPage() {
                           {p.email}
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2 text-center">
-                          {inr(p.payment.amount_cents)}
+                          {formatInrShort(p.payment.amount_cents)}
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2 text-center">
                           <span
@@ -585,7 +580,7 @@ export function OrgTrainingPaymentPage() {
                         Total ({activeRow.participants.length} persons)
                       </td>
                       <td className="border-t border-slate-200 px-3 py-2.5 text-center text-indigo-700">
-                        {inr(activeRow.totalCents)}
+                        {formatInrShort(activeRow.totalCents)}
                       </td>
                       <td className="border-t border-slate-200 px-3 py-2.5 text-center text-slate-500">
                         —
@@ -653,7 +648,7 @@ export function OrgTrainingPaymentPage() {
                         </p>
                       ) : null}
                       <p className="mt-1 text-xs text-slate-500">
-                        Amount: {inr(payableFor(activeRow))}
+                        Amount: {formatInrShort(payableFor(activeRow))}
                       </p>
                     </div>
                   </div>
@@ -674,7 +669,7 @@ export function OrgTrainingPaymentPage() {
                         <span className="font-mono font-semibold">
                           {activeRow.invoice.invoice_number}
                         </span>{" "}
-                        · Total {inr(activeRow.invoice.amount_cents)}
+                        · Total {formatInrShort(activeRow.invoice.amount_cents)}
                       </p>
                     ) : totals ? (
                       <div className="w-full max-w-sm">

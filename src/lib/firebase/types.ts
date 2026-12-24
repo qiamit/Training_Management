@@ -273,6 +273,8 @@ export type AssessmentAttempt = {
 export type Certificate = {
   id: string;
   user_id: string;
+  /** Missing on certificates made before trainings were recorded here. */
+  training_request_id?: string | null;
   programme_id: string | null;
   session_id: string | null;
   title: string;

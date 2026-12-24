@@ -10,6 +10,7 @@ import {
   useWorkspaceReadOnly,
   useWorkspaceScopedProfile,
 } from "@/features/workspace/WorkspacePreview";
+import { ActionNotice } from "@/components/action-notice";
 import { AiMarksBar, AiMarksNote } from "@/features/evaluations/AiMarksBar";
 import { useAiMarks } from "@/features/evaluations/use-ai-marks";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
@@ -23,6 +24,11 @@ import {
   printCertificateHtml,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
+import { certificateOfTraining } from "@/lib/certificates/match";
+import {
+  certificatePaymentState,
+  type CertificatePaymentState,
+} from "@/lib/certificates/payment-gate";
 import {
   certificateVerifyUrl,
   loadCertificateVerification,
@@ -64,6 +70,7 @@ import { Icon } from "@/components/icon";
 import { InfoHint } from "@/components/info-hint";
 import { TablePager } from "@/components/table-pager";
 import { formatDate, formatDateTime } from "@/lib/format-date";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 
 type CertificateLetterhead = {
   companyName: string;
@@ -283,38 +290,30 @@ function effectivenessLabel(
   }
 }
 
+type EffectivenessRating = "effective" | "partial" | "not_effective";
+type EffectivenessDraft = { rating: EffectivenessRating | ""; notes: string };
+
+function savedEffectiveness(row: EvalRow): EffectivenessDraft {
+  return {
+    rating: row.effectiveness_rating ?? "",
+    notes: row.effectiveness_notes ?? "",
+  };
+}
+
 function EffectivenessRow({
   row,
   busy,
-  suggestion,
+  draft,
+  onChange,
   onSave,
 }: {
   row: EvalRow;
   busy: boolean;
-  suggestion?: {
-    rating: "effective" | "partial" | "not_effective";
-    notes: string;
-  } | null;
-  onSave: (
-    rating: "effective" | "partial" | "not_effective",
-    notes: string,
-  ) => void;
+  draft: EffectivenessDraft;
+  onChange: (draft: EffectivenessDraft) => void;
+  onSave: () => void;
 }) {
-  const [rating, setRating] = useState<
-    "effective" | "partial" | "not_effective" | ""
-  >(row.effectiveness_rating ?? "");
-  const [notes, setNotes] = useState(row.effectiveness_notes ?? "");
-
-  useEffect(() => {
-    setRating(row.effectiveness_rating ?? "");
-    setNotes(row.effectiveness_notes ?? "");
-  }, [row.id, row.effectiveness_rating, row.effectiveness_notes]);
-
-  useEffect(() => {
-    if (!suggestion) return;
-    setRating(suggestion.rating);
-    setNotes(suggestion.notes);
-  }, [suggestion]);
+  const { rating, notes } = draft;
 
   return (
     <tr className="hover:bg-slate-50/80">
@@ -348,13 +347,10 @@ function EffectivenessRow({
             value={rating}
             disabled={busy}
             onChange={(e) =>
-              setRating(
-                e.target.value as
-                  | "effective"
-                  | "partial"
-                  | "not_effective"
-                  | "",
-              )
+              onChange({
+                rating: e.target.value as EffectivenessRating | "",
+                notes,
+              })
             }
           >
             <option value="">Select rating</option>
@@ -365,10 +361,7 @@ function EffectivenessRow({
           <button
             type="button"
             disabled={busy || !rating}
-            onClick={() => {
-              if (!rating) return;
-              onSave(rating, notes);
-            }}
+            onClick={onSave}
             className="rounded-lg bg-violet-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
           >
             {busy ? "Saving…" : "Save"}
@@ -382,7 +375,7 @@ function EffectivenessRow({
           placeholder="Optional notes"
           value={notes}
           disabled={busy}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={(e) => onChange({ rating, notes: e.target.value })}
         />
       </td>
     </tr>
@@ -526,7 +519,7 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
       .map((o) => [o.id, o.name.trim()]),
   );
 
-  return rows.map((e) => {
+  const named = rows.map((e): EvalRow => {
     const person = personById.get(e.user_id);
     return {
       ...e,
@@ -543,6 +536,29 @@ async function loadTrainees(group: ProgrammeEvalGroup): Promise<EvalRow[]> {
         : null,
     };
   });
+  return named.sort((a, b) => a.trainee_name.localeCompare(b.trainee_name));
+}
+
+/** Per trainee: may a held certificate be released? Throws when unreadable. */
+async function loadPaymentStates(
+  trainingRequestId: string,
+  trainees: EvalRow[],
+): Promise<Record<string, CertificatePaymentState>> {
+  const ofTraining = firebaseClient
+    .from("training_participant_payments")
+    .select("*")
+    .eq("training_request_id", trainingRequestId);
+  const { data, error } = await (trainees.length === 1
+    ? ofTraining.eq("user_id", trainees[0].user_id)
+    : ofTraining);
+  if (error) throw new Error(error.message);
+  const payments = (data ?? []) as TrainingParticipantPayment[];
+  return Object.fromEntries(
+    trainees.map((t) => [
+      t.user_id,
+      certificatePaymentState(payments.filter((p) => p.user_id === t.user_id)),
+    ]),
+  );
 }
 
 /** Stands in for the trainees while they are read, or when there are none. */
@@ -608,18 +624,23 @@ export function QiEvaluationPage() {
     null,
   );
   const [effectivenessAiBusy, setEffectivenessAiBusy] = useState(false);
-  const [effectivenessSuggestions, setEffectivenessSuggestions] = useState<
-    Record<
-      string,
-      { rating: "effective" | "partial" | "not_effective"; notes: string }
-    >
+  /** Ratings changed by hand or suggested by AI, until they are saved. */
+  const [effectivenessDrafts, setEffectivenessDrafts] = useState<
+    Record<string, EffectivenessDraft>
   >({});
   const [certificatesByUser, setCertificatesByUser] = useState<
     Record<string, StaffCertificate>
   >({});
   // Until then "Generate" could make a second certificate for someone.
   const [certificatesLoaded, setCertificatesLoaded] = useState(false);
+  /** Null while unknown, or when this login may not read the charges. */
+  const [paymentStates, setPaymentStates] = useState<Record<
+    string,
+    CertificatePaymentState
+  > | null>(null);
   const [certBusyId, setCertBusyId] = useState<string | null>(null);
+  /** Text of the running "for all" button, e.g. "Sending 3 of 12…". */
+  const [certProgress, setCertProgress] = useState<string | null>(null);
   const [viewCert, setViewCert] = useState<{
     title: string;
     html: string;
@@ -645,7 +666,9 @@ export function QiEvaluationPage() {
     signatoryName: "",
     signatoryDesignation: "",
   });
-  const [sendLinkRow, setSendLinkRow] = useState<EvalRow | null>(null);
+  const [sendLinkRows, setSendLinkRows] = useState<EvalRow[]>([]);
+  /** Links sent so far; null when nothing is being sent. */
+  const [linksSent, setLinksSent] = useState<number | null>(null);
   const [sendPapers, setSendPapers] = useState<ProgrammeTrainingAsset[]>([]);
   const [sendPaperId, setSendPaperId] = useState("");
   const [sendInstructions, setSendInstructions] = useState("");
@@ -701,7 +724,7 @@ export function QiEvaluationPage() {
           training_date: req.training_date ?? null,
           programme_title:
             (req.programme_id && programmeTitles[req.programme_id]) ||
-            req.title.replace(/^Request:\s*/i, "") ||
+            plainTrainingTitle(req.title) ||
             "Programme",
           programme_id: req.programme_id,
           trainee_count: new Set((req.employee_ids ?? []).filter(Boolean)).size,
@@ -901,30 +924,45 @@ export function QiEvaluationPage() {
     );
   }
 
-  async function openSendLinkModal(row: EvalRow) {
+  /** Closes the opened training; its messages belong to it. */
+  function closeView() {
+    setOpenView(null);
     setError(null);
     setMessage(null);
-    setSendError(null);
-    setSendLinkRow(row);
-    setSendInstructions("");
-    setSendPaperId("");
+    setEffectivenessDrafts({});
+    setCertificatesByUser({});
+  }
+
+  function closeSendLink() {
+    setSendLinkRows([]);
     setSendPapers([]);
-    if (!row.programme_id) {
+    setSendPaperId("");
+    setSendInstructions("");
+    setSendError(null);
+  }
+
+  /** All trainees belong to the opened training, so they share its papers. */
+  async function openSendLinkModal(targets: EvalRow[]) {
+    const programmeId = targets[0]?.programme_id;
+    setError(null);
+    setMessage(null);
+    if (!programmeId) {
       setError("Programme is missing on this evaluation row.");
-      setSendLinkRow(null);
       return;
     }
+    closeSendLink();
+    setSendLinkRows(targets);
     setLoadingSendPapers(true);
     try {
       const { data, error: loadErr } = await firebaseClient
         .from("programme_training_assets")
         .select("*")
-        .eq("programme_id", row.programme_id)
+        .eq("programme_id", programmeId)
         .eq("category", "question_paper")
         .order("created_at", { ascending: false });
       if (loadErr) {
         setError(loadErr.message);
-        setSendLinkRow(null);
+        closeSendLink();
         return;
       }
       const papers = (data ?? []) as ProgrammeTrainingAsset[];
@@ -938,18 +976,75 @@ export function QiEvaluationPage() {
     }
   }
 
+  /** Puts the paper on one trainee's evaluation; throws when that fails. */
+  async function sendQuestionLink(
+    row: EvalRow,
+    questions: TraineeEvaluationQuestion[],
+    paper: { id: string; label: string; instructions: string },
+  ) {
+    const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
+    // Keys first: if this fails the trainee never receives a paper that
+    // cannot be marked, and the paper itself never carries the answers.
+    const { publicQuestions, keys } = splitAnswerKeys(questions);
+    await saveAnswerKeys(row.id, row.training_request_id, keys);
+    const { error: updErr } = await firebaseClient
+      .from("trainee_evaluations")
+      .update({
+        questions: publicQuestions,
+        max_score: maxScore,
+        // Answers are matched by question number, so answers to a different
+        // paper must not carry over to this one.
+        ...(sameQuestions(row.questions, publicQuestions)
+          ? {}
+          : { answers: null, submitted_at: null }),
+        status: "link_sent",
+        link_sent_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", row.id);
+    if (updErr) throw new Error(updErr.message);
+
+    const { data: trainee } = await firebaseClient
+      .from("profiles")
+      .select("role")
+      .eq("id", row.user_id)
+      .maybeSingle();
+    const evalPath =
+      (trainee as Profile | null)?.role === "org_admin"
+        ? "/dashboard/organization/evaluations"
+        : "/dashboard/individual/evaluations";
+
+    const bodyParts = [
+      `Please open My Evaluations and submit your online answers for "${row.programme_title}".`,
+      `Paper: ${paper.label}.`,
+      paper.instructions ? `Instructions: ${paper.instructions}` : "",
+    ].filter(Boolean);
+
+    await firebaseClient.from("app_notifications").insert({
+      user_id: row.user_id,
+      title: `Question paper: ${row.programme_title}`,
+      body: bodyParts.join(" "),
+      link: evalPath,
+      kind: "evaluation_invite",
+      metadata: {
+        evaluation_id: row.id,
+        question_paper_asset_id: paper.id,
+        instructions: paper.instructions || null,
+      },
+    });
+  }
+
   async function confirmSendQuestionLink() {
-    if (!sendLinkRow?.programme_id) return;
+    const targets = sendLinkRows;
+    const programmeId = targets[0]?.programme_id;
+    if (!programmeId) return;
     if (!sendPaperId) {
       setSendError("Select a question paper for this training programme.");
       return;
     }
-    const row = sendLinkRow;
-    const programmeId = sendLinkRow.programme_id;
-    const instructions = sendInstructions.trim();
     setSendError(null);
     setMessage(null);
-    setBusyId(row.id);
+    setLinksSent(0);
     try {
       let questions: TraineeEvaluationQuestion[];
       try {
@@ -968,113 +1063,121 @@ export function QiEvaluationPage() {
         );
         return;
       }
-      const selectedPaper = sendPapers.find((p) => p.id === sendPaperId);
-      const maxScore = questions.reduce((s, q) => s + (q.marks || 0), 0);
-      // Keys first: if this fails the trainee never receives a paper that
-      // cannot be marked, and the paper itself never carries the answers.
-      const { publicQuestions, keys } = splitAnswerKeys(questions);
-      try {
-        await saveAnswerKeys(row.id, row.training_request_id, keys);
-      } catch (keyErr) {
+      const paper = {
+        id: sendPaperId,
+        label: selectedSendPaper?.file_name || "Question paper",
+        instructions: sendInstructions.trim(),
+      };
+      const failed: EvalRow[] = [];
+      let reason = "";
+      for (let i = 0; i < targets.length; i += 5) {
+        await Promise.all(
+          targets.slice(i, i + 5).map(async (row) => {
+            try {
+              await sendQuestionLink(row, questions, paper);
+              setLinksSent((n) => (n ?? 0) + 1);
+            } catch (err) {
+              failed.push(row);
+              reason = err instanceof Error ? err.message : "Please try again.";
+            }
+          }),
+        );
+      }
+      const sent = targets.length - failed.length;
+      if (sent > 0) {
+        setMessage(
+          `Question paper link sent to ${
+            sent === 1
+              ? targets.find((t) => !failed.includes(t))?.trainee_name
+              : `${sent} trainees`
+          }.`,
+        );
+        await reloadTrainees();
+      }
+      if (failed.length) {
+        // Only these are left, so pressing Send Link again tries them once more.
+        setSendLinkRows(failed);
         setSendError(
-          keyErr instanceof Error
-            ? keyErr.message
-            : "Could not save the answer key.",
+          `Not sent to ${failed.map((f) => f.trainee_name).join(", ")}: ${reason}`,
         );
         return;
       }
-      const { error: updErr } = await firebaseClient
-        .from("trainee_evaluations")
-        .update({
-          questions: publicQuestions,
-          max_score: maxScore,
-          // Answers are matched by question number, so answers to a different
-          // paper must not carry over to this one.
-          ...(sameQuestions(row.questions, publicQuestions)
-            ? {}
-            : { answers: null, submitted_at: null }),
-          status: "link_sent",
-          link_sent_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", row.id);
-      if (updErr) {
-        setSendError(updErr.message);
-        return;
-      }
-
-      const { data: trainee } = await firebaseClient
-        .from("profiles")
-        .select("role")
-        .eq("id", row.user_id)
-        .maybeSingle();
-      const evalPath =
-        (trainee as Profile | null)?.role === "org_admin"
-          ? "/dashboard/organization/evaluations"
-          : "/dashboard/individual/evaluations";
-
-      const paperLabel = selectedPaper?.file_name || "Question paper";
-      const bodyParts = [
-        `Please open My Evaluations and submit your online answers for "${row.programme_title}".`,
-        `Paper: ${paperLabel}.`,
-        instructions ? `Instructions: ${instructions}` : "",
-      ].filter(Boolean);
-
-      await firebaseClient.from("app_notifications").insert({
-        user_id: row.user_id,
-        title: `Question paper: ${row.programme_title}`,
-        body: bodyParts.join(" "),
-        link: evalPath,
-        kind: "evaluation_invite",
-        metadata: {
-          evaluation_id: row.id,
-          question_paper_asset_id: sendPaperId,
-          instructions: instructions || null,
-        },
-      });
-
-      setMessage(`Question paper link sent to ${row.trainee_name}.`);
-      setSendLinkRow(null);
-      setSendPapers([]);
-      setSendPaperId("");
-      setSendInstructions("");
-      await reloadTrainees();
+      closeSendLink();
     } finally {
-      setBusyId(null);
+      setLinksSent(null);
     }
   }
 
-  async function saveEffectiveness(
-    row: EvalRow,
-    rating: "effective" | "partial" | "not_effective",
-    notes: string,
-  ) {
+  const effectivenessDraft = (row: EvalRow) =>
+    effectivenessDrafts[row.id] ?? savedEffectiveness(row);
+
+  const unsavedEffectiveness = rows.filter((row) => {
+    const draft = effectivenessDraft(row);
+    const saved = savedEffectiveness(row);
+    return (
+      draft.rating !== "" &&
+      (draft.rating !== saved.rating || draft.notes !== saved.notes)
+    );
+  });
+
+  async function saveEffectiveness(targets: EvalRow[]) {
     setError(null);
     setMessage(null);
-    setEffectivenessBusyId(row.id);
-    const { error: updErr } = await firebaseClient
-      .from("trainee_evaluations")
-      .update({
-        effectiveness_rating: rating,
-        effectiveness_notes: notes.trim() || null,
-        effectiveness_rated_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", row.id);
-    setEffectivenessBusyId(null);
-    if (updErr) {
-      setError(updErr.message);
-      return;
+    const saved: EvalRow[] = [];
+    try {
+      for (const row of targets) {
+        const draft = effectivenessDraft(row);
+        if (!draft.rating) continue;
+        setEffectivenessBusyId(row.id);
+        const { error: updErr } = await firebaseClient
+          .from("trainee_evaluations")
+          .update({
+            effectiveness_rating: draft.rating,
+            effectiveness_notes: draft.notes.trim() || null,
+            effectiveness_rated_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", row.id);
+        if (updErr) {
+          setError(
+            `The rating of ${row.trainee_name} could not be saved: ${updErr.message}`,
+          );
+          break;
+        }
+        saved.push(row);
+      }
+      if (!saved.length) return;
+      setMessage(
+        `Training effectiveness saved for ${
+          saved.length === 1
+            ? saved[0].trainee_name
+            : `${saved.length} trainees`
+        }.`,
+      );
+      await reloadTrainees();
+      setEffectivenessDrafts((prev) => {
+        const next = { ...prev };
+        for (const row of saved) delete next[row.id];
+        return next;
+      });
+    } finally {
+      setEffectivenessBusyId(null);
     }
-    setMessage(`Training effectiveness saved for ${row.trainee_name}.`);
-    await reloadTrainees();
   }
 
   async function runAiEffectiveness() {
     if (!effectivenessGroup) return;
     setError(null);
     setMessage(null);
-    const liveTrainees = rows;
+    // Without a marked test AI knows nothing about what a trainee learned.
+    const tested = rows.filter((row) => row.status === "evaluated");
+    const untested = rows.length - tested.length;
+    if (!tested.length) {
+      setError(
+        "AI rates trainees from their marked tests. Evaluate at least one trainee first.",
+      );
+      return;
+    }
 
     setEffectivenessAiBusy(true);
     try {
@@ -1089,7 +1192,7 @@ export function QiEvaluationPage() {
       }>("rate-training-effectiveness", {
         body: {
           programmeTitle: effectivenessGroup.programme_title,
-          trainees: liveTrainees.map((t) => ({
+          trainees: tested.map((t) => ({
             evaluationId: t.id,
             traineeName: t.trainee_name,
             status: t.status,
@@ -1114,43 +1217,24 @@ export function QiEvaluationPage() {
         return;
       }
 
-      const next: Record<
-        string,
-        { rating: "effective" | "partial" | "not_effective"; notes: string }
-      > = {};
-      for (const item of data.ratings) {
-        next[item.evaluationId] = {
-          rating: item.rating,
-          notes: item.notes,
-        };
-      }
-      setEffectivenessSuggestions(next);
-
-      // Auto-save all AI ratings
-      for (const item of data.ratings) {
-        const row = liveTrainees.find((t) => t.id === item.evaluationId);
-        if (!row) continue;
-        setEffectivenessBusyId(row.id);
-        const { error: updErr } = await firebaseClient
-          .from("trainee_evaluations")
-          .update({
-            effectiveness_rating: item.rating,
-            effectiveness_notes: item.notes.trim() || null,
-            effectiveness_rated_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", row.id);
-        if (updErr) {
-          setEffectivenessBusyId(null);
-          setError(updErr.message);
-          return;
-        }
-      }
-      setEffectivenessBusyId(null);
-      setMessage(
-        `AI rated training effectiveness for ${data.ratings.length} trainee(s).`,
+      const suggested = Object.fromEntries(
+        data.ratings.map((item) => [
+          item.evaluationId,
+          { rating: item.rating, notes: item.notes },
+        ]),
       );
-      await reloadTrainees();
+      setEffectivenessDrafts((prev) => ({ ...prev, ...suggested }));
+      setMessage(
+        `AI suggested ${data.ratings.length} rating${
+          data.ratings.length === 1 ? "" : "s"
+        }. Check them, then press Save All.${
+          untested
+            ? ` ${untested} trainee${untested === 1 ? " has" : "s have"} no marked test and ${
+                untested === 1 ? "was" : "were"
+              } left out.`
+            : ""
+        }`,
+      );
     } finally {
       setEffectivenessAiBusy(false);
     }
@@ -1159,6 +1243,7 @@ export function QiEvaluationPage() {
   async function openCertificatesModal(group: ProgrammeEvalGroup) {
     setCertificatesByUser({});
     setCertificatesLoaded(false);
+    setPaymentStates(null);
     setError(null);
     setMessage(null);
     setRows([]);
@@ -1192,20 +1277,36 @@ export function QiEvaluationPage() {
       });
     };
     try {
-      const [released, held] = await Promise.all([
+      const [released, held, payments] = await Promise.all([
         loadFrom("certificates"),
         loadFrom(CERTIFICATE_HOLDS_COLLECTION),
+        // Only for the labels: sending a certificate checks the payment again.
+        loadPaymentStates(group.training_request_id, trainees).catch(
+          () => null,
+        ),
       ]);
       if (ticket !== openTicket.current) return;
       const map: Record<string, StaffCertificate> = {};
-      // A released certificate wins over a held one for the same trainee.
-      for (const c of released) {
-        if (!map[c.user_id]) map[c.user_id] = { ...c, held: false };
-      }
-      for (const c of held) {
-        if (!map[c.user_id]) map[c.user_id] = { ...c, held: true };
+      for (const row of trainees) {
+        const training = {
+          id: group.training_request_id,
+          session_id: row.session_id,
+          programme_id: programmeId,
+          training_date: group.training_date,
+        };
+        const ofTrainee = (list: Certificate[]) =>
+          certificateOfTraining(
+            list.filter((c) => c.user_id === row.user_id),
+            training,
+          );
+        // A released certificate wins over a held one for the same trainee.
+        const releasedOne = ofTrainee(released);
+        const heldOne = releasedOne ? undefined : ofTrainee(held);
+        if (releasedOne) map[row.user_id] = { ...releasedOne, held: false };
+        else if (heldOne) map[row.user_id] = { ...heldOne, held: true };
       }
       setCertificatesByUser(map);
+      setPaymentStates(payments);
       setCertificatesLoaded(true);
     } catch (err) {
       if (ticket !== openTicket.current) return;
@@ -1915,121 +2016,119 @@ export function QiEvaluationPage() {
     return `${row.trainee_name} did not pass the assessment, so no certificate can be issued.`;
   }
 
+  /** Creates or renews one certificate; throws when that fails. */
+  async function issueCertificate(row: EvalRow, group: ProgrammeEvalGroup) {
+    if (row.status !== "evaluated") {
+      throw new Error(
+        `Evaluate ${row.trainee_name} first. A certificate is issued only after evaluation.`,
+      );
+    }
+    if (row.passed === false) throw new Error(notPassedMessage(row));
+    const issuedAt = new Date().toISOString();
+    const existing = certificatesByUser[row.user_id];
+    const certId = existing?.id ?? crypto.randomUUID();
+    const title = `Certificate — ${group.programme_title}`;
+    const html = buildCertificateHtml({
+      traineeName: row.trainee_name,
+      organizationName: row.trainee_org_name,
+      programmeTitle: group.programme_title,
+      score: row.score,
+      maxScore: row.max_score,
+      passed: row.passed,
+      issuedAt,
+      trainingCode: group.training_code,
+      trainingDate: group.training_date,
+      verifyUrl: certificateVerifyUrl(certId),
+    });
+
+    // New certificates start on hold; an already released one stays released.
+    const held = existing ? existing.held : true;
+    const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
+    const previousPath = existing?.storage_path ?? null;
+    // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
+    // the browser serving the previously cached file to the trainee.
+    const storagePath = `${row.user_id}/${certId}-${Date.now()}.html`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+
+    const { error: uploadErr } = await firebaseClient.storage
+      .from("certificates")
+      .upload(storagePath, blob, {
+        contentType: "text/html;charset=utf-8",
+        cacheControl: "0",
+        upsert: true,
+      });
+    if (uploadErr) throw new Error(uploadErr.message);
+
+    // Saved before the certificate row, so a printed QR code never points at
+    // a missing record. It stays unreadable until the certificate is released.
+    await saveCertificateVerification(
+      verificationRecord(row, group, {
+        id: certId,
+        created_at: existing?.created_at ?? issuedAt,
+        issued_at: issuedAt,
+      }),
+    );
+
+    if (existing) {
+      const { data, error: updErr } = await firebaseClient
+        .from(certTable)
+        .update({
+          title,
+          training_request_id: row.training_request_id,
+          programme_id: row.programme_id,
+          session_id: row.session_id,
+          storage_path: storagePath,
+          issued_at: issuedAt,
+        })
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+      if (updErr) throw new Error(updErr.message);
+      setCertificatesByUser((prev) => ({
+        ...prev,
+        [row.user_id]: { ...(data as Certificate), held },
+      }));
+      if (previousPath && previousPath !== storagePath) {
+        await firebaseClient.storage.from("certificates").remove([previousPath]);
+      }
+    } else {
+      const { data, error: insErr } = await firebaseClient
+        .from(certTable)
+        .insert({
+          id: certId,
+          user_id: row.user_id,
+          training_request_id: row.training_request_id,
+          programme_id: row.programme_id,
+          session_id: row.session_id,
+          title,
+          issued_at: issuedAt,
+          storage_path: storagePath,
+        })
+        .select("*")
+        .single();
+      if (insErr) throw new Error(insErr.message);
+      setCertificatesByUser((prev) => ({
+        ...prev,
+        [row.user_id]: { ...(data as Certificate), held },
+      }));
+    }
+  }
+
   async function generateCertificate(row: EvalRow) {
     if (!certificatesGroup) return;
     setError(null);
     setMessage(null);
-    if (row.status !== "evaluated") {
-      setError(
-        `Evaluate ${row.trainee_name} first — a certificate is issued only after evaluation.`,
-      );
-      return;
-    }
-    if (row.passed === false) {
-      setError(notPassedMessage(row));
-      return;
-    }
     setCertBusyId(row.id);
+    const existing = certificatesByUser[row.user_id];
+    const waits = !existing || existing.held;
     try {
-      const issuedAt = new Date().toISOString();
-      const existing = certificatesByUser[row.user_id];
-      const certId = existing?.id ?? crypto.randomUUID();
-      const title = `Certificate — ${certificatesGroup.programme_title}`;
-      const html = buildCertificateHtml({
-        traineeName: row.trainee_name,
-        organizationName: row.trainee_org_name,
-        programmeTitle: certificatesGroup.programme_title,
-        score: row.score,
-        maxScore: row.max_score,
-        passed: row.passed,
-        issuedAt,
-        trainingCode: certificatesGroup.training_code,
-        trainingDate: certificatesGroup.training_date,
-        verifyUrl: certificateVerifyUrl(certId),
-      });
-
-      // New certificates start on hold; an already released one stays released.
-      const held = existing ? existing.held : true;
-      const certTable = held ? CERTIFICATE_HOLDS_COLLECTION : "certificates";
-      const previousPath = existing?.storage_path ?? null;
-      // Each re-issue gets a fresh path: overwriting one path leaves the CDN and
-      // the browser serving the previously cached file to the trainee.
-      const storagePath = `${row.user_id}/${certId}-${Date.now()}.html`;
-      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-
-      const { error: uploadErr } = await firebaseClient.storage
-        .from("certificates")
-        .upload(storagePath, blob, {
-          contentType: "text/html;charset=utf-8",
-          cacheControl: "0",
-          upsert: true,
-        });
-      if (uploadErr) {
-        setError(uploadErr.message);
-        return;
-      }
-
-      // Saved before the certificate row, so a printed QR code never points at
-      // a missing record. It stays unreadable until the certificate is released.
-      await saveCertificateVerification(
-        verificationRecord(row, certificatesGroup, {
-          id: certId,
-          created_at: existing?.created_at ?? issuedAt,
-          issued_at: issuedAt,
-        }),
-      );
-
-      if (existing) {
-        const { data, error: updErr } = await firebaseClient
-          .from(certTable)
-          .update({
-            title,
-            programme_id: row.programme_id,
-            session_id: row.session_id,
-            storage_path: storagePath,
-            issued_at: issuedAt,
-          })
-          .eq("id", existing.id)
-          .select("*")
-          .single();
-        if (updErr) {
-          setError(updErr.message);
-          return;
-        }
-        setCertificatesByUser((prev) => ({
-          ...prev,
-          [row.user_id]: { ...(data as Certificate), held },
-        }));
-        if (previousPath && previousPath !== storagePath) {
-          await firebaseClient.storage.from("certificates").remove([previousPath]);
-        }
-      } else {
-        const { data, error: insErr } = await firebaseClient
-          .from(certTable)
-          .insert({
-            id: certId,
-            user_id: row.user_id,
-            programme_id: row.programme_id,
-            session_id: row.session_id,
-            title,
-            issued_at: issuedAt,
-            storage_path: storagePath,
-          })
-          .select("*")
-          .single();
-        if (insErr) {
-          setError(insErr.message);
-          return;
-        }
-        setCertificatesByUser((prev) => ({
-          ...prev,
-          [row.user_id]: { ...(data as Certificate), held },
-        }));
-      }
+      await issueCertificate(row, certificatesGroup);
       setMessage(
-        held
-          ? `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`
-          : `Certificate regenerated for ${row.trainee_name}.`,
+        !waits
+          ? `Certificate regenerated for ${row.trainee_name}.`
+          : paymentStates?.[row.user_id] === "clear"
+            ? `Certificate generated for ${row.trainee_name}. Press Send Certificate to give it to them.`
+            : `Certificate generated for ${row.trainee_name}. It is on hold until payment is received.`,
       );
     } catch (e) {
       setError(
@@ -2038,6 +2137,34 @@ export function QiEvaluationPage() {
     } finally {
       setCertBusyId(null);
     }
+  }
+
+  /** One after the other: "for all" keeps going when one trainee fails. */
+  async function forAll(
+    targets: EvalRow[],
+    verb: { doing: string; done: string },
+    action: (row: EvalRow) => Promise<void>,
+  ) {
+    setError(null);
+    setMessage(null);
+    const problems: string[] = [];
+    let done = 0;
+    for (const [i, row] of targets.entries()) {
+      setCertProgress(`${verb.doing} ${i + 1} of ${targets.length}…`);
+      try {
+        await action(row);
+        done += 1;
+      } catch (e) {
+        problems.push(
+          `${row.trainee_name}: ${e instanceof Error ? e.message : "Please try again."}`,
+        );
+      }
+    }
+    setCertProgress(null);
+    if (done) {
+      setMessage(`${done} certificate${done === 1 ? "" : "s"} ${verb.done}.`);
+    }
+    if (problems.length) setError(problems.join(" "));
   }
 
   function verificationRecord(
@@ -2129,105 +2256,84 @@ export function QiEvaluationPage() {
     };
   }, [viewCert, viewFrameLoadCount]);
 
-  async function sendCertificate(row: EvalRow) {
+  /**
+   * Gives one certificate to its trainee; throws when that is not allowed or
+   * fails. A held one is released only once every charge raised for this
+   * trainee on this training is paid or waived.
+   */
+  async function releaseCertificate(row: EvalRow, group: ProgrammeEvalGroup) {
     const cert = certificatesByUser[row.user_id];
-    if (!cert) {
-      setError("Generate the certificate first.");
-      return;
-    }
+    if (!cert) throw new Error("Generate the certificate first.");
     // The result may have changed to Fail after the certificate was generated.
-    if (row.passed === false) {
-      setError(notPassedMessage(row));
-      return;
+    if (row.passed === false) throw new Error(notPassedMessage(row));
+
+    if (cert.held) {
+      const state = (
+        await loadPaymentStates(row.training_request_id, [row])
+      )[row.user_id];
+      setPaymentStates((prev) => ({ ...prev, [row.user_id]: state }));
+      if (state === "not_charged") {
+        throw new Error(
+          `No training charges have been saved for ${row.trainee_name} yet. Save them, or set the payment status to Waived, in Assign Programmes under Participants. Then send the certificate.`,
+        );
+      }
+      if (state === "due") {
+        throw new Error(
+          `Payment from ${row.trainee_name} has not been received yet. The certificate stays on hold until it is marked paid.`,
+        );
+      }
+      const { held: _held, ...certificate } = cert;
+      const { error: releaseErr } = await firebaseClient
+        .from("certificates")
+        .insert(certificate);
+      if (releaseErr) throw new Error(releaseErr.message);
+      await firebaseClient
+        .from(CERTIFICATE_HOLDS_COLLECTION)
+        .delete()
+        .eq("id", cert.id);
+      setCertificatesByUser((prev) => ({
+        ...prev,
+        [row.user_id]: { ...cert, held: false },
+      }));
     }
+    // Certificates generated before QR codes existed have no public record.
+    if (!(await loadCertificateVerification(cert.id))) {
+      await saveCertificateVerification(verificationRecord(row, group, cert));
+    }
+    const { data: trainee } = await firebaseClient
+      .from("profiles")
+      .select("role")
+      .eq("id", row.user_id)
+      .maybeSingle();
+    const certPath =
+      (trainee as Profile | null)?.role === "org_admin"
+        ? "/dashboard/organization/certificates"
+        : "/dashboard/individual/certificates";
+    const { error: notifyErr } = await firebaseClient
+      .from("app_notifications")
+      .insert({
+        user_id: row.user_id,
+        title: `Certificate ready: ${group.programme_title}`,
+        body: `Your training certificate for "${group.programme_title}" is ready. Open Certificates to view it.`,
+        link: certPath,
+        kind: "certificate_issued",
+        metadata: {
+          certificate_id: cert.id,
+          programme_id: row.programme_id,
+          evaluation_id: row.id,
+        },
+      });
+    if (notifyErr) throw new Error(notifyErr.message);
+  }
+
+  async function sendCertificate(row: EvalRow) {
+    if (!certificatesGroup) return;
     setError(null);
     setMessage(null);
     setCertBusyId(row.id);
     try {
-      if (cert.held) {
-        // Payment gate: a held certificate is released only once every
-        // charge raised for this trainee on this training is paid.
-        const { data: payments, error: payErr } = await firebaseClient
-          .from("training_participant_payments")
-          .select("*")
-          .eq("training_request_id", row.training_request_id)
-          .eq("user_id", row.user_id);
-        if (payErr) {
-          setError(payErr.message);
-          return;
-        }
-        const rows = (payments ?? []) as TrainingParticipantPayment[];
-        // Charges must have been raised (or waived): no row at all means the
-        // trainee was never billed, so the certificate stays on hold.
-        if (rows.length === 0) {
-          setError(
-            `No training charges have been raised for ${row.trainee_name} yet. Save the charges (or waive them) under Approved Trainings → Participants, then send the certificate.`,
-          );
-          return;
-        }
-        const due = rows.filter(
-          (p) =>
-            (p.amount_cents ?? 0) > 0 &&
-            p.payment_status !== "paid" &&
-            p.payment_status !== "waived",
-        );
-        if (due.length > 0) {
-          setError(
-            `Payment from ${row.trainee_name} has not been received yet. The certificate stays on hold until it is marked paid.`,
-          );
-          return;
-        }
-        const { held: _held, ...certificate } = cert;
-        const { error: releaseErr } = await firebaseClient
-          .from("certificates")
-          .insert(certificate);
-        if (releaseErr) {
-          setError(releaseErr.message);
-          return;
-        }
-        await firebaseClient
-          .from(CERTIFICATE_HOLDS_COLLECTION)
-          .delete()
-          .eq("id", cert.id);
-        setCertificatesByUser((prev) => ({
-          ...prev,
-          [row.user_id]: { ...cert, held: false },
-        }));
-      }
-      // Certificates generated before QR codes existed have no public record.
-      if (certificatesGroup && !(await loadCertificateVerification(cert.id))) {
-        await saveCertificateVerification(
-          verificationRecord(row, certificatesGroup, cert),
-        );
-      }
-      const { data: trainee } = await firebaseClient
-        .from("profiles")
-        .select("role")
-        .eq("id", row.user_id)
-        .maybeSingle();
-      const certPath =
-        (trainee as Profile | null)?.role === "org_admin"
-          ? "/dashboard/organization/certificates"
-          : "/dashboard/individual/certificates";
-      const { error: notifyErr } = await firebaseClient
-        .from("app_notifications")
-        .insert({
-          user_id: row.user_id,
-          title: `Certificate ready: ${certificatesGroup?.programme_title ?? cert.title}`,
-          body: `Your training certificate for "${certificatesGroup?.programme_title ?? cert.title}" is ready. Open Certificates to view it.`,
-          link: certPath,
-          kind: "certificate_issued",
-          metadata: {
-            certificate_id: cert.id,
-            programme_id: row.programme_id,
-            evaluation_id: row.id,
-          },
-        });
-      if (notifyErr) {
-        setError(notifyErr.message);
-        return;
-      }
-      setMessage(`Certificate notification sent to ${row.trainee_name}.`);
+      await releaseCertificate(row, certificatesGroup);
+      setMessage(`Certificate sent to ${row.trainee_name}.`);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not send the certificate.",
@@ -2237,7 +2343,59 @@ export function QiEvaluationPage() {
     }
   }
 
+  /** For a free training: one press instead of one per participant. */
+  async function waiveMissingCharges(targets: EvalRow[]) {
+    if (!certificatesGroup) return;
+    if (
+      !window.confirm(
+        `Mark this training as free for ${targets.length} trainee${
+          targets.length === 1 ? "" : "s"
+        } without saved charges? Their certificates can then be sent without payment.`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    setCertProgress("Waiving charges…");
+    try {
+      // Charges may have been saved in another window meanwhile.
+      const states = await loadPaymentStates(
+        certificatesGroup.training_request_id,
+        rows,
+      );
+      const free = targets.filter((r) => states[r.user_id] === "not_charged");
+      if (free.length) {
+        const { error: waiveErr } = await firebaseClient
+          .from("training_participant_payments")
+          .insert(
+            free.map((r) => ({
+              training_request_id: r.training_request_id,
+              user_id: r.user_id,
+              amount_cents: 0,
+              currency: "INR",
+              payment_status: "waived",
+            })),
+          );
+        if (waiveErr) throw new Error(waiveErr.message);
+      }
+      setPaymentStates({
+        ...states,
+        ...Object.fromEntries(free.map((r) => [r.user_id, "clear" as const])),
+      });
+      setMessage(
+        `Charges waived for ${free.length} trainee${free.length === 1 ? "" : "s"}.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not waive the charges.");
+    } finally {
+      setCertProgress(null);
+    }
+  }
+
   function openEvaluate(row: EvalRow) {
+    setError(null);
+    setMessage(null);
     setEvaluateRow(row);
     // Marks AI has ready are filled in, to be checked and saved.
     const marks = aiMarks.marksFor(row);
@@ -2418,6 +2576,25 @@ export function QiEvaluationPage() {
     await reloadTrainees();
   }
 
+  const toSendLink = rows.filter((row) => row.status === "pending_send");
+  const certBusy = certBusyId !== null || certProgress !== null;
+  const certificateRows = certificatesGroup && certificatesLoaded ? rows : [];
+  const toGenerate = certificateRows.filter(
+    (row) =>
+      row.status === "evaluated" &&
+      row.passed !== false &&
+      !certificatesByUser[row.user_id],
+  );
+  const toSend = certificateRows.filter(
+    (row) =>
+      row.passed !== false &&
+      certificatesByUser[row.user_id]?.held &&
+      paymentStates?.[row.user_id] === "clear",
+  );
+  const notCharged = certificateRows.filter(
+    (row) => paymentStates?.[row.user_id] === "not_charged",
+  );
+
   return (
     <div>
       <PageHeader
@@ -2433,8 +2610,7 @@ export function QiEvaluationPage() {
           />
         }
       />
-      {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
-      {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+      {openView ? null : <ActionNotice error={error} message={message} />}
 
       {trainings.error ? (
         <EmptyState
@@ -2610,14 +2786,75 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => {
-                  setOpenView(null);
-                  setCertificatesByUser({});
-                }}
-               title="Close" aria-label="Close">
-                  <Icon name="close" />
-                </button>
+                onClick={closeView}
+                title="Close"
+                aria-label="Close"
+              >
+                <Icon name="close" />
+              </button>
             </div>
+            <ActionNotice error={error} message={message} />
+            {toGenerate.length || toSend.length || notCharged.length ? (
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                {toGenerate.length ? (
+                  <button
+                    type="button"
+                    disabled={certBusy}
+                    onClick={() =>
+                      void forAll(
+                        toGenerate,
+                        { doing: "Generating", done: "generated" },
+                        (row) => issueCertificate(row, certificatesGroup),
+                      )
+                    }
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    Generate All ({toGenerate.length})
+                  </button>
+                ) : null}
+                {toSend.length ? (
+                  <button
+                    type="button"
+                    disabled={certBusy}
+                    onClick={() =>
+                      void forAll(
+                        toSend,
+                        { doing: "Sending", done: "sent" },
+                        (row) => releaseCertificate(row, certificatesGroup),
+                      )
+                    }
+                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    Send All ({toSend.length})
+                  </button>
+                ) : null}
+                {notCharged.length && !isTrainerView ? (
+                  <button
+                    type="button"
+                    disabled={certBusy}
+                    onClick={() => void waiveMissingCharges(notCharged)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Waive Charges ({notCharged.length})
+                  </button>
+                ) : null}
+                <InfoHint label="About certificates for all trainees">
+                  Generate All makes certificates for everyone who passed. Send
+                  All releases those whose payment is received or waived.
+                  {notCharged.length && !isTrainerView
+                    ? " Some trainees have no charges saved: press Waive Charges for a free training, or save the charges in Assign Programmes."
+                    : ""}
+                </InfoHint>
+                {certProgress ? (
+                  <span
+                    role="status"
+                    className="text-xs font-medium text-slate-600"
+                  >
+                    {certProgress}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
@@ -2652,7 +2889,8 @@ export function QiEvaluationPage() {
                   )}
                   {(certificatesLoaded ? rows : []).map((row) => {
                     const cert = certificatesByUser[row.user_id];
-                    const busy = certBusyId === row.id;
+                    const busy = certBusyId === row.id || certProgress !== null;
+                    const payment = paymentStates?.[row.user_id];
                     const failed =
                       row.status === "evaluated" && row.passed === false;
                     return (
@@ -2680,9 +2918,15 @@ export function QiEvaluationPage() {
                         <td className="border border-slate-200 px-3 py-2.5 text-center">
                           {cert && !(failed && cert.held) ? (
                             <div>
-                              {cert.held ? (
+                              {cert.held && payment === "clear" ? (
+                                <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">
+                                  Ready to Send
+                                </span>
+                              ) : cert.held ? (
                                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                                  On Hold · Awaiting Payment
+                                  {payment === "not_charged"
+                                    ? "On Hold · No Charges Saved"
+                                    : "On Hold · Awaiting Payment"}
                                 </span>
                               ) : (
                                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
@@ -2711,7 +2955,7 @@ export function QiEvaluationPage() {
                             onClick={() => void generateCertificate(row)}
                             className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
-                            {busy
+                            {certBusyId === row.id
                               ? "Working…"
                               : cert
                                 ? "Regenerate"
@@ -2843,18 +3087,30 @@ export function QiEvaluationPage() {
                     ? "AI Rating…"
                     : "AI Rate Effectiveness"}
                 </button>
+                {unsavedEffectiveness.length ? (
+                  <button
+                    type="button"
+                    disabled={
+                      effectivenessAiBusy || Boolean(effectivenessBusyId)
+                    }
+                    onClick={() => void saveEffectiveness(unsavedEffectiveness)}
+                    className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                  >
+                    Save All ({unsavedEffectiveness.length})
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="modal-close"
-                  onClick={() => {
-                    setOpenView(null);
-                    setEffectivenessSuggestions({});
-                  }}
-                 title="Close" aria-label="Close">
+                  onClick={closeView}
+                  title="Close"
+                  aria-label="Close"
+                >
                   <Icon name="close" />
                 </button>
               </div>
             </div>
+            <ActionNotice error={error} message={message} />
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
@@ -2888,10 +3144,14 @@ export function QiEvaluationPage() {
                       busy={
                         effectivenessBusyId === row.id || effectivenessAiBusy
                       }
-                      suggestion={effectivenessSuggestions[row.id] ?? null}
-                      onSave={(rating, notes) =>
-                        void saveEffectiveness(row, rating, notes)
+                      draft={effectivenessDraft(row)}
+                      onChange={(draft) =>
+                        setEffectivenessDrafts((prev) => ({
+                          ...prev,
+                          [row.id]: draft,
+                        }))
                       }
+                      onSave={() => void saveEffectiveness([row])}
                     />
                   ))}
                 </tbody>
@@ -2928,11 +3188,25 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => setOpenView(null)}
-               title="Close" aria-label="Close">
-                  <Icon name="close" />
-                </button>
+                onClick={closeView}
+                title="Close"
+                aria-label="Close"
+              >
+                <Icon name="close" />
+              </button>
             </div>
+            <ActionNotice error={error} message={message} />
+            {toSendLink.length > 1 ? (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  onClick={() => void openSendLinkModal(toSendLink)}
+                  className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  Send Link to All ({toSendLink.length})
+                </button>
+              </div>
+            ) : null}
             {profile ? (
               <AiMarksBar
                 key={traineesGroup.training_request_id}
@@ -2998,16 +3272,10 @@ export function QiEvaluationPage() {
                           <button
                             type="button"
                             disabled={busy || row.status === "evaluated"}
-                            onClick={() => void openSendLinkModal(row)}
+                            onClick={() => void openSendLinkModal([row])}
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                           >
-                            {row.link_sent_at
-                              ? busy
-                                ? "Sending…"
-                                : "Resend Link"
-                              : busy
-                                ? "Sending…"
-                                : "Send Link"}
+                            {row.link_sent_at ? "Resend Link" : "Send Link"}
                           </button>
                           {row.link_sent_at ? (
                             <div className="mt-1 text-[10px] text-slate-500">
@@ -3090,7 +3358,7 @@ export function QiEvaluationPage() {
         </div>
       ) : null}
 
-      {sendLinkRow ? (
+      {sendLinkRows.length ? (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"
           role="dialog"
@@ -3107,22 +3375,22 @@ export function QiEvaluationPage() {
                   Send Question Paper Link
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  {sendLinkRow.trainee_name} · {sendLinkRow.programme_title}
+                  {sendLinkRows.length === 1
+                    ? sendLinkRows[0].trainee_name
+                    : `${sendLinkRows.length} trainees`}{" "}
+                  · {sendLinkRows[0].programme_title}
                 </p>
               </div>
               <button
                 type="button"
                 className="modal-close"
-                disabled={busyId === sendLinkRow.id}
-                onClick={() => {
-                  setSendLinkRow(null);
-                  setSendPapers([]);
-                  setSendPaperId("");
-                  setSendInstructions("");
-                }}
-               title="Close" aria-label="Close">
-                  <Icon name="close" />
-                </button>
+                disabled={linksSent !== null}
+                onClick={closeSendLink}
+                title="Close"
+                aria-label="Close"
+              >
+                <Icon name="close" />
+              </button>
             </div>
 
             {loadingSendPapers ? (
@@ -3180,7 +3448,7 @@ export function QiEvaluationPage() {
                     </p>
                     {!anySendPaperUsable && !isTrainerView ? (
                       <Link
-                        to={`/dashboard/quality-international/training-programmes?matter=${encodeURIComponent(sendLinkRow.programme_id ?? "")}&matterTab=question_paper`}
+                        to={`/dashboard/quality-international/training-programmes?matter=${encodeURIComponent(sendLinkRows[0].programme_id ?? "")}&matterTab=question_paper`}
                         className="mt-2 inline-block font-semibold text-indigo-700 underline"
                       >
                         Open Training Questions Paper
@@ -3210,13 +3478,8 @@ export function QiEvaluationPage() {
               <button
                 type="button"
                 className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
-                disabled={busyId === sendLinkRow.id}
-                onClick={() => {
-                  setSendLinkRow(null);
-                  setSendPapers([]);
-                  setSendPaperId("");
-                  setSendInstructions("");
-                }}
+                disabled={linksSent !== null}
+                onClick={closeSendLink}
               >
                 Cancel
               </button>
@@ -3224,14 +3487,18 @@ export function QiEvaluationPage() {
                 type="button"
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 disabled={
-                  busyId === sendLinkRow.id ||
+                  linksSent !== null ||
                   loadingSendPapers ||
                   !sendPaperId ||
                   sendPaperUnreadable
                 }
                 onClick={() => void confirmSendQuestionLink()}
               >
-                {busyId === sendLinkRow.id ? "Sending…" : "Send Link"}
+                {linksSent === null
+                  ? "Send Link"
+                  : sendLinkRows.length === 1
+                    ? "Sending…"
+                    : `Sent ${linksSent} of ${sendLinkRows.length}…`}
               </button>
             </div>
           </div>
@@ -3425,7 +3692,10 @@ export function QiEvaluationPage() {
             </div>
           </div>
 
-          <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 px-4 py-4 sm:px-6">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-4 sm:px-6">
+            <div className="mr-auto [&>p]:mb-0">
+              <ActionNotice error={error} message={message} />
+            </div>
             <button
               type="button"
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
@@ -3502,6 +3772,21 @@ export function QiEvaluationPage() {
       ) : null}
     </div>
   );
+}
+
+/** Numbers of the questions without an answer, as shown on the sheet. */
+function unansweredNumbers(
+  row: Pick<TraineeEvaluation, "questions" | "answers">,
+): number[] {
+  const byId = new Map((row.answers ?? []).map((a) => [a.questionId, a]));
+  return (row.questions ?? []).flatMap((q, i) => {
+    const answer = byId.get(q.id);
+    const answered =
+      q.type === "mcq"
+        ? answer?.selectedOption != null
+        : Boolean(answer?.textAnswer?.trim());
+    return answered ? [] : [i + 1];
+  });
 }
 
 export function TraineeEvaluationsPage() {
@@ -3698,7 +3983,14 @@ export function TraineeEvaluationsPage() {
   function closeAttempt() {
     if (active) savers.current.get(active.id)?.flush();
     setActive(null);
+    setError(null);
   }
+
+  /** The opened answer sheet as it is now, with the latest answers. */
+  const activeRow = active
+    ? (rows.find((r) => r.id === active.id) ?? active)
+    : null;
+  const unanswered = activeRow ? unansweredNumbers(activeRow) : [];
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -3763,27 +4055,16 @@ export function TraineeEvaluationsPage() {
     setMessage(null);
 
     const answerList = row.answers ?? [];
-    const answerMap = new Map(answerList.map((a) => [a.questionId, a]));
-    const questions = row.questions ?? [];
-    if (questions.length === 0) {
+    if (!row.questions?.length) {
       setError("Open the question paper and answer the questions before submitting.");
       return;
     }
-    for (const q of questions) {
-      const a = answerMap.get(q.id);
-      if (q.type === "mcq") {
-        if (a?.selectedOption == null) {
-          setError(
-            "Please open the question paper and answer every question before submitting.",
-          );
-          return;
-        }
-      } else if (!a?.textAnswer?.trim()) {
-        setError(
-          "Please open the question paper and answer every question before submitting.",
-        );
-        return;
-      }
+    const missing = unansweredNumbers(row);
+    if (missing.length) {
+      setError(
+        `Answer every question before submitting. Still open: ${missing.map((n) => `Q${n}`).join(", ")}.`,
+      );
+      return;
     }
 
     setSubmittingId(row.id);
@@ -3819,6 +4100,7 @@ export function TraineeEvaluationsPage() {
       setSubmittingId(null);
     }
     dropDraft(row.id);
+    setActive(null);
     setMessage("Answer sheet submitted successfully.");
     await load();
   }
@@ -3844,8 +4126,7 @@ export function TraineeEvaluationsPage() {
             : "My Evaluations"
         }
       />
-      {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
-      {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+      {active ? null : <ActionNotice error={error} message={message} />}
       {!active && unsaved ? (
         <div className="mb-3">
           <AnswerSaveStatus state={unsaved} />
@@ -3902,6 +4183,12 @@ export function TraineeEvaluationsPage() {
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 !text-left font-medium text-slate-900">
                       {row.programme_title}
+                      {row.link_sent_at ? (
+                        // Tells repeated trainings of one programme apart.
+                        <p className="mt-0.5 text-xs font-normal text-slate-500">
+                          Received {formatDate(row.link_sent_at)}
+                        </p>
+                      ) : null}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <button
@@ -3932,6 +4219,11 @@ export function TraineeEvaluationsPage() {
                           {submittingId === row.id ? "Submitting…" : "Submit"}
                         </button>
                       )}
+                      {row.status === "in_progress" ? (
+                        <div className="mt-1 text-[10px] font-semibold text-amber-700">
+                          Not Submitted Yet
+                        </div>
+                      ) : null}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
                       {row.score != null
@@ -4010,8 +4302,8 @@ export function TraineeEvaluationsPage() {
                   {!locked ? (
                     <InfoHint label="About the answer sheet">
                       Your answers are saved as you go, also when the internet
-                      drops for a while. When every question is answered, close
-                      this page and press Submit.
+                      drops for a while. When every question is answered, press
+                      Submit. After that, answers can no longer be changed.
                     </InfoHint>
                   ) : null}
                 </div>
@@ -4051,7 +4343,7 @@ export function TraineeEvaluationsPage() {
                             <input
                               type="radio"
                               name={q.id}
-                              disabled={locked}
+                              disabled={locked || submittingId === active.id}
                               checked={answers[q.id]?.selectedOption === oi}
                               onChange={() =>
                                 changeAnswers(active, {
@@ -4068,7 +4360,7 @@ export function TraineeEvaluationsPage() {
                     ) : (
                       <textarea
                         rows={3}
-                        disabled={locked}
+                        disabled={locked || submittingId === active.id}
                         className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                         value={answers[q.id]?.textAnswer ?? ""}
                         onChange={(e) =>
@@ -4085,15 +4377,31 @@ export function TraineeEvaluationsPage() {
             </div>
 
             {!locked ? (
-              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 px-4 py-4 sm:px-6">
-                <AnswerSaveStatus state={saveStates[active.id]} />
-                <button
-                  type="button"
-                  onClick={closeAttempt}
-                  className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white"
-                >
-                  Save and Close
-                </button>
+              <div className="shrink-0 border-t border-slate-200 px-4 py-4 sm:px-6">
+                <ActionNotice error={error} message={message} />
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <span className="mr-auto text-sm font-medium text-slate-600">
+                    {(activeRow?.questions?.length ?? 0) - unanswered.length} of{" "}
+                    {activeRow?.questions?.length ?? 0} answered · Not submitted
+                    yet
+                  </span>
+                  <AnswerSaveStatus state={saveStates[active.id]} />
+                  <button
+                    type="button"
+                    onClick={closeAttempt}
+                    className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+                  >
+                    Save and Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingId === active.id}
+                    onClick={() => activeRow && void submitEvaluation(activeRow)}
+                    className="shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {submittingId === active.id ? "Submitting…" : "Submit"}
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>

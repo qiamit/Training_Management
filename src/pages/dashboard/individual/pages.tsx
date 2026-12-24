@@ -11,10 +11,12 @@ import { InfoHint } from "@/components/info-hint";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useWorkspaceNavBase, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
+import { externalMeetingHref, trainingPlaceLabel } from "@/lib/meetings/links";
 import {
-  externalMeetingHref,
-  meetingPlatformLabel,
-} from "@/lib/meetings/links";
+  ProgrammeFacts,
+  REQUESTABLE_PROGRAMME_COLUMNS,
+  type RequestableProgramme,
+} from "@/features/join-training/ProgrammeFacts";
 import {
   certificatePdfFileName,
   htmlStringToPdfBlob,
@@ -22,6 +24,7 @@ import {
   triggerBlobDownload,
   withCertificatePrintStyles,
 } from "@/lib/certificates/html-to-pdf";
+import { certificateOfTraining } from "@/lib/certificates/match";
 import { firebaseClient } from "@/lib/firebase/client";
 import type {
   Assessment,
@@ -50,7 +53,8 @@ import {
   useArrivingTraining,
 } from "@/features/join-training/chosen-training";
 import { Icon } from "@/components/icon";
-import { formatDate, formatDateTime } from "@/lib/format-date";
+import { formatDate, formatDateTime, todayIso } from "@/lib/format-date";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 
 export function IndividualOverviewPage() {
   const { profile } = useAuth();
@@ -105,7 +109,13 @@ export function IndividualOverviewPage() {
         evaluations: evals.count ?? 0,
       });
       setCertificates((certs.data ?? []) as Certificate[]);
-      setTrainings((ongoing.data ?? []) as TrainingRequest[]);
+      // The next training first; those without a date go last.
+      const dateKey = (r: TrainingRequest) => r.training_date ?? "9999";
+      setTrainings(
+        ((ongoing.data ?? []) as TrainingRequest[]).sort((a, b) =>
+          dateKey(a).localeCompare(dateKey(b)),
+        ),
+      );
       setLoading(false);
     })();
     return () => {
@@ -152,7 +162,7 @@ export function IndividualOverviewPage() {
           empty="No ongoing trainings."
           rows={trainings.slice(0, 5).map((r) => ({
             id: r.id,
-            title: r.title,
+            title: plainTrainingTitle(r.title),
             detail: formatDate(r.training_date, "Date to be decided"),
           }))}
         />
@@ -183,9 +193,7 @@ export function IndividualTrainingPlanPage() {
   const [assignedTrainings, setAssignedTrainings] = useState<
     TrainingRequest[]
   >([]);
-  const [programmes, setProgrammes] = useState<
-    Array<{ id: string; title: string }>
-  >([]);
+  const [programmes, setProgrammes] = useState<RequestableProgramme[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -208,7 +216,7 @@ export function IndividualTrainingPlanPage() {
         .order("created_at", { ascending: false }),
       firebaseClient
         .from("training_programmes")
-        .select("id, title")
+        .select(REQUESTABLE_PROGRAMME_COLUMNS)
         .eq("status", "published")
         .order("title"),
       firebaseClient
@@ -220,7 +228,7 @@ export function IndividualTrainingPlanPage() {
     const list = (reqs.data ?? []) as TrainingRequest[];
     setRequests(list);
     setAssignedTrainings((assigned.data ?? []) as TrainingRequest[]);
-    setProgrammes((progs.data ?? []) as Array<{ id: string; title: string }>);
+    setProgrammes((progs.data ?? []) as RequestableProgramme[]);
     setSelectedRequestIds((prev) =>
       prev.filter((id) => list.some((r) => r.id === id)),
     );
@@ -344,6 +352,10 @@ export function IndividualTrainingPlanPage() {
     }
     if (!reqForm.preferred_date) {
       setError("Please select a Training Date.");
+      return;
+    }
+    if (reqForm.preferred_date < todayIso()) {
+      setError("Please select a Training Date from today onwards.");
       return;
     }
 
@@ -488,6 +500,7 @@ export function IndividualTrainingPlanPage() {
                 Training Date
                 <input
                   type="date"
+                  min={todayIso()}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                   value={reqForm.preferred_date}
                   onChange={(e) =>
@@ -498,6 +511,11 @@ export function IndividualTrainingPlanPage() {
                   }
                 />
               </label>
+              <div className="sm:col-span-2">
+                <ProgrammeFacts
+                  programme={programmes.find((p) => p.id === reqForm.programme_id)}
+                />
+              </div>
             </div>
 
             <div className="mt-5 flex flex-wrap gap-2">
@@ -596,8 +614,10 @@ export function IndividualTrainingPlanPage() {
                       {formatDateTime(r.created_at)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
-                      {readOnly ? (
-                        <span className="text-xs text-slate-400">View only</span>
+                      {readOnly || r.status !== "pending" ? (
+                        <span className="text-xs text-slate-400">
+                          {readOnly ? "View only" : "—"}
+                        </span>
                       ) : (
                         <div className="flex items-center justify-center gap-2">
                           <button
@@ -1127,8 +1147,8 @@ type AssignedRow = {
   programme: string;
   date: string | null;
   status: string;
-  location: string | null;
-  meeting_platform: string | null;
+  /** Platform, venue or both. */
+  place: string;
   meeting_link: string | null;
   meeting_password: string | null;
   trainerId: string | null;
@@ -1137,19 +1157,18 @@ type AssignedRow = {
   invitations: InviteNotice[];
 };
 
-function assignedPlatformLabel(
-  platform: string | null | undefined,
-  location: string | null | undefined,
-) {
-  if (platform === "in_app") return "Online Meeting";
-  const label = meetingPlatformLabel(platform);
-  return label !== "—" ? label : location || "—";
-}
-
 function externalJoinHref(raw: string | null | undefined): string | null {
   const href = externalMeetingHref(raw);
   if (!href || !/^https?:\/\//i.test(href)) return null;
   return href;
+}
+
+/** Staff mark a training as completed on its request, its session or both. */
+function isTrainingCompleted(
+  session: Pick<TrainingSession, "status"> | undefined,
+  request: Pick<TrainingRequest, "status"> | undefined,
+): boolean {
+  return session?.status === "completed" || request?.status === "completed";
 }
 
 export function IndividualAssignedTrainingsPage() {
@@ -1277,19 +1296,19 @@ export function IndividualAssignedTrainingsPage() {
       );
       const seenProgrammeIds = new Set<string>();
 
-      // Active enrollments always appear here — even if the session/request
-      // was marked completed on the QI side (trainee still has join access).
+      // A training staff marked as completed is on the completed page instead,
+      // although the enrollment itself stays "enrolled".
       for (const e of enrollmentList) {
         const session = sessionMap.get(e.session_id);
         if (session?.programme_id) seenProgrammeIds.add(session.programme_id);
         const linkedRequest = requests.find((r) => r.session_id === e.session_id);
+        if (isTrainingCompleted(session, linkedRequest)) continue;
         next.push({
           id: `enr-${e.id}`,
           programme: session?.title ?? "Session",
           date: session?.starts_at ?? null,
           status: e.status,
-          location: session?.location ?? null,
-          meeting_platform: session?.meeting_platform ?? null,
+          place: session ? trainingPlaceLabel(session) : "—",
           meeting_link: session?.meeting_link ?? null,
           meeting_password: session?.meeting_password ?? null,
           trainerId: session?.trainer_id ?? linkedRequest?.trainer_id ?? null,
@@ -1300,31 +1319,20 @@ export function IndividualAssignedTrainingsPage() {
       }
 
       for (const r of requests) {
-        // Skip finished requests unless the individual still has no enrollment
-        // row (assignment-only) — then keep showing until they have a session.
-        if (r.status === "completed") {
-          if (ongoingOnly) continue;
-          // Individual Assigned: still show completed assignment if no enrollment
-          // was created yet (invite not sent).
-          const alreadyEnrolled =
-            (r.session_id && enrolledSessionIds.has(r.session_id)) ||
-            (r.programme_id && seenProgrammeIds.has(r.programme_id));
-          if (alreadyEnrolled) continue;
-        }
+        if (r.programme_id) seenProgrammeIds.add(r.programme_id);
+        if (r.status === "completed") continue;
         const session = r.session_id ? sessionMap.get(r.session_id) : null;
         if (session && enrolledSessionIds.has(session.id)) continue;
-        if (r.programme_id) seenProgrammeIds.add(r.programme_id);
         const title =
           (r.programme_id && programmeMap.get(r.programme_id)) ||
-          r.title.replace(/^(Request|Assigned):\s*/i, "") ||
+          plainTrainingTitle(r.title) ||
           "Training";
         next.push({
           id: `req-${r.id}`,
           programme: title,
           date: session?.starts_at ?? r.training_date,
           status: r.status,
-          location: session?.location ?? null,
-          meeting_platform: session?.meeting_platform ?? null,
+          place: session ? trainingPlaceLabel(session) : "—",
           meeting_link: session?.meeting_link ?? null,
           meeting_password: session?.meeting_password ?? null,
           trainerId: session?.trainer_id ?? r.trainer_id ?? null,
@@ -1341,8 +1349,7 @@ export function IndividualAssignedTrainingsPage() {
           programme: programmeMap.get(a.programme_id) ?? "Programme",
           date: a.assigned_at,
           status: a.status,
-          location: null,
-          meeting_platform: null,
+          place: "—",
           meeting_link: null,
           meeting_password: null,
           trainerId: null,
@@ -1520,7 +1527,7 @@ export function IndividualAssignedTrainingsPage() {
                     Date & Time
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
-                    Platform
+                    Venue or Platform
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
                     Status
@@ -1559,7 +1566,7 @@ export function IndividualAssignedTrainingsPage() {
                           : "TBD"}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                        {assignedPlatformLabel(r.meeting_platform, r.location)}
+                        {r.place}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center capitalize text-slate-700">
                         {r.status}
@@ -1759,7 +1766,6 @@ export function IndividualCompletedTrainingsPage() {
     void (async () => {
       const [
         { data: enrollments },
-        { data: activeEnrollments },
         { data: certificates },
         { data: requestRows },
       ] = await Promise.all([
@@ -1767,12 +1773,7 @@ export function IndividualCompletedTrainingsPage() {
           .from("enrollments")
           .select("*")
           .eq("user_id", profile.id)
-          .eq("status", "completed"),
-        firebaseClient
-          .from("enrollments")
-          .select("session_id")
-          .eq("user_id", profile.id)
-          .in("status", ["enrolled", "attended"]),
+          .in("status", ["enrolled", "attended", "completed"]),
         firebaseClient
           .from("certificates")
           .select("*")
@@ -1787,11 +1788,6 @@ export function IndividualCompletedTrainingsPage() {
       ]);
 
       const enrollmentList = (enrollments ?? []) as Enrollment[];
-      const activeSessionIds = new Set(
-        ((activeEnrollments ?? []) as Array<{ session_id: string }>).map(
-          (e) => e.session_id,
-        ),
-      );
       const certList = (certificates ?? []) as Certificate[];
       const requests = (requestRows ?? []) as TrainingRequest[];
       const sessionIds = [
@@ -1840,21 +1836,29 @@ export function IndividualCompletedTrainingsPage() {
         ]),
       );
 
-      const bySessionCert = new Map(
-        certList
-          .filter((c) => c.session_id)
-          .map((c) => [c.session_id as string, c]),
-      );
-
       const completed: CompletedRow[] = [];
       const seenSessions = new Set<string>();
-      const seenProgrammes = new Set<string>();
+      const seenRequests = new Set<string>();
+      const activeSessionIds = new Set<string>();
+      const usedCertIds = new Set<string>();
 
       for (const e of enrollmentList) {
-        seenSessions.add(e.session_id);
         const session = sessionMap.get(e.session_id);
-        if (session?.programme_id) seenProgrammes.add(session.programme_id);
-        const cert = bySessionCert.get(e.session_id);
+        const request = requests.find((r) => r.session_id === e.session_id);
+        if (e.status !== "completed" && !isTrainingCompleted(session, request)) {
+          activeSessionIds.add(e.session_id);
+          continue;
+        }
+        seenSessions.add(e.session_id);
+        const requestId = request?.id ?? session?.training_request_id;
+        if (requestId) seenRequests.add(requestId);
+        const cert = certificateOfTraining(certList, {
+          id: requestId ?? "",
+          session_id: e.session_id,
+          programme_id: session?.programme_id,
+          training_date: session?.starts_at,
+        });
+        if (cert) usedCertIds.add(cert.id);
         const programmeTitle =
           (cert?.programme_id
             ? programmeMap.get(cert.programme_id)
@@ -1877,23 +1881,25 @@ export function IndividualCompletedTrainingsPage() {
         // Still on Assigned/Ongoing via active enrollment — don't duplicate here.
         if (r.session_id && activeSessionIds.has(r.session_id)) continue;
         if (r.session_id && seenSessions.has(r.session_id)) continue;
-        if (r.programme_id && seenProgrammes.has(r.programme_id)) continue;
-        if (r.programme_id) seenProgrammes.add(r.programme_id);
+        if (seenRequests.has(r.id)) continue;
+        const cert = certificateOfTraining(certList, r);
+        if (cert) usedCertIds.add(cert.id);
         const title =
           (r.programme_id && programmeMap.get(r.programme_id)) ||
-          r.title.replace(/^(Request|Assigned):\s*/i, "") ||
+          plainTrainingTitle(r.title) ||
           "Training";
         completed.push({
           id: `req-${r.id}`,
           programme: title,
           trainingDate: r.training_date,
-          certificateTitle: null,
-          certificatePath: null,
-          issuedAt: null,
+          certificateTitle: cert?.title ?? null,
+          certificatePath: cert?.storage_path ?? null,
+          issuedAt: cert?.issued_at ?? null,
         });
       }
 
       for (const c of certList) {
+        if (usedCertIds.has(c.id)) continue;
         if (c.session_id && seenSessions.has(c.session_id)) continue;
         if (c.session_id && activeSessionIds.has(c.session_id)) continue;
         const session = c.session_id ? sessionMap.get(c.session_id) : null;
@@ -2182,7 +2188,12 @@ export function IndividualCertificatesPage() {
       if (cert.programme_id) {
         evalQuery = evalQuery.eq("programme_id", cert.programme_id);
       }
-      if (cert.session_id) {
+      if (cert.training_request_id) {
+        evalQuery = evalQuery.eq(
+          "training_request_id",
+          cert.training_request_id,
+        );
+      } else if (cert.session_id) {
         evalQuery = evalQuery.eq("session_id", cert.session_id);
       }
 
@@ -2361,7 +2372,7 @@ export function IndividualCertificatesPage() {
       if (!res.ok) throw new Error("Download failed.");
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
       const sourceBlob = await res.blob();
-      const fileName = certificatePdfFileName(cert.title, cert.storage_path);
+      const fileName = certificatePdfFileName(cert.title, profile?.full_name);
 
       // Already a PDF in storage — download as-is.
       if (

@@ -351,6 +351,19 @@ function resolveModernColors(html: string, doc: Document): string {
   }
 }
 
+/**
+ * html2canvas finds the baseline of a font with a tiny inline image it adds to
+ * the host page. The app's base styles turn images into blocks, which breaks
+ * that measurement and paints every text too low.
+ */
+function allowBaselineMeasuring() {
+  const style = document.createElement("style");
+  style.textContent =
+    'body > div > img[src^="data:image/gif;base64,"] { display: inline !important; }';
+  document.head.appendChild(style);
+  return () => style.remove();
+}
+
 function createOffscreenFrame(width: number, height: number) {
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
@@ -443,6 +456,7 @@ export async function htmlStringToPdfBlob(html: string): Promise<Blob> {
     import("jspdf"),
   ]);
   const iframe = createOffscreenFrame(1100, 1550);
+  const stopMeasuring = allowBaselineMeasuring();
 
   try {
     let doc = iframe.contentDocument;
@@ -468,7 +482,14 @@ export async function htmlStringToPdfBlob(html: string): Promise<Blob> {
       await waitForDocumentAssets(doc);
     }
 
-    const target = doc.body;
+    // The page around the certificate is for the screen, so only the
+    // certificate itself goes on the A4 sheet.
+    const sheet = doc.querySelector<HTMLElement>(".sheet");
+    if (sheet) {
+      sheet.style.boxShadow = "none";
+      sheet.style.borderRadius = "0";
+    }
+    const target = sheet ?? doc.body;
     const canvas = await html2canvas(target, {
       scale: 2,
       useCORS: true,
@@ -503,18 +524,24 @@ export async function htmlStringToPdfBlob(html: string): Promise<Blob> {
     pdf.addImage(imgData, "JPEG", x, y, w, h);
     return pdf.output("blob");
   } finally {
+    stopMeasuring();
     iframe.remove();
   }
 }
 
+/** "Certificate - ISO 17025 Awareness - Asha Rao.pdf" */
 export function certificatePdfFileName(
   title: string,
-  storagePath?: string | null,
+  learnerName?: string | null,
 ) {
-  const fromPath = storagePath?.split("/").pop()?.replace(/\.(html?|pdf)$/i, "");
-  const fromTitle = title.replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "");
-  const base = fromPath || fromTitle || "certificate";
-  return `${base}.pdf`;
+  const name = [title.replace(/\s+[—–-]\s+/g, " - "), learnerName]
+    .filter(Boolean)
+    .join(" - ")
+    // Not allowed in file names on Windows or macOS.
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${name || "certificate"}.pdf`;
 }
 
 export function triggerBlobDownload(blob: Blob, fileName: string) {

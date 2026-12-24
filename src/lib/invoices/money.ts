@@ -66,6 +66,11 @@ export function formatInr(paise: number): string {
   return `${sign}₹${groupIndian(rupees)}.${fraction}`;
 }
 
+/** "₹1,23,456", with paise only when there are any. */
+export function formatInrShort(paise: number): string {
+  return formatInr(paise).replace(/\.00$/, "");
+}
+
 export function groupIndian(rupees: number): string {
   const digits = String(Math.trunc(Math.abs(rupees)));
   if (digits.length <= 3) return digits;

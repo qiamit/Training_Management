@@ -684,6 +684,11 @@ describe("tests and certificates", () => {
     await assertFails(
       setDoc(doc(as("learner"), "certificate_verifications/mine"), verification("mine")),
     );
+    for (const table of ["certificate_holds", "certificates"]) {
+      const ref = doc(as("staff"), `${table}/new`);
+      await assertSucceeds(setDoc(ref, { ...certificate("new"), training_request_id: "training" }));
+      await assertFails(setDoc(ref, { ...certificate("new"), training_request_id: 7 }));
+    }
     await assertSucceeds(
       setDoc(doc(as("staff"), "certificate_verifications/new"), verification("new")),
     );

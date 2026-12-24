@@ -25,6 +25,9 @@ type InvitationDetails = {
   sessionId: string;
   trainingRequestId: string;
   programmeTitle: string;
+  /** Address of an onsite or hybrid training. */
+  venue?: string;
+  /** Platform and link are empty for a purely onsite training. */
   meetingPlatform: string;
   meetingLink: string;
   meetingPassword?: string;

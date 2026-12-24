@@ -264,6 +264,13 @@ const organizationNav: DashboardNavItem[] = [
   {
     section: "My Training",
     sectionDropdown: true,
+    label: "Training Conducted",
+    href: "/dashboard/organization/training-conducted",
+    icon: "completed",
+  },
+  {
+    section: "My Training",
+    sectionDropdown: true,
     label: "Certificates",
     href: "/dashboard/organization/certificates",
     icon: "certificate",
@@ -356,6 +363,11 @@ const orgEmployeeNav: DashboardNavItem[] = [
     label: "Training Evaluation",
     href: "/dashboard/individual/evaluations",
     icon: "checklist",
+  },
+  {
+    label: "Training Conducted",
+    href: "/dashboard/individual/completed-trainings",
+    icon: "completed",
   },
   {
     label: "Certificates",
@@ -616,7 +628,8 @@ export const roleConfigMap: Record<LoginRole, RoleConfig> = {
       "Sign in as an independent learner to enroll in programmes, attempt assessments, and download certificates.",
     tagline: "Learner Workspace",
     accent: "amber",
-    allowedAppRoles: ["individual"],
+    // An organization's employees learn on the same pages.
+    allowedAppRoles: ["individual", "org_employee"],
     dashboardPath: "/dashboard/individual",
     loginPath: "/login/individual",
     primaryRoleLabel: "Individual Learner",

@@ -12,10 +12,12 @@ import { InfoHint } from "@/components/info-hint";
 import { ImportEmployeesDialog } from "@/features/employees/ImportEmployeesDialog";
 import { TrainerProfileModal } from "@/components/trainer-profile-modal";
 import { useWorkspaceScopedProfile as useAuth, useIsWorkspacePreview, useWorkspaceNavBase, useWorkspaceReadOnly } from "@/features/workspace/WorkspacePreview";
+import { externalMeetingHref, trainingPlaceLabel } from "@/lib/meetings/links";
 import {
-  externalMeetingHref,
-  meetingPlatformLabel,
-} from "@/lib/meetings/links";
+  ProgrammeFacts,
+  REQUESTABLE_PROGRAMME_COLUMNS,
+  type RequestableProgramme,
+} from "@/features/join-training/ProgrammeFacts";
 import { firebaseAuth, firebaseClient } from "@/lib/firebase/client";
 import { withCacheBuster } from "@/lib/security/sanitize-html";
 import { createOrgEmployeeWithSecondaryAuth } from "@/lib/firebase/auth-provisioning";
@@ -41,7 +43,8 @@ import {
   useArrivingTraining,
 } from "@/features/join-training/chosen-training";
 import { Icon } from "@/components/icon";
-import { formatDate, formatDateTime } from "@/lib/format-date";
+import { formatDate, formatDateTime, todayIso } from "@/lib/format-date";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 
 type EmployeeTrainingTab =
   | "ongoing"
@@ -124,9 +127,22 @@ export function OrgOverviewPage() {
     };
   }, [profile?.org_id]);
 
-  const upcoming = sessions.filter((s) =>
-    ["scheduled", "in_progress"].includes(s.status),
-  );
+  // Trainings from today on. One without a session is not invited to yet and
+  // has only a date.
+  const upcoming = [
+    ...sessions
+      .filter((s) => ["scheduled", "in_progress"].includes(s.status))
+      .map((s) => ({ id: s.id, title: s.title, at: s.starts_at })),
+    ...requests
+      .filter((r) => r.status === "scheduled" && !r.session_id)
+      .map((r) => ({
+        id: r.id,
+        title: plainTrainingTitle(r.title),
+        at: r.training_date,
+      })),
+  ]
+    .filter((t) => !t.at || new Date(t.at).toLocaleDateString("en-CA") >= todayIso())
+    .sort((a, b) => (a.at ?? "9").localeCompare(b.at ?? "9"));
 
   return (
     <div>
@@ -159,14 +175,14 @@ export function OrgOverviewPage() {
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <SummaryList
-          title="Upcoming Sessions"
+          title="Upcoming Trainings"
           href={`${base}/assigned-trainings`}
           loading={loading}
-          empty="No upcoming sessions."
-          rows={upcoming.slice(0, 5).map((s) => ({
-            id: s.id,
-            title: s.title,
-            detail: formatDateTime(s.starts_at, "Date to be decided"),
+          empty="No upcoming trainings."
+          rows={upcoming.slice(0, 5).map((t) => ({
+            id: t.id,
+            title: t.title,
+            detail: formatDateTime(t.at, "Date to be decided"),
           }))}
         />
         <SummaryList
@@ -176,7 +192,7 @@ export function OrgOverviewPage() {
           empty="No training requests yet."
           rows={requests.slice(0, 5).map((r) => ({
             id: r.id,
-            title: r.title,
+            title: plainTrainingTitle(r.title),
             detail: titleCase(r.status),
           }))}
         />
@@ -458,7 +474,7 @@ export function OrgEmployeesPage() {
           id: `req-${r.id}`,
           title:
             programmeTitle ||
-            r.title.replace(/^(Request|Assigned):\s*/i, "") ||
+            plainTrainingTitle(r.title) ||
             "Training",
           status: r.status,
           starts_at: session?.starts_at ?? r.training_date,
@@ -466,12 +482,17 @@ export function OrgEmployeesPage() {
         });
       }
 
+      const requestSessionIds = new Set(
+        (requestRows ?? []).map((r) => r.session_id).filter(Boolean),
+      );
       for (const e of enrollments ?? []) {
+        // The same training is already in the list as its request.
+        if (requestSessionIds.has(e.session_id)) continue;
         const session = sessionMap.get(e.session_id);
         rows.push({
           id: `enr-${e.id}`,
           title: session?.title ?? "Session",
-          status: e.status,
+          status: session?.status === "completed" ? "completed" : e.status,
           starts_at: session?.starts_at ?? null,
           source: "Session enrollment",
         });
@@ -501,7 +522,7 @@ export function OrgEmployeesPage() {
           const req = reqById.get(e.training_request_id);
           const programmeTitle =
             (e.programme_id && programmeMap.get(e.programme_id)?.title) ||
-            req?.title.replace(/^(Request|Assigned):\s*/i, "") ||
+            plainTrainingTitle(req?.title ?? "") ||
             "Programme";
           return {
             id: e.id,
@@ -1969,9 +1990,7 @@ export function OrgTrainingPlanPage() {
   const { profile } = useAuth();
   const readOnly = useWorkspaceReadOnly();
   const [requests, setRequests] = useState<TrainingRequest[]>([]);
-  const [programmes, setProgrammes] = useState<
-    Array<{ id: string; title: string }>
-  >([]);
+  const [programmes, setProgrammes] = useState<RequestableProgramme[]>([]);
   const [employees, setEmployees] = useState<Profile[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
@@ -2002,7 +2021,7 @@ export function OrgTrainingPlanPage() {
         .order("created_at", { ascending: false }),
       firebaseClient
         .from("training_programmes")
-        .select("id, title")
+        .select(REQUESTABLE_PROGRAMME_COLUMNS)
         .eq("status", "published")
         .order("title"),
       firebaseClient
@@ -2014,7 +2033,7 @@ export function OrgTrainingPlanPage() {
         .order("full_name"),
     ]);
     setRequests((reqs.data ?? []) as TrainingRequest[]);
-    setProgrammes((progs.data ?? []) as Array<{ id: string; title: string }>);
+    setProgrammes((progs.data ?? []) as RequestableProgramme[]);
     const memberList = ((emps.data ?? []) as Profile[]).slice().sort((a, b) => {
       if (a.role !== b.role) {
         if (a.role === "org_admin") return -1;
@@ -2186,6 +2205,10 @@ export function OrgTrainingPlanPage() {
       setError("Please select a Training Date.");
       return;
     }
+    if (reqForm.preferred_date < todayIso()) {
+      setError("Please select a Training Date from today onwards.");
+      return;
+    }
     if (selectedEmployeeIds.length === 0) {
       setError("Please select at least one employee.");
       return;
@@ -2339,6 +2362,7 @@ export function OrgTrainingPlanPage() {
                   Training Date
                   <input
                     type="date"
+                    min={todayIso()}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
                     value={reqForm.preferred_date}
                     onChange={(e) =>
@@ -2350,6 +2374,9 @@ export function OrgTrainingPlanPage() {
                   />
                 </label>
               </div>
+              <ProgrammeFacts
+                programme={programmes.find((p) => p.id === reqForm.programme_id)}
+              />
 
               <div>
                 <button
@@ -2566,8 +2593,10 @@ export function OrgTrainingPlanPage() {
                       {formatDateTime(r.created_at)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5">
-                      {readOnly ? (
-                        <span className="text-xs text-slate-400">View only</span>
+                      {readOnly || r.status !== "pending" ? (
+                        <span className="text-xs text-slate-400">
+                          {readOnly ? "View only" : "—"}
+                        </span>
                       ) : (
                         <div className="flex items-center justify-center gap-2">
                           <button
@@ -2683,10 +2712,10 @@ export function OrgAssignedTrainingsPage() {
       id: string;
       title: string;
       starts_at: string | null;
-      meeting_platform: string | null;
+      /** Platform, venue or both. */
+      place: string;
       meeting_link: string | null;
       meeting_password: string | null;
-      location: string | null;
       status: string;
       trainer_id: string | null;
     }>
@@ -2741,10 +2770,9 @@ export function OrgAssignedTrainingsPage() {
         id: string;
         title: string;
         starts_at: string | null;
-        meeting_platform: string | null;
+        place: string;
         meeting_link: string | null;
         meeting_password: string | null;
-        location: string | null;
         status: string;
         trainer_id: string | null;
       }> = [];
@@ -2757,13 +2785,12 @@ export function OrgAssignedTrainingsPage() {
           id: `req-${r.id}`,
           title:
             (r.programme_id && programmeMap.get(r.programme_id)) ||
-            r.title.replace(/^(Request|Assigned):\s*/i, "") ||
+            plainTrainingTitle(r.title) ||
             "Training",
           starts_at: linked?.starts_at ?? r.training_date,
-          meeting_platform: linked?.meeting_platform ?? null,
+          place: linked ? trainingPlaceLabel(linked) : "—",
           meeting_link: linked?.meeting_link ?? null,
           meeting_password: linked?.meeting_password ?? null,
-          location: linked?.location ?? null,
           status: r.status,
           trainer_id: linked?.trainer_id ?? r.trainer_id ?? null,
         });
@@ -2775,10 +2802,9 @@ export function OrgAssignedTrainingsPage() {
           id: `ses-${s.id}`,
           title: s.title,
           starts_at: s.starts_at,
-          meeting_platform: s.meeting_platform,
+          place: trainingPlaceLabel(s),
           meeting_link: s.meeting_link,
           meeting_password: s.meeting_password ?? null,
-          location: s.location,
           status: s.status,
           trainer_id: s.trainer_id ?? null,
         });
@@ -2801,12 +2827,6 @@ export function OrgAssignedTrainingsPage() {
     } else {
       setSelectedIds(rows.map((r) => r.id));
     }
-  }
-
-  function platformLabel(value: string | null, location: string | null) {
-    if (value === "in_app") return "Online Meeting";
-    const label = meetingPlatformLabel(value ?? undefined);
-    return label !== "—" ? label : location || "—";
   }
 
   function externalJoinHref(raw: string | null | undefined): string | null {
@@ -2844,7 +2864,7 @@ export function OrgAssignedTrainingsPage() {
                     Date & Time
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
-                    Platform
+                    Venue or Platform
                   </th>
                   <th className="border border-slate-200 px-3 py-2.5 text-center">
                     Status
@@ -2878,7 +2898,7 @@ export function OrgAssignedTrainingsPage() {
                         : "TBD"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                      {platformLabel(s.meeting_platform, s.location)}
+                      {s.place}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center capitalize text-slate-700">
                       {s.status}
@@ -2899,7 +2919,7 @@ export function OrgAssignedTrainingsPage() {
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       {(() => {
                         const href = externalJoinHref(s.meeting_link);
-                        if (!href) {
+                        if (!href || s.status === "completed") {
                           return <span className="text-slate-400">—</span>;
                         }
                         return (

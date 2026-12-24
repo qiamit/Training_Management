@@ -23,8 +23,14 @@ import {
 } from "@/lib/invoices/snapshot";
 import { PayeeDetails, type PlatformBankDetails } from "./PayeeDetails";
 import { PaymentProofPanel } from "./PaymentProofPanel";
-import { payerState, payerStateClass, payerStateLabel } from "./payer-group";
+import {
+  payerState,
+  payerStateClass,
+  payerStateLabel,
+  type PayerState,
+} from "./payer-group";
 import { formatDate } from "@/lib/format-date";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 
 type ChargeRow = {
   payment: TrainingParticipantPayment;
@@ -33,6 +39,13 @@ type ChargeRow = {
   trainingDate: string | null;
   invoice: Invoice | null;
 };
+
+/** An employee's charge is their organization's bill, not something they owe. */
+function employeeStateLabel(state: PayerState): string {
+  if (state === "paid") return "Paid by Your Organization";
+  if (state === "waived") return payerStateLabel(state);
+  return "Your Organization Pays";
+}
 
 /**
  * A learner's own training charges. Individual learners pay for themselves and
@@ -128,7 +141,7 @@ export function IndividualPaymentPage() {
             payment,
             title:
               (request?.programme_id && programmeTitles.get(request.programme_id)) ||
-              request?.title.replace(/^(Request|Assigned):\s*/i, "") ||
+              plainTrainingTitle(request?.title ?? "") ||
               "Training",
             trainingCode: request?.training_code || "—",
             trainingDate: request?.training_date ?? null,
@@ -179,6 +192,7 @@ export function IndividualPaymentPage() {
         <div className="space-y-3">
           {rows.map((row) => {
             const state = payerState([row.payment]);
+            const owedByOrg = !selfPays && state !== "paid" && state !== "waived";
             const expanded = openId === row.payment.id;
             const totals =
               config && profile
@@ -208,9 +222,9 @@ export function IndividualPaymentPage() {
                       {formatInr(payable)}
                     </span>
                     <span
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${payerStateClass(state)}`}
+                      className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${payerStateClass(owedByOrg ? "none" : state)}`}
                     >
-                      {payerStateLabel(state)}
+                      {selfPays ? payerStateLabel(state) : employeeStateLabel(state)}
                     </span>
                     {row.invoice ? (
                       <button

@@ -941,12 +941,13 @@ service cloud.firestore {
 
     function isValidCertificate(data, certId) {
       return hasOnlyAllowedFields(data, [
-          'id', 'user_id', 'programme_id', 'session_id', 'title',
-          'issued_at', 'storage_path', 'created_at', 'updated_at'
+          'id', 'user_id', 'training_request_id', 'programme_id', 'session_id',
+          'title', 'issued_at', 'storage_path', 'created_at', 'updated_at'
         ])
         && hasRequiredFields(data, ['id', 'user_id', 'title', 'issued_at', 'created_at'])
         && data.id == certId
         && isNonEmptyString(data.user_id, 128)
+        && isOptionalString(data, 'training_request_id', 128)
         && isOptionalString(data, 'programme_id', 128)
         && isOptionalString(data, 'session_id', 128)
         && isNonEmptyString(data.title, 255)

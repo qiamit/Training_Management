@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { firebaseClient } from "@/lib/firebase/client";
 import type { AppRole, TrainingRequest } from "@/lib/firebase/types";
 import { dashboardPathForRole, type LoginRole } from "@/lib/auth/roles";
+import { todayIso } from "@/lib/format-date";
 import { CURRICULUM_CATALOGUE } from "@/pages/public/site-data";
 
 /**
@@ -189,12 +190,6 @@ export function useArrivingTraining(enabled: boolean) {
   }, [ref]);
 
   return { lookup, clear };
-}
-
-function todayIso(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 function sameTitle(a: string, b: string): boolean {
