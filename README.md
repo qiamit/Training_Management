@@ -180,6 +180,15 @@ after the question paper). The days are at the top of
 - The deploy creates one Cloud Scheduler job (Blaze plan, which Cloud Functions
   already need; Google includes three jobs free per billing account).
 
+## AI evaluation of a whole training
+
+In Evaluation of Trainee, Evaluate All with AI adds one document per answer
+sheet to `ai_evaluations`. The `evaluateQueuedAnswers` function marks five
+sheets at a time and writes the proposed marks into the same document, so the
+page can be closed. Trainees cannot read that collection: a result counts only
+once staff save it, one by one or with Save AI Marks. A sheet with a question
+the AI skipped has to be opened and marked by a person.
+
 ## Notification bell
 
 Every signed-in page has a bell with the person's own notifications, stored one
@@ -218,7 +227,7 @@ firebase.json        Firebase Hosting, Firestore, Storage, and Functions configu
 | `npm run build:functions` | Compile Firebase Cloud Functions (`functions/lib/`) |
 | `npm run lint` | Lint with Oxlint |
 | `npm test` | Tests for GST, invoices, QR codes, payers, question papers and opening study material |
-| `npm run test:emulators` | Tests for the database and file rules, payments, certificates, reminders and study material, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
+| `npm run test:emulators` | Tests for the database and file rules, payments, certificates, reminders, study material and AI marks, on local Firebase emulators (needs Java and the Firebase CLI; never touches live data) |
 | `npm run preview` | Preview production build |
 | `npm run deploy` | Build and deploy everything to Firebase |
 | `npm run deploy:hosting` | Build and deploy SPA to Firebase Hosting |

@@ -131,6 +131,14 @@ rules_version = '2';
 //     effectiveness_rating, effectiveness_notes, effectiveness_summary,
 //     effectiveness_rated_at, created_at (immutable), updated_at
 //
+// Collection: ai_evaluations (QI staff only)
+// Document ID: id of the trainee_evaluations document it proposes marks for
+// Fields:
+//   - id, training_request_id, status ('queued'|'running'|'done'|'failed'),
+//     requested_by (== the writer), requested_at; written by the server:
+//     started_at, finished_at, submitted_at, question_evaluations, score,
+//     max_score, passed, notes, unscored_count, error
+//
 // Collection: training_attendance
 // Document ID: <training_request_id>_<attendance_date>_<user_id>
 // Fields:
@@ -1750,6 +1758,22 @@ service cloud.firestore {
         && isNonEmptyString(request.resource.data.training_request_id, 128)
         && request.resource.data.answer_keys is map
         && request.resource.data.answer_keys.size() <= 200;
+    }
+
+    // AI marks waiting for staff to save them. Staff ask for them by adding a
+    // "queued" document per answer sheet; only the server fills in the result.
+    // Trainees never read this: the marks are not decided yet.
+    match /ai_evaluations/{evalId} {
+      allow read, delete: if isQiStaff();
+      allow create, update: if isQiStaff()
+        && request.resource.data.keys().hasOnly([
+          'id', 'training_request_id', 'status', 'requested_by', 'requested_at'
+        ])
+        && request.resource.data.id == evalId
+        && isNonEmptyString(request.resource.data.training_request_id, 128)
+        && request.resource.data.status == 'queued'
+        && request.resource.data.requested_by == request.auth.uid
+        && isNonEmptyString(request.resource.data.requested_at, 40);
     }
 
     // What the public check page (certificate QR code) shows. Readable without

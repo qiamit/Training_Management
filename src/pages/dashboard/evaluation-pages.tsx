@@ -10,6 +10,8 @@ import {
   useWorkspaceReadOnly,
   useWorkspaceScopedProfile,
 } from "@/features/workspace/WorkspacePreview";
+import { AiMarksBar, AiMarksNote } from "@/features/evaluations/AiMarksBar";
+import { useAiMarks } from "@/features/evaluations/use-ai-marks";
 import { isOrgLearnerRole } from "@/lib/auth/roles";
 import { BRAND } from "@/lib/brand";
 import {
@@ -601,6 +603,7 @@ export function QiEvaluationPage() {
   const traineesGroup = openView === "trainees" ? openGroup : null;
   const effectivenessGroup = openView === "effectiveness" ? openGroup : null;
   const certificatesGroup = openView === "certificates" ? openGroup : null;
+  const aiMarks = useAiMarks(traineesGroup?.training_request_id ?? null);
   const [effectivenessBusyId, setEffectivenessBusyId] = useState<string | null>(
     null,
   );
@@ -2236,8 +2239,14 @@ export function QiEvaluationPage() {
 
   function openEvaluate(row: EvalRow) {
     setEvaluateRow(row);
+    // Marks AI has ready are filled in, to be checked and saved.
+    const marks = aiMarks.marksFor(row);
+    const ai = marks?.state === "ready" ? marks.result : null;
     const existing = new Map(
-      (row.question_evaluations ?? []).map((q) => [q.questionId, q]),
+      (ai?.question_evaluations ?? row.question_evaluations ?? []).map((q) => [
+        q.questionId,
+        q,
+      ]),
     );
     const answerById = new Map(
       (row.answers ?? []).map((a) => [a.questionId, a]),
@@ -2277,15 +2286,16 @@ export function QiEvaluationPage() {
     const max =
       row.max_score ??
       (row.questions ?? []).reduce((s, q) => s + (q.marks || 0), 0);
+    const knownPassed = ai?.passed ?? row.passed;
     const defaultPassed =
-      row.passed != null
-        ? row.passed
+      knownPassed != null
+        ? knownPassed
         : max > 0
           ? seededTotal / max >= 0.6
           : true;
     setEvalForm({
       passed: defaultPassed ? "true" : "false",
-      notes: row.evaluator_notes ?? "",
+      notes: ai?.notes ?? row.evaluator_notes ?? "",
     });
   }
 
@@ -2923,6 +2933,18 @@ export function QiEvaluationPage() {
                   <Icon name="close" />
                 </button>
             </div>
+            {profile ? (
+              <AiMarksBar
+                key={traineesGroup.training_request_id}
+                rows={rows}
+                ai={aiMarks}
+                staffId={profile.id}
+                onSaved={async (saved) => {
+                  setMessage(saved || null);
+                  await reloadTrainees();
+                }}
+              />
+            ) : null}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
@@ -3046,6 +3068,7 @@ export function QiEvaluationPage() {
                                 Evaluate
                               </button>
                             )}
+                            <AiMarksNote marks={aiMarks.marksFor(row)} />
                           </div>
                         </td>
                         <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-800">
