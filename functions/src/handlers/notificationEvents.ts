@@ -12,7 +12,16 @@ import {
 } from "../lib/notificationPlans";
 import { REGION } from "../region";
 
-const opts = { region: REGION, memory: "256MiB" as const, maxInstances: 5 };
+// A part of a CPU is enough here, and it leaves room in Google's limit for the
+// project (20 CPUs in Mumbai, of which a deploy takes one for every function).
+// One event per copy at a time: less than a whole CPU allows no more.
+const opts = {
+  region: REGION,
+  memory: "256MiB" as const,
+  cpu: "gcf_gen1" as const,
+  concurrency: 1,
+  maxInstances: 5,
+};
 
 type Person = { id: string; role: string };
 

@@ -121,6 +121,9 @@ export const sendReminders = onSchedule(
     timeZone: "Asia/Kolkata",
     timeoutSeconds: 300,
     memory: "512MiB",
+    // Once a day, no hurry: see the CPU limit in notificationEvents.ts.
+    cpu: "gcf_gen1",
+    concurrency: 1,
     maxInstances: 1,
     // A failed run is tried again; reminders already sent are not repeated.
     retryCount: 3,
