@@ -107,6 +107,13 @@ gcloud storage buckets update gs://$BUCKET --cors-file=storage.cors.json
 gcloud services enable iamcredentials.googleapis.com --project=$PROJECT
 gcloud iam service-accounts add-iam-policy-binding $ACCOUNT --project=$PROJECT \
   --member="serviceAccount:$ACCOUNT" --role=roles/iam.serviceAccountTokenCreator
+
+# 4. Let the storage rules look up who is asking in the database. Without it every
+#    upload fails with storage/unauthorized. The Firebase CLI offers to do this
+#    when it deploys the rules, but not when it runs without questions.
+gcloud projects add-iam-policy-binding $PROJECT --condition=None \
+  --member="serviceAccount:service-1039820052211@gcp-sa-firebasestorage.iam.gserviceaccount.com" \
+  --role=roles/firebaserules.firestoreServiceAgent
 ```
 
 Learners open study material through a link that `studyMaterial` makes after
