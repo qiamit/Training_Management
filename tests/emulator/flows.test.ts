@@ -1,7 +1,7 @@
 import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import { createUserWithEmailAndPassword, signOut } from "firebase/auth";
 import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadPayerGroup,
   submitPaymentProof,
@@ -13,8 +13,11 @@ import {
 } from "@/lib/certificates/verification";
 import { firebaseClient } from "@/lib/firebase/client";
 import { firebaseAuth, firestore, usingEmulators } from "@/lib/firebase/config";
+import { fetchPage, sumRows, type PagedSource } from "@/lib/firebase/paging";
 import type { Invoice, TrainingParticipantPayment } from "@/lib/firebase/types";
 import { voidInvoice } from "@/lib/invoices/training-payment-invoice";
+import { findPeople } from "@/lib/people-search";
+import { linkOlderSessions } from "@/lib/trainings/link-sessions";
 import { NOW, organization, payment, profile, seed, startRules } from "./setup";
 
 // The app's own code, signed in through its own client, with the real rules.
@@ -223,4 +226,237 @@ describe("certificate check", () => {
     await signOut(firebaseAuth);
     expect(await loadCertificateVerification(id)).toBeNull();
   });
+});
+
+describe("long lists", () => {
+  const code = (i: number) => `TRN-${String(i).padStart(3, "0")}`;
+  const ids = Array.from({ length: 65 }, (_, i) => `t${i}`);
+
+  beforeEach(async () => {
+    await env.clearFirestore();
+    await seed(
+      env,
+      Object.fromEntries(
+        ids.map((id, i) => [
+          `training_requests/${id}`,
+          {
+            id,
+            title: `Training ${i}`,
+            training_code: code(i),
+            status: i % 13 === 0 ? "pending" : "completed",
+            requested_by: i === 40 ? "somebody" : "me",
+            employee_ids: [],
+            created_at: NOW,
+            updated_at: `2026-12-${String(1 + (i % 28)).padStart(2, "0")}T06:00:00.000Z`,
+          },
+        ]),
+      ),
+    );
+  });
+
+  async function walk(source: PagedSource, size: number) {
+    const rows: Array<{ id: string; training_code: string; updated_at: string }> = [];
+    let page = await fetchPage<(typeof rows)[number]>(source, size);
+    for (;;) {
+      expect(page.rows.length).toBeLessThanOrEqual(size);
+      rows.push(...page.rows);
+      if (!page.next) return rows;
+      page = await fetchPage(source, size, page.next);
+    }
+  }
+
+  it("pages show every matching row once, in order", async () => {
+    await signInAs("employee", "platform-org");
+    const table = "training_requests";
+    const where = { status: "completed" };
+    const recent = await walk({ table, where, orderBy: "updated_at" }, 20);
+    expect(new Set(recent.map((r) => r.id)).size).toBe(60);
+    expect(recent).toHaveLength(60);
+    const dates = recent.map((r) => r.updated_at);
+    expect(dates).toEqual([...dates].sort().reverse());
+
+    const found = await walk(
+      { table, where, orderBy: "training_code", ascending: true, prefix: "TRN-01" },
+      4,
+    );
+    // TRN-013 is not completed.
+    expect(found.map((r) => r.training_code)).toEqual(
+      [10, 11, 12, 14, 15, 16, 17, 18, 19].map(code),
+    );
+  });
+
+  it("more ids than one query takes are all found", async () => {
+    await signInAs("employee", "platform-org");
+    const byId = await firebaseClient.from("training_requests").select("id").in("id", ids);
+    expect(byId.data).toHaveLength(65);
+    const byCode = await firebaseClient
+      .from("training_requests")
+      .select("id")
+      .in("training_code", ids.map((_, i) => code(i)))
+      .eq("status", "pending");
+    expect(byCode.data).toHaveLength(5);
+    const { count } = await firebaseClient
+      .from("training_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "completed")
+      .eq("requested_by", "somebody");
+    expect(count).toBe(1);
+  });
+
+  it("records the reader may not see are left out, not the whole list", async () => {
+    const uid = await signInAs("individual", "independent-org");
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      for (const id of ids.slice(0, 3)) {
+        await setDoc(
+          doc(ctx.firestore(), "training_requests", id),
+          { requested_by: uid },
+          { merge: true },
+        );
+      }
+    });
+    const { data, error } = await firebaseClient
+      .from("training_requests")
+      .select("id")
+      .in("id", ids);
+    expect(error).toBeNull();
+    expect((data ?? []).map((r) => r.id).sort()).toEqual(["t0", "t1", "t2"]);
+  });
+
+  it("adding what is missing leaves existing rows alone", async () => {
+    await signInAs("trainer", "platform-org");
+    const row = (user: string) => ({
+      id: `t1_${user}`,
+      training_request_id: "t1",
+      user_id: user,
+      status: "pending_send",
+    });
+    await seed(env, {
+      "trainee_evaluations/t1_u0": { ...row("u0"), status: "evaluated", score: 9, created_at: NOW },
+    });
+    const users = Array.from({ length: 45 }, (_, i) => `u${i}`);
+    const { error } = await firebaseClient
+      .from("trainee_evaluations")
+      .upsert(users.map(row), { onConflict: "id", ignoreDuplicates: true });
+    expect(error).toBeNull();
+    const { data } = await firebaseClient
+      .from("trainee_evaluations")
+      .select("*")
+      .eq("training_request_id", "t1");
+    expect(data).toHaveLength(45);
+    expect((data ?? []).find((r) => r.user_id === "u0")).toMatchObject({
+      status: "evaluated",
+      score: 9,
+    });
+  });
+});
+
+describe("office pages with many records", () => {
+  beforeEach(() => env.clearFirestore());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("finds people by how their name, email or mobile starts, and by organization", async () => {
+    await signInAs("employee", "platform-org");
+    await seed(env, {
+      "profiles/asha": profile("asha", "individual", null, { full_name: "Asha Verma" }),
+      "profiles/ravi": profile("ravi", "org_employee", "lab", {
+        full_name: "RAVI KUMAR",
+        mobile: "+91 9811112222",
+      }),
+      "profiles/tara": profile("tara", "trainer", null, { full_name: "Asha Trainer" }),
+    });
+    const orgs = [{ id: "lab", name: "Shree Lab" }];
+    const find = async (term: string) =>
+      (await findPeople(term, ["individual", "org_employee"], orgs)).map((p) => p.id);
+    expect(await find("asha")).toEqual(["asha"]);
+    expect(await find("ravi k")).toEqual(["ravi"]);
+    expect(await find("Asha@Example")).toEqual(["asha"]);
+    expect(await find("98111 12222")).toEqual(["ravi"]);
+    expect(await find("shree")).toEqual(["ravi"]);
+    expect(await find("verma")).toEqual([]);
+  });
+
+  it("adds up only the matching invoices", async () => {
+    await signInAs("employee", "platform-org");
+    const invoice = (id: string, status: string, amount_cents: number) => ({
+      [`invoices/${id}`]: { id, status, amount_cents, created_at: NOW },
+    });
+    await seed(env, {
+      ...invoice("a", "paid", 5900),
+      ...invoice("b", "paid", 100),
+      ...invoice("c", "void", 7000),
+    });
+    const paid = { table: "invoices", where: { status: "paid" } };
+    expect(await sumRows(paid, "amount_cents")).toBe(6000);
+    // Older invoices have no tax columns.
+    expect(await sumRows(paid, "tax_total_cents")).toBe(0);
+  });
+
+  it("links older sessions to their training once", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    });
+    await signInAs("employee", "platform-org");
+    const session = (id: string, extra = {}) => ({
+      [`training_sessions/${id}`]: {
+        id,
+        title: id,
+        programme_id: "p",
+        status: "scheduled",
+        mode: "online",
+        created_at: NOW,
+        ...extra,
+      },
+    });
+    await seed(env, {
+      ...session("old"),
+      ...session("linked", { training_request_id: "other" }),
+      ...session("orphan"),
+      "training_requests/req": { id: "req", session_id: "old", status: "scheduled" },
+    });
+    await linkOlderSessions();
+    const trainingOf = async (id: string) =>
+      (await getDoc(doc(firestore, "training_sessions", id))).data()?.training_request_id;
+    expect(await trainingOf("old")).toBe("req");
+    expect(await trainingOf("linked")).toBe("other");
+    expect(await trainingOf("orphan")).toBeUndefined();
+    expect([...stored.values()]).toEqual(["1"]);
+  });
+
+  it("tells an open page about a new and a changed record", async () => {
+    vi.stubGlobal("document", {
+      hidden: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    await signInAs("employee", "platform-org");
+    const request = (id: string, day: string, extra = {}) => ({
+      [`training_requests/${id}`]: {
+        id,
+        status: "pending",
+        created_at: `2026-12-${day}`,
+        updated_at: `2026-12-${day}`,
+        ...extra,
+      },
+    });
+    await seed(env, { ...request("old", "01"), ...request("newer", "02") });
+    let refreshes = 0;
+    let stop = () => {};
+    await new Promise<void>((live) => {
+      stop = firebaseClient.subscribeCollections(
+        ["training_requests"],
+        () => (refreshes += 1),
+        (status) => status === "live" && live(),
+      );
+    });
+    try {
+      await seed(env, request("newest", "03"));
+      await vi.waitFor(() => expect(refreshes).toBe(1), 5000);
+      await seed(env, request("old", "01", { status: "approved", updated_at: "2026-12-04" }));
+      await vi.waitFor(() => expect(refreshes).toBe(2), 6000);
+    } finally {
+      stop();
+    }
+  }, 15_000);
 });

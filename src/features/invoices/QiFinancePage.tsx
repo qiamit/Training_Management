@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, PageHeader, Panel, StatCard } from "@/components/dashboard-shell";
 import { InfoHint } from "@/components/info-hint";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { PaymentProofQueue } from "@/features/payments/PaymentProofQueue";
 import { triggerBlobDownload } from "@/lib/certificates/html-to-pdf";
 import { firebaseClient } from "@/lib/firebase/client";
+import {
+  countRows,
+  fetchPage,
+  sumRows,
+  useLocalPages,
+  useReadLimit,
+  type PagedSource,
+} from "@/lib/firebase/paging";
 import type { Invoice, InvoiceStatus, Organization } from "@/lib/firebase/types";
 import { loadBillingSettings, type BillingSettings } from "@/lib/invoices/billing-settings";
 import { hasInvoiceSnapshot } from "@/lib/invoices/invoice-html";
@@ -19,6 +27,7 @@ import {
 import { InvoiceViewer } from "./InvoiceViewer";
 import { TaxSummary } from "./TaxSummary";
 import { Icon } from "@/components/icon";
+import { TablePager } from "@/components/table-pager";
 import { formatDate } from "@/lib/format-date";
 
 type InvoiceRow = Invoice & { buyer_name: string };
@@ -45,12 +54,30 @@ function invoiceDate(inv: Invoice) {
   return Number.isNaN(d.getTime()) ? "—" : formatDate(d);
 }
 
+function withBuyerNames(
+  invoices: Invoice[],
+  orgNameById: Map<string, string>,
+): InvoiceRow[] {
+  return invoices.map((i) => ({
+    ...i,
+    buyer_name:
+      i.buyer?.name ||
+      (i.org_id ? orgNameById.get(i.org_id) : undefined) ||
+      (i.user_id ? "Individual learner" : "—"),
+  }));
+}
+
 export function QiFinancePage() {
   const { profile } = useAuth();
   const actorId = profile?.id ?? null;
 
-  const [rows, setRows] = useState<InvoiceRow[]>([]);
-  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [listState, setListState] = useState({
+    hasOlder: false,
+    total: null as number | null,
+  });
+  const [stats, setStats] = useState({ paid: 0, gstPaid: 0, issued: 0, unpaid: 0 });
+  const [allOrgs, setAllOrgs] = useState<Organization[]>([]);
   const [billing, setBilling] = useState<BillingSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,46 +104,79 @@ export function QiFinancePage() {
   const [voidBusy, setVoidBusy] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
 
+  // Text, dates and "no organization" are filtered here, so they need every
+  // invoice; the status and one organization are filtered by the server.
+  const narrowed =
+    tableSearch.trim() !== "" || Boolean(from || to) || orgFilter === "__none__";
+  const { limit: readLimit, readMore } = useReadLimit(narrowed);
+  const loadTicket = useRef(0);
+  const source = useMemo<PagedSource>(
+    () => ({
+      table: "invoices",
+      where: {
+        ...(statusFilter !== "all" ? { status: statusFilter } : {}),
+        ...(orgFilter && orgFilter !== "__none__" ? { org_id: orgFilter } : {}),
+      },
+      orderBy: "created_at",
+    }),
+    [statusFilter, orgFilter],
+  );
+
   const load = useCallback(async () => {
+    const ticket = ++loadTicket.current;
+    const paidOnly = { table: "invoices", where: { status: "paid" } };
     setError(null);
+    setLoading(true);
     try {
-      const [inv, orgRows] = await Promise.all([
-        firebaseClient.from("invoices").select("*").order("created_at", { ascending: false }),
-        firebaseClient.from("organizations").select("*"),
+      const [list, total, paid, gstPaid, issued, unpaid] = await Promise.all([
+        fetchPage<Invoice>(source, readLimit),
+        countRows(source),
+        sumRows(paidOnly, "amount_cents"),
+        sumRows(paidOnly, "tax_total_cents"),
+        countRows({ table: "invoices" }),
+        countRows({ table: "invoices", where: { status: ["draft", "sent"] } }),
       ]);
-      if (inv.error) throw new Error(inv.error.message);
-      if (orgRows.error) throw new Error(orgRows.error.message);
-      const allOrgs = (orgRows.data ?? []) as Organization[];
-      const orgMap = new Map(allOrgs.map((o) => [o.id, o.name]));
-      setOrgs(
-        allOrgs
-          .filter((o) => o.type === "tenant")
-          .sort((a, b) => a.name.localeCompare(b.name)),
-      );
-      setRows(
-        ((inv.data ?? []) as Invoice[]).map((i) => ({
-          ...i,
-          buyer_name:
-            i.buyer?.name ||
-            (i.org_id ? orgMap.get(i.org_id) : undefined) ||
-            (i.user_id ? "Individual learner" : "—"),
-        })),
-      );
+      // The filters changed, or more rows were asked for, meanwhile.
+      if (ticket !== loadTicket.current) return;
+      setInvoices(list.rows);
+      setListState({ hasOlder: list.next !== null, total });
+      setStats({ paid, gstPaid, issued: issued ?? 0, unpaid: unpaid ?? 0 });
     } catch (e) {
+      if (ticket !== loadTicket.current) return;
       setError(e instanceof Error ? e.message : "Could not load invoices.");
-    } finally {
-      setLoading(false);
     }
-  }, []);
+    setLoading(false);
+  }, [source, readLimit]);
+
+  const { orgs, nameById, rows } = useMemo(() => {
+    const nameById = new Map(allOrgs.map((o) => [o.id, o.name]));
+    return {
+      orgs: allOrgs
+        .filter((o) => o.type === "tenant")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      nameById,
+      rows: withBuyerNames(invoices, nameById),
+    };
+  }, [allOrgs, invoices]);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    void firebaseClient
+      .from("organizations")
+      .select("*")
+      .then(({ data, error: orgError }) => {
+        if (orgError) setError(orgError.message);
+        else setAllOrgs((data ?? []) as Organization[]);
+      });
     loadBillingSettings()
       .then(setBilling)
       .catch((e: unknown) =>
         setError(e instanceof Error ? e.message : "Could not load invoice settings."),
       );
-  }, [load]);
+  }, []);
 
   /* ----------------------------------------------------------- create */
 
@@ -251,14 +311,6 @@ export function QiFinancePage() {
 
   /* ------------------------------------------------------------ table */
 
-  const live = rows.filter((r) => r.status !== "void");
-  const totalPaid = live
-    .filter((r) => r.status === "paid")
-    .reduce((s, r) => s + r.amount_cents, 0);
-  const gstPaid = live
-    .filter((r) => r.status === "paid")
-    .reduce((s, r) => s + (r.tax_total_cents ?? 0), 0);
-
   const filteredRows = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     return rows.filter((r) => {
@@ -276,14 +328,24 @@ export function QiFinancePage() {
         .includes(q);
     });
   }, [rows, tableSearch, statusFilter, orgFilter, from, to]);
+  const pages = useLocalPages(filteredRows, {
+    resetKey: [tableSearch, statusFilter, orgFilter, from, to].join("|"),
+    loading,
+    readMore,
+    ...listState,
+  });
 
   async function downloadExcel() {
     setError(null);
     setExporting(true);
     try {
+      // Without a text or date filter only the newest invoices are on screen.
+      const complete = listState.hasOlder
+        ? withBuyerNames((await fetchPage<Invoice>(source, Infinity)).rows, nameById)
+        : filteredRows;
       const period = [from, to && `to-${to}`].filter(Boolean).join("-");
       triggerBlobDownload(
-        await invoiceWorkbook(filteredRows),
+        await invoiceWorkbook(complete),
         `invoices${period ? `-${period}` : ""}.xlsx`,
       );
     } catch {
@@ -361,16 +423,13 @@ export function QiFinancePage() {
       <PaymentProofQueue actorId={actorId} onChanged={load} />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
-        <StatCard label="Paid (incl. GST)" value={formatInr(totalPaid)} />
-        <StatCard label="GST in Paid Invoices" value={formatInr(gstPaid)} />
-        <StatCard label="Invoices Issued" value={rows.length} />
-        <StatCard
-          label="Unpaid (Draft / Sent)"
-          value={live.filter((r) => r.status !== "paid").length}
-        />
+        <StatCard label="Paid (incl. GST)" value={formatInr(stats.paid)} />
+        <StatCard label="GST in Paid Invoices" value={formatInr(stats.gstPaid)} />
+        <StatCard label="Invoices Issued" value={stats.issued} />
+        <StatCard label="Unpaid (Draft / Sent)" value={stats.unpaid} />
       </div>
 
-      {rows.length > 0 ? (
+      {stats.issued > 0 ? (
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <label className="flex-1 text-xs font-medium text-ink-2 sm:flex-none">
             From
@@ -394,7 +453,7 @@ export function QiFinancePage() {
             <button
               type="button"
               onClick={() => void downloadExcel()}
-              disabled={exporting || filteredRows.length === 0}
+              disabled={exporting || loading || filteredRows.length === 0}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
             >
               {exporting ? "Preparing…" : "Download for Excel"}
@@ -409,12 +468,16 @@ export function QiFinancePage() {
         </div>
       ) : null}
 
-      {loading ? (
-        <EmptyState message="Loading invoices…" />
-      ) : rows.length === 0 ? (
-        <EmptyState message="No invoices yet." />
-      ) : filteredRows.length === 0 ? (
-        <EmptyState message="No invoices match your search or filters." />
+      {filteredRows.length === 0 ? (
+        <EmptyState
+          message={
+            loading
+              ? "Loading invoices…"
+              : stats.issued === 0
+                ? "No invoices yet."
+                : "No invoices match your search or filters."
+          }
+        />
       ) : (
         <Panel className="!p-0 overflow-hidden">
           <div className="overflow-x-auto">
@@ -432,7 +495,7 @@ export function QiFinancePage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map((inv) => {
+                {pages.rows.map((inv) => {
                   const snapshot = hasInvoiceSnapshot(inv);
                   // Only manually raised invoices change status by hand; a
                   // training invoice follows its payment.
@@ -522,6 +585,7 @@ export function QiFinancePage() {
               </tbody>
             </table>
           </div>
+          <TablePager label="Invoices" list={pages} />
         </Panel>
       )}
 

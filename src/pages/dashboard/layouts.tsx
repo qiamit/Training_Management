@@ -23,36 +23,37 @@ export function QiDashboardLayout() {
   const [proofsWaiting, setProofsWaiting] = useState(0);
   const [newEnquiries, setNewEnquiries] = useState(0);
 
+  // Trainers read neither payments nor enquiries.
+  const isOffice = canUseQiModeSwitch(profile?.role);
+
   // Payment proofs submitted by payers and not yet verified: shown as a
   // count on Finance Management so staff notice new proofs.
   useEffect(() => {
-    if (!profile) return;
+    if (!isOffice) return;
     let cancelled = false;
     void firebaseClient
       .from("training_participant_payments")
-      .select("id")
+      .select("id", { count: "exact", head: true })
       .eq("payment_status", "submitted")
-      .then(({ data, error }) => {
-        if (!cancelled && !error) setProofsWaiting((data ?? []).length);
+      .then(({ count, error }) => {
+        if (!cancelled && !error) setProofsWaiting(count ?? 0);
       });
     return () => {
       cancelled = true;
     };
-  }, [profile, location.pathname]);
+  }, [isOffice, location.pathname]);
 
   // Website enquiries nobody has handled yet, shown as a count on the menu.
-  // Trainers cannot read enquiries.
-  const seesEnquiries = canUseQiModeSwitch(profile?.role);
   useEffect(() => {
-    if (!seesEnquiries) return;
+    if (!isOffice) return;
     let cancelled = false;
     const loadCount = () =>
       void firebaseClient
         .from("enquiries")
-        .select("id")
+        .select("id", { count: "exact", head: true })
         .eq("status", "new")
-        .then(({ data, error }) => {
-          if (!cancelled && !error) setNewEnquiries((data ?? []).length);
+        .then(({ count, error }) => {
+          if (!cancelled && !error) setNewEnquiries(count ?? 0);
         });
     loadCount();
     window.addEventListener("qi-enquiries-updated", loadCount);
@@ -60,7 +61,7 @@ export function QiDashboardLayout() {
       cancelled = true;
       window.removeEventListener("qi-enquiries-updated", loadCount);
     };
-  }, [seesEnquiries, location.pathname]);
+  }, [isOffice, location.pathname]);
 
   useEffect(() => {
     const loadCompany = () => {

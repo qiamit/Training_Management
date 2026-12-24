@@ -49,12 +49,17 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*');
     }
 
-    // Profile photos: publicly readable, writable only by owner or QI staff (images <= 5 MB)
+    // Uploads need an approved account in the app: a sign-in alone, which
+    // anybody can create, must not be able to fill the storage.
+
+    // Profile photos: publicly readable, writable only by owner or QI staff
+    // (images <= 5 MB). One fixed name, so new photos replace the old one.
     match /org-assets/profile-photos/{userId}/{fileName} {
       allow read: if true;
-      allow create, update: if (isQiStaff() || (isSignedIn() && request.auth.uid == userId))
+      allow create, update: if (isQiStaff() || (isActiveApproved() && request.auth.uid == userId))
+        && fileName.matches('photo[.][a-z0-9]{1,5}')
         && isValidImageUpload();
-      allow delete: if isQiStaff() || (isSignedIn() && request.auth.uid == userId);
+      allow delete: if isQiStaff() || (isActiveApproved() && request.auth.uid == userId);
     }
 
     // Organization logos & QI letterhead: publicly readable, writable only by QI staff or that org's admin
@@ -83,7 +88,7 @@ service firebase.storage {
       // list the folder: a certificate on hold (awaiting payment) has a file
       // here before its path is shared with them.
       allow read: if isQiStaff();
-      allow get: if (isSignedIn() && request.auth.uid == userId)
+      allow get: if (isActiveApproved() && request.auth.uid == userId)
         || (isOrgAdmin() && userBelongsToMyOrg(userId));
       allow create, update: if isQiStaff()
         && request.resource != null
@@ -103,10 +108,10 @@ service firebase.storage {
     // submitted proof cannot be overwritten or deleted by the payer.
     match /payment-proofs/{userId}/{fileName} {
       allow read: if isQiStaff();
-      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isActiveApproved() && request.auth.uid == userId;
       // Storage also treats replacing a file's contents as "create", so an
       // existing file has to be refused here.
-      allow create: if isSignedIn()
+      allow create: if isActiveApproved()
         && resource == null
         && request.auth.uid == userId
         && request.resource != null

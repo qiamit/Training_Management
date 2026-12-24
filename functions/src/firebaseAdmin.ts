@@ -117,6 +117,13 @@ export function isApprovedQiStaff(
   );
 }
 
+/** QI staff who run the office: everyone in isApprovedQiStaff except trainers. */
+export function isApprovedQiOffice(
+  profile: Record<string, unknown> | null,
+): boolean {
+  return isApprovedQiStaff(profile) && profile?.role !== "trainer";
+}
+
 export function isApprovedSuperAdmin(
   profile: Record<string, unknown> | null,
 ): boolean {

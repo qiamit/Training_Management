@@ -221,6 +221,8 @@ export type TraineeEvaluation = {
 
 export type TrainingSession = {
   id: string;
+  /** Lets the learners on this training read the session (see firestore.rules). */
+  training_request_id?: string | null;
   programme_id: string;
   title: string;
   starts_at: string | null;

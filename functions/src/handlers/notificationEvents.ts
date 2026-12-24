@@ -10,8 +10,9 @@ import {
   type NotificationPlan,
   type Row,
 } from "../lib/notificationPlans";
+import { REGION } from "../region";
 
-const opts = { region: "us-central1", memory: "256MiB" as const, maxInstances: 5 };
+const opts = { region: REGION, memory: "256MiB" as const, maxInstances: 5 };
 
 type Person = { id: string; role: string };
 

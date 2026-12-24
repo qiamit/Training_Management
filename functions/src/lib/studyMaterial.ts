@@ -29,7 +29,7 @@ export type StudyMaterialItem = {
 
 /**
  * Programmes a learner was assigned to by QI staff. Enrollments are not used:
- * the security rules let learners create their own.
+ * the security rules let an organization's admin create them.
  */
 export function assignedProgrammeIds(args: {
   userId: string;

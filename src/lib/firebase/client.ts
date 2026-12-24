@@ -2,11 +2,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getCountFromServer,
   getDoc,
   getDocs,
   limit as firestoreLimit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -14,6 +16,7 @@ import {
   where,
   writeBatch,
   type DocumentReference,
+  type DocumentSnapshot,
   type QueryConstraint,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -402,6 +405,51 @@ async function commitInChunks(
   }
 }
 
+/** Firestore accepts at most this many values in one `in` filter. */
+const MAX_IN_VALUES = 30;
+
+export function inChunks<T>(items: readonly T[], size = MAX_IN_VALUES): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Documents by id. A long list is read 30 at a time: hundreds of single reads
+ * at once hold up the whole page.
+ */
+async function getDocsById(
+  table: string,
+  ids: string[],
+): Promise<Array<DocumentSnapshot | null>> {
+  if (ids.length > MAX_IN_VALUES) {
+    try {
+      const pages = await Promise.all(
+        inChunks(ids).map((chunk) =>
+          getDocs(
+            query(collection(firestore, table), where(documentId(), "in", chunk)),
+          ),
+        ),
+      );
+      return pages.flatMap((page) => page.docs);
+    } catch (err) {
+      // One hidden record refuses the whole query: ask for each one below.
+      if ((err as { code?: string }).code !== "permission-denied") throw err;
+    }
+  }
+  // One record the user may not see must not hide the others: leave it out.
+  return Promise.all(
+    ids.map((id) =>
+      getDoc(doc(firestore, table, id)).catch((err: unknown) => {
+        if ((err as { code?: string }).code === "permission-denied") return null;
+        throw err;
+      }),
+    ),
+  );
+}
+
 async function fetchMatchingDocs(
   table: string,
   filters: FilterOp[],
@@ -433,12 +481,10 @@ async function fetchMatchingDocs(
       new Set(pkIn.values.filter((v): v is string => typeof v === "string" && v.length > 0)),
     );
     if (ids.length === 0) return [];
-    const snaps = await Promise.all(
-      ids.map((id) => getDoc(doc(firestore, table, id))),
-    );
+    const snaps = await getDocsById(table, ids);
     const results: Array<{ docId: string; data: Record<string, unknown> }> = [];
     for (const snap of snaps) {
-      if (!snap.exists()) continue;
+      if (!snap?.exists()) continue;
       const data = { [pk]: snap.id, ...snap.data() } as Record<string, unknown>;
       if (filters.every((f) => matchesFilter(data, f))) {
         results.push({ docId: snap.id, data });
@@ -447,35 +493,34 @@ async function fetchMatchingDocs(
     return results;
   }
 
-  // Push at most one selective single-field constraint to Firestore to avoid composite-index errors
+  // Push only what Firestore answers without a composite index: every equality
+  // filter (it merges their single-field indexes), or else one other filter.
   const constraints: QueryConstraint[] = [];
-  let pushedFilterIdx = -1;
-  for (let i = 0; i < filters.length; i += 1) {
-    const f = filters[i];
+  for (const f of filters) {
     if (f.type === "eq" && f.value !== undefined) {
-      constraints.push(where(f.column, "==", f.value));
-      pushedFilterIdx = i;
+      for (const e of filters) {
+        if (e.type === "eq" && e.value !== undefined) {
+          constraints.push(where(e.column, "==", e.value));
+        }
+      }
       break;
     }
     if (f.type === "contains" && Array.isArray(f.value) && f.value.length === 1) {
       constraints.push(where(f.column, "array-contains", f.value[0]));
-      pushedFilterIdx = i;
       break;
     }
     if (
       f.type === "in" &&
       f.values.length > 0 &&
-      f.values.length <= 30
+      f.values.length <= MAX_IN_VALUES
     ) {
       constraints.push(where(f.column, "in", f.values));
-      pushedFilterIdx = i;
       break;
     }
   }
 
   // Push server-side limit only when every filter was pushed server-side
-  const allFiltersServerSide =
-    filters.length === 0 || (filters.length === 1 && pushedFilterIdx === 0);
+  const allFiltersServerSide = constraints.length === filters.length;
   if (allFiltersServerSide && serverLimit != null && serverLimit > 0) {
     constraints.push(firestoreLimit(serverLimit));
   }
@@ -486,16 +531,31 @@ async function fetchMatchingDocs(
   }
 
   const colRef = collection(firestore, table);
-  const q = constraints.length > 0 ? query(colRef, ...constraints) : colRef;
-  const snapshot = await getDocs(q);
+  // A long `in` list with nothing better to narrow by is asked 30 at a time,
+  // instead of downloading the whole collection.
+  const longIn =
+    constraints.length === 0
+      ? filters.find(
+          (f) =>
+            f.type === "in" &&
+            f.values.every((v) => v !== null && v !== undefined),
+        )
+      : undefined;
+  const queries =
+    longIn?.type === "in"
+      ? inChunks([...new Set(longIn.values)]).map((chunk) =>
+          query(colRef, where(longIn.column, "in", chunk)),
+        )
+      : [constraints.length > 0 ? query(colRef, ...constraints) : colRef];
+  const snapshots = await Promise.all(queries.map((q) => getDocs(q)));
 
   const results: Array<{ docId: string; data: Record<string, unknown> }> = [];
-  snapshot.forEach((docSnap) => {
+  for (const docSnap of snapshots.flatMap((s) => s.docs)) {
     const data = { [pk]: docSnap.id, ...docSnap.data() } as Record<string, unknown>;
     if (filters.every((f) => matchesFilter(data, f))) {
       results.push({ docId: docSnap.id, data });
     }
-  });
+  }
   return results;
 }
 
@@ -690,13 +750,29 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           if (
             single.type === "in" &&
             single.values.length > 0 &&
-            single.values.length <= 30
+            single.values.length <= MAX_IN_VALUES
           ) {
             const agg = await getCountFromServer(
               query(colRef, where(single.column, "in", single.values)),
             );
             return { data: null as T, error: null, count: agg.data().count };
           }
+        }
+        // Several equality filters need no index of their own either.
+        if (
+          this.selectOptions?.head &&
+          this.filters.length > 1 &&
+          this.filters.every((f) => f.type === "eq" && f.value !== undefined)
+        ) {
+          const agg = await getCountFromServer(
+            query(
+              collection(firestore, this.table),
+              ...this.filters.flatMap((f) =>
+                f.type === "eq" ? [where(f.column, "==", f.value)] : [],
+              ),
+            ),
+          );
+          return { data: null as T, error: null, count: agg.data().count };
         }
         const safeLimit = this.orders.length === 0 ? this.limitCount : null;
         const docs = await fetchMatchingDocs(this.table, this.filters, safeLimit);
@@ -741,6 +817,33 @@ class FirestoreQueryBuilder<T = any> implements PromiseLike<QueryResult<T>> {
           .filter(Boolean);
 
         const upserted: Array<Record<string, unknown>> = [];
+
+        // Adding only what is missing: each row is its own transaction, so
+        // several can run side by side.
+        if (
+          this.upsertOptions?.ignoreDuplicates &&
+          conflictCols.length === 1 &&
+          conflictCols[0] === pk &&
+          rawRows.every((raw) => raw[pk])
+        ) {
+          for (const chunk of inChunks(rawRows, 20)) {
+            upserted.push(
+              ...(await Promise.all(
+                chunk.map((raw) => {
+                  const docData = applyInsertDefaults(this.table, raw);
+                  return addIfMissing(
+                    doc(firestore, this.table, String(docData[pk])),
+                    docData,
+                  );
+                }),
+              )),
+            );
+          }
+          if (!this.returnData && this.singleMode === "none") {
+            return { data: null as T, error: null };
+          }
+          return this.finalizeRows(upserted);
+        }
 
         for (const raw of rawRows) {
           let existing: { docId: string; data: Record<string, unknown> } | null =
@@ -1203,29 +1306,67 @@ export type RealtimeChannelHandle = {
   unsubscribes: Unsubscribe[];
 };
 
+/** At most one refresh in this time, however many changes arrive. */
+const MIN_REFRESH_MS = 3000;
+
+/**
+ * Calls `onChange` after rows are added or changed. Watches only the newest and
+ * the last changed row of each table, not the whole table, so a row deleted by
+ * someone else shows with the next refresh. Waits while the tab is hidden.
+ */
 export function subscribeCollections(
   tables: string[],
   onChange: () => void,
   onStatus?: (status: "connecting" | "live" | "error") => void,
 ): () => void {
+  const watched = tables.flatMap((table) =>
+    ["created_at", "updated_at"].map((column) => ({ table, column })),
+  );
   const unsubscribes: Unsubscribe[] = [];
   let initialized = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastRefresh = 0;
+  let missedWhileHidden = false;
   onStatus?.("connecting");
 
-  for (const table of tables) {
+  const refreshSoon = () => {
+    if (document.hidden) {
+      missedWhileHidden = true;
+      return;
+    }
+    if (timer) return;
+    const wait = Math.max(400, lastRefresh + MIN_REFRESH_MS - Date.now());
+    timer = setTimeout(() => {
+      timer = null;
+      lastRefresh = Date.now();
+      onChange();
+    }, wait);
+  };
+  const onVisible = () => {
+    if (document.hidden || !missedWhileHidden) return;
+    missedWhileHidden = false;
+    refreshSoon();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+
+  for (const { table, column } of watched) {
     let firstEvent = true;
     const unsub = onSnapshot(
-      collection(firestore, table),
+      query(
+        collection(firestore, table),
+        orderBy(column, "desc"),
+        firestoreLimit(1),
+      ),
       () => {
         if (firstEvent) {
           firstEvent = false;
           initialized += 1;
-          if (initialized >= tables.length) {
+          if (initialized >= watched.length) {
             onStatus?.("live");
           }
           return;
         }
-        onChange();
+        refreshSoon();
       },
       () => {
         onStatus?.("error");
@@ -1235,6 +1376,8 @@ export function subscribeCollections(
   }
 
   return () => {
+    if (timer) clearTimeout(timer);
+    document.removeEventListener("visibilitychange", onVisible);
     for (const unsub of unsubscribes) {
       unsub();
     }

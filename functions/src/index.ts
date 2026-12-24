@@ -1,5 +1,6 @@
 import { onRequest } from "firebase-functions/v2/https";
 import { messageDeliverySecrets } from "./lib/messageDelivery";
+import { REGION } from "./region";
 import { handleCreateIndividual } from "./handlers/createIndividual";
 import { handleCreateOrganization } from "./handlers/createOrganization";
 import { handleCreateTrainer } from "./handlers/createTrainer";
@@ -25,7 +26,7 @@ const ALLOWED_CORS_ORIGINS = [
 ];
 
 const defaultOpts = {
-  region: "us-central1",
+  region: REGION,
   cors: ALLOWED_CORS_ORIGINS,
   timeoutSeconds: 120,
   memory: "512MiB" as const,
@@ -33,7 +34,7 @@ const defaultOpts = {
 };
 
 const aiOpts = {
-  region: "us-central1",
+  region: REGION,
   cors: ALLOWED_CORS_ORIGINS,
   timeoutSeconds: 300,
   memory: "1GiB" as const,
@@ -115,7 +116,7 @@ import { runReminders } from "./handlers/sendReminders";
 
 export const sendReminders = onSchedule(
   {
-    region: "us-central1",
+    region: REGION,
     schedule: "0 9 * * *",
     timeZone: "Asia/Kolkata",
     timeoutSeconds: 300,
