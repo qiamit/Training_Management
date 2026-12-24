@@ -1432,6 +1432,7 @@ export function QiAssignProgrammesPage() {
   const [pickerDraftIds, setPickerDraftIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
@@ -1849,6 +1850,7 @@ export function QiAssignProgrammesPage() {
   async function assignProgramme() {
     setError(null);
     setMessage(null);
+    setWarning(null);
     if (!assign.programmeId) {
       setError("Select a programme.");
       return;
@@ -1884,6 +1886,7 @@ export function QiAssignProgrammesPage() {
       .join(", ");
 
     setSaving(true);
+    const busyNote = await trainerBusyNote(assign.trainerId, assign.trainingDate);
     const { error: err } = await firebaseClient.from("training_requests").insert({
       org_id: orgId,
       programme_id: assign.programmeId,
@@ -1926,7 +1929,35 @@ export function QiAssignProgrammesPage() {
     setSaving(false);
     setMessage("Programme assigned successfully.");
     closeAssignModal();
+    setWarning(busyNote);
     await load();
+  }
+
+  /**
+   * Names the other trainings this trainer has on that day. Two on one day can
+   * be right (two half days), so it warns and never blocks.
+   */
+  async function trainerBusyNote(
+    trainerId: string | null,
+    date: string | null,
+    exceptId?: string,
+  ): Promise<string | null> {
+    if (!trainerId || !date) return null;
+    const { data } = await firebaseClient
+      .from("training_requests")
+      .select("*")
+      .eq("trainer_id", trainerId)
+      .eq("training_date", date);
+    const others = ((data ?? []) as TrainingRequest[]).filter(
+      (r) => r.id !== exceptId && r.status !== "rejected" && !r.hidden_from_qi,
+    );
+    if (others.length === 0) return null;
+    const trainer = trainers.find((t) => t.id === trainerId);
+    const codes = others.map(
+      (r) =>
+        r.training_code || `TRN-${r.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`,
+    );
+    return `${trainer?.full_name?.trim() || trainer?.email || "This trainer"} also has ${codes.join(", ")} on ${formatDate(date)}. Your change is saved. If this is a mistake, choose another trainer or date.`;
   }
 
   async function updateRequestSchedule(
@@ -1939,6 +1970,7 @@ export function QiAssignProgrammesPage() {
   ) {
     setError(null);
     setMessage(null);
+    setWarning(null);
     const nextStatus =
       patch.status ??
       (row.status === "scheduled" ||
@@ -2031,6 +2063,9 @@ export function QiAssignProgrammesPage() {
           ? "Training marked as Scheduled."
           : "Training marked as Hold.",
     );
+    if (patch.trainer_id !== undefined || patch.training_date !== undefined) {
+      setWarning(await trainerBusyNote(nextTrainerId, nextDate, row.id));
+    }
     // The row stays locked until the new values are on screen; an invitation
     // opened from the old row would go out with the previous trainer.
     await load();
@@ -3402,6 +3437,11 @@ export function QiAssignProgrammesPage() {
         <p className="mb-3 text-sm text-red-600">{error}</p>
       ) : null}
       {message ? <p className="mb-3 text-sm text-emerald-700">{message}</p> : null}
+      {warning ? (
+        <p role="status" className="mb-3 text-sm font-medium text-amber-700">
+          {warning}
+        </p>
+      ) : null}
 
       {approvedRequests.length === 0 ? (
         <EmptyState
@@ -3583,6 +3623,13 @@ export function QiAssignProgrammesPage() {
                             })
                           }
                         />
+                        {row.preferred_date &&
+                        row.preferred_date !== row.training_date &&
+                        !trainers.some((t) => t.id === row.requested_by) ? (
+                          <div className="mt-1 whitespace-nowrap text-xs text-slate-500">
+                            Requested: {formatDate(row.preferred_date)}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
                         <select
