@@ -6,6 +6,7 @@ import { getStorage } from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
+import { STORAGE_BUCKET } from "./region";
 
 if (getApps().length === 0) {
   initializeApp();
@@ -13,7 +14,7 @@ if (getApps().length === 0) {
 
 export const adminAuth = getAuth();
 export const adminDb = getFirestore();
-export const adminStorage = getStorage();
+export const adminBucket = getStorage().bucket(STORAGE_BUCKET);
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -430,7 +431,6 @@ export function createAdminClient() {
     },
     storage: {
       from(bucket: string) {
-        const gcsBucket = adminStorage.bucket();
         return {
           async upload(
             path: string,
@@ -439,7 +439,7 @@ export function createAdminClient() {
           ): Promise<{ data: { path: string; token: string } | null; error: { message: string } | null }> {
             try {
               const fullPath = `${bucket}/${path.replace(/^\/+/, "")}`;
-              const file = gcsBucket.file(fullPath);
+              const file = adminBucket.file(fullPath);
               let buf: Buffer;
               if (Buffer.isBuffer(content)) {
                 buf = content;
@@ -478,7 +478,7 @@ export function createAdminClient() {
           ): Promise<{ data: Blob | null; error: { message: string } | null }> {
             try {
               const fullPath = `${bucket}/${path.replace(/^\/+/, "")}`;
-              const [buf] = await gcsBucket.file(fullPath).download();
+              const [buf] = await adminBucket.file(fullPath).download();
               return { data: new Blob([new Uint8Array(buf)]), error: null };
             } catch (err) {
               return {
@@ -492,16 +492,12 @@ export function createAdminClient() {
 
           getPublicUrl(path: string): { data: { publicUrl: string } } {
             const fullPath = `${bucket}/${path.replace(/^\/+/, "")}`;
-            const bucketName =
-              gcsBucket.name ||
-              process.env.FIREBASE_STORAGE_BUCKET ||
-              "training-management-8b88e.firebasestorage.app";
             const encoded = encodeURIComponent(fullPath);
             const token = uploadedTokens.get(fullPath);
             const tokenSuffix = token ? `&token=${encodeURIComponent(token)}` : "";
             return {
               data: {
-                publicUrl: `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encoded}?alt=media${tokenSuffix}`,
+                publicUrl: `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/${encoded}?alt=media${tokenSuffix}`,
               },
             };
           },

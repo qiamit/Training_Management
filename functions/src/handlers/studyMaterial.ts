@@ -3,8 +3,8 @@ import * as logger from "firebase-functions/logger";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import {
+  adminBucket,
   adminDb,
-  adminStorage,
   handlePreflightOrMethod,
   isApprovedQiStaff,
   sendJson,
@@ -23,6 +23,8 @@ import {
 type Body = {
   /** Open this file. Without it, the shared material is listed. */
   assetId?: unknown;
+  /** Answer with a short-lived link to the file where one can be made. */
+  link?: unknown;
   /** QI staff only: see what this learner sees. */
   userId?: unknown;
 };
@@ -86,6 +88,33 @@ async function listMaterial(programmeIds: string[]) {
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
+/** Time to start a download; one that has started may take longer. */
+const LINK_LIFETIME_MS = 5 * 60 * 1000;
+
+/**
+ * A link that opens this one file straight from Storage, so that large files
+ * do not pass through this function. Making one needs a permission on the
+ * functions' service account (README, "File storage"). Null without it: the
+ * caller then sends the file itself.
+ */
+async function temporaryLink(path: string): Promise<string | null> {
+  try {
+    const [url] = await adminBucket.file(path).getSignedUrl({
+      version: "v4",
+      action: "read",
+      expires: Date.now() + LINK_LIFETIME_MS,
+      responseDisposition: "attachment",
+      responseType: "application/octet-stream",
+    });
+    return url;
+  } catch (err) {
+    logger.warn("No direct link to study material, sending the file instead", {
+      err,
+    });
+    return null;
+  }
+}
+
 export async function handleStudyMaterial(
   req: Request,
   res: Response,
@@ -147,7 +176,7 @@ export async function handleStudyMaterial(
       return;
     }
 
-    const file = adminStorage.bucket().file(path);
+    const file = adminBucket.file(path);
     const [exists] = await file.exists();
     if (!exists) {
       notFound();
@@ -161,6 +190,13 @@ export async function handleStudyMaterial(
       if (html === null) {
         logger.error("Trainer notes could not be removed", { id: snap.id });
         sendJson(req, res, { error: "This presentation cannot be opened." }, 500);
+        return;
+      }
+    } else if (body.link === true) {
+      const url = await temporaryLink(path);
+      if (url) {
+        res.set("Cache-Control", "private, no-store");
+        sendJson(req, res, { url });
         return;
       }
     }

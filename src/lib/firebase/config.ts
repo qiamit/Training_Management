@@ -22,7 +22,7 @@ export const firebaseConfig = {
     import.meta.env.VITE_FIREBASE_PROJECT_ID || "training-management-8b88e",
   storageBucket:
     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
-    "training-management-8b88e.firebasestorage.app",
+    "training-management-8b88e-mumbai",
   messagingSenderId:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "1039820052211",
   appId:
