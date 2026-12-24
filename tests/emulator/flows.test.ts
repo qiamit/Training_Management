@@ -450,13 +450,16 @@ describe("office pages with many records", () => {
         (status) => status === "live" && live(),
       );
     });
+    // Normally a moment. The emulator rarely sends a damaged message ("larger
+    // than max"); Firestore then opens the connection again after 30 to 90 s.
+    const RECONNECT_MS = 100_000;
     try {
       await seed(env, request("newest", "03"));
-      await vi.waitFor(() => expect(refreshes).toBe(1), 5000);
+      await vi.waitFor(() => expect(refreshes).toBe(1), RECONNECT_MS);
       await seed(env, request("old", "01", { status: "approved", updated_at: "2026-12-04" }));
-      await vi.waitFor(() => expect(refreshes).toBe(2), 6000);
+      await vi.waitFor(() => expect(refreshes).toBe(2), RECONNECT_MS);
     } finally {
       stop();
     }
-  }, 15_000);
+  }, 120_000);
 });
