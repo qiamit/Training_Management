@@ -374,7 +374,7 @@ export function QiProgrammesPage() {
     );
   }
 
-  async function saveProgramme() {
+  async function saveProgramme(status = form.status) {
     setError(null);
     setMessage(null);
     const title = form.title.trim();
@@ -391,7 +391,7 @@ export function QiProgrammesPage() {
     const alreadyFree =
       before?.status === "published" && !(before.price_cents ?? 0);
     if (
-      form.status === "published" &&
+      status === "published" &&
       !alreadyFree &&
       !mayPublishAt(priceCents, title)
     ) {
@@ -405,7 +405,7 @@ export function QiProgrammesPage() {
       duration_hours: Number(form.duration_hours) || null,
       price_cents: priceCents,
       delivery_mode: form.delivery_mode,
-      status: form.status,
+      status,
     };
     const { error: err } = editingProgrammeId
       ? await firebaseClient
@@ -425,7 +425,13 @@ export function QiProgrammesPage() {
     setForm(emptyForm);
     setEditingProgrammeId(null);
     setShowFormModal(false);
-    setMessage(wasEditing ? "Programme updated." : "Programme created.");
+    setMessage(
+      status === "draft"
+        ? "Programme saved as draft."
+        : wasEditing
+          ? "Programme updated."
+          : "Programme created.",
+    );
     await load();
   }
 
@@ -2588,7 +2594,7 @@ export function QiProgrammesPage() {
                 <InfoHint label="About this form">
                   {editingProgrammeId
                     ? "Update programme details for organizations and individuals."
-                    : "Create a programme for organizations and individuals."}
+                    : "Create a programme for organizations and individuals. They can see and request it once it is published; a draft is seen by Quality International staff only."}
                 </InfoHint>
               </div>
               <button
@@ -2690,18 +2696,26 @@ export function QiProgrammesPage() {
               >
                 Cancel
               </button>
+              {goesLive ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void saveProgramme("draft")}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Save as Draft
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => void saveProgramme()}
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
               >
-                {goesLive
-                  ? saving
-                    ? "Publishing…"
-                    : "Publish Programme"
-                  : saving
-                    ? "Saving…"
+                {saving
+                  ? "Saving…"
+                  : goesLive
+                    ? "Publish Programme"
                     : "Save Changes"}
               </button>
             </div>

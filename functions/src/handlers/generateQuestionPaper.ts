@@ -392,7 +392,7 @@ export function buildQuestionPaperHtml(paper: QuestionPaper): string {
     .q p { margin: 0; line-height: 1.45; }
     .marks { color: var(--muted); font-size: 13px; font-family: "Segoe UI", sans-serif; }
     .answer-area { margin-top: 10px; font-family: "Segoe UI", sans-serif; }
-    .answer-area label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
+    .answer-area label:not(.opt) { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
     .opts { display: grid; gap: 8px; }
     .opt { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.4; }
     .opt input { margin-top: 3px; }
