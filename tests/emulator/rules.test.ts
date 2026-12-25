@@ -17,7 +17,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { getBytes, listAll, ref, uploadBytes } from "firebase/storage";
-import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NOW, organization, payment, profile, seed, startRules } from "./setup";
 
 let env: RulesTestEnvironment;
@@ -495,6 +495,89 @@ describe("payments", () => {
   });
 });
 
+describe("a mixed training that belongs to no organization", () => {
+  const orgPayment = (id: string, orgId: string, userId: string) => ({
+    id,
+    training_request_id: "mixed",
+    user_id: userId,
+    org_id: orgId,
+    amount_cents: 100000,
+    currency: "INR",
+    payment_status: "link_sent",
+    created_at: NOW,
+  });
+  beforeEach(() =>
+    seed(env, {
+      "training_requests/mixed": {
+        id: "mixed",
+        training_code: "TRN-MIX",
+        title: "Assigned: Course",
+        status: "scheduled",
+        org_id: null,
+        requested_by: "staff",
+        employee_ids: ["worker", "learner"],
+        payer_org_ids: ["acme"],
+        created_at: NOW,
+      },
+      "training_participant_payments/ours": orgPayment("ours", "acme", "worker"),
+      "training_participant_payments/theirs": orgPayment("theirs", "zeta", "rival"),
+    }),
+  );
+  const trainingsBilledTo = (uid: string, orgId: string) =>
+    getDocs(
+      query(
+        collection(as(uid), "training_requests"),
+        where("payer_org_ids", "array-contains", orgId),
+      ),
+    );
+  const paymentsOf = (uid: string, orgId: string) =>
+    getDocs(
+      query(
+        collection(as(uid), "training_participant_payments"),
+        where("training_request_id", "==", "mixed"),
+        where("org_id", "==", orgId),
+      ),
+    );
+
+  it("opens for the organization that is billed, with its own payments only", async () => {
+    expect((await assertSucceeds(trainingsBilledTo("boss", "acme"))).size).toBe(1);
+    expect((await assertSucceeds(paymentsOf("boss", "acme"))).size).toBe(1);
+    await assertFails(paymentsOf("boss", "zeta"));
+  });
+
+  it("stays closed for other organizations and employees", async () => {
+    await assertFails(getDoc(doc(as("rival"), "training_requests/mixed")));
+    await assertFails(trainingsBilledTo("rival", "acme"));
+    await assertFails(trainingsBilledTo("worker", "acme"));
+  });
+
+  it("only QI staff name the paying organization", async () => {
+    await assertSucceeds(
+      updateDoc(doc(as("staff"), "training_requests/mixed"), { payer_org_ids: ["acme", "zeta"] }),
+    );
+    await assertFails(
+      updateDoc(doc(as("rival"), "training_requests/training"), { payer_org_ids: ["zeta"] }),
+    );
+    const request = {
+      id: "own",
+      training_code: "TRN-OWN",
+      title: "Request: Course",
+      status: "pending",
+      org_id: "acme",
+      requested_by: "boss",
+      employee_ids: ["worker"],
+      created_at: NOW,
+    };
+    await assertFails(
+      setDoc(doc(as("boss"), "training_requests/own"), { ...request, payer_org_ids: ["zeta"] }),
+    );
+    await assertSucceeds(setDoc(doc(as("boss"), "training_requests/own"), request));
+    await assertFails(
+      updateDoc(doc(as("boss"), "training_requests/own"), { payer_org_ids: ["zeta"] }),
+    );
+  });
+});
+
 describe("company settings", () => {
   const settings = {
     org_id: "platform-org",
@@ -684,6 +767,11 @@ describe("tests and certificates", () => {
     await assertFails(
       setDoc(doc(as("learner"), "certificate_verifications/mine"), verification("mine")),
     );
+    for (const table of ["certificate_holds", "certificates"]) {
+      const ref = doc(as("staff"), `${table}/new`);
+      await assertSucceeds(setDoc(ref, { ...certificate("new"), training_request_id: "training" }));
+      await assertFails(setDoc(ref, { ...certificate("new"), training_request_id: 7 }));
+    }
     await assertSucceeds(
       setDoc(doc(as("staff"), "certificate_verifications/new"), verification("new")),
     );

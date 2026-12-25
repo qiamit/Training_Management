@@ -25,7 +25,9 @@ import type {
 import { InfoHint } from "@/components/info-hint";
 import { Icon, type IconName } from "@/components/icon";
 import { isShareableCategory } from "@/lib/study-material";
-import { formatDate, formatDateTime } from "@/lib/format-date";
+import { formatDate, formatDateTime, todayIso } from "@/lib/format-date";
+import { formatInrShort, parseRupeesToPaise } from "@/lib/invoices/money";
+import { individualsLabel, plainTrainingTitle } from "@/lib/trainings/title";
 
 const matterTabIcons: Record<ProgrammeTrainingAssetCategory, IconName> = {
   matter_files: "folder",
@@ -40,10 +42,6 @@ const sourceTypeIcons: Record<ProgrammeTrainingAssetSourceType, IconName> = {
   youtube: "video",
   text: "text",
 };
-
-function inr(cents: number) {
-  return `₹${(cents / 100).toLocaleString("en-IN")}`;
-}
 
 function HtmlPreviewFrame({
   url,
@@ -366,20 +364,46 @@ export function QiProgrammesPage() {
     };
   }, [matterIdFromUrl, rows]);
 
+  /** A price of 0 is easily an oversight, so it is confirmed before it goes public. */
+  function mayPublishAt(priceCents: number, title: string) {
+    return (
+      priceCents > 0 ||
+      window.confirm(
+        `"${title}" has no price. Publish it as a free programme?`,
+      )
+    );
+  }
+
   async function saveProgramme() {
     setError(null);
     setMessage(null);
-    if (!form.title.trim()) {
+    const title = form.title.trim();
+    if (!title) {
       setError("Title is required.");
+      return;
+    }
+    const priceCents = parseRupeesToPaise(form.price.trim() || "0");
+    if (priceCents === null) {
+      setError("Enter the price as a number, such as 15000.");
+      return;
+    }
+    const before = rows.find((p) => p.id === editingProgrammeId);
+    const alreadyFree =
+      before?.status === "published" && !(before.price_cents ?? 0);
+    if (
+      form.status === "published" &&
+      !alreadyFree &&
+      !mayPublishAt(priceCents, title)
+    ) {
       return;
     }
     setSaving(true);
     const payload = {
-      title: form.title.trim(),
+      title,
       description: form.description.trim(),
       category: form.category || null,
       duration_hours: Number(form.duration_hours) || null,
-      price_cents: Math.round(Number(form.price || "0") * 100),
+      price_cents: priceCents,
       delivery_mode: form.delivery_mode,
       status: form.status,
     };
@@ -412,7 +436,7 @@ export function QiProgrammesPage() {
     setShowFormModal(true);
   }
 
-  function openEditProgramme(p: TrainingProgramme) {
+  function openEditProgramme(p: TrainingProgramme, status = p.status) {
     setError(null);
     setEditingProgrammeId(p.id);
     setForm({
@@ -422,7 +446,7 @@ export function QiProgrammesPage() {
       duration_hours: String(p.duration_hours ?? "8"),
       price: String((p.price_cents ?? 0) / 100),
       delivery_mode: p.delivery_mode || "onsite",
-      status: p.status,
+      status,
     });
     setShowFormModal(true);
   }
@@ -450,6 +474,14 @@ export function QiProgrammesPage() {
   async function setStatus(id: string, status: ProgrammeStatus) {
     setError(null);
     setMessage(null);
+    const programme = rows.find((p) => p.id === id);
+    if (
+      status === "published" &&
+      programme &&
+      !mayPublishAt(programme.price_cents ?? 0, programme.title)
+    ) {
+      return;
+    }
     const { error: err } = await firebaseClient
       .from("training_programmes")
       .update({ status })
@@ -469,6 +501,11 @@ export function QiProgrammesPage() {
     );
     await load();
   }
+
+  /** Saving the form publishes a programme that is not public yet. */
+  const goesLive =
+    form.status === "published" &&
+    rows.find((p) => p.id === editingProgrammeId)?.status !== "published";
 
   const pendingSubmissions = rows.filter(
     (p) =>
@@ -2659,13 +2696,13 @@ export function QiProgrammesPage() {
                 onClick={() => void saveProgramme()}
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
               >
-                {saving
-                  ? editingProgrammeId
+                {goesLive
+                  ? saving
+                    ? "Publishing…"
+                    : "Publish Programme"
+                  : saving
                     ? "Saving…"
-                    : "Publishing…"
-                  : editingProgrammeId
-                    ? "Save Changes"
-                    : "Publish Programme"}
+                    : "Save Changes"}
               </button>
             </div>
           </div>
@@ -2679,7 +2716,8 @@ export function QiProgrammesPage() {
               Pending Submissions ({pendingSubmissions.length})
             </h2>
             <InfoHint label="About pending submissions">
-              Review and click Go Live to publish these programmes for booking.
+              Go Live opens the programme to check it and set its price, then
+              publishes it for booking.
             </InfoHint>
           </div>
           <div className="mt-3 grid gap-2">
@@ -2710,7 +2748,7 @@ export function QiProgrammesPage() {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => void setStatus(p.id, "published")}
+                    onClick={() => openEditProgramme(p, "published")}
                     className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                   >
                     Go Live
@@ -2816,7 +2854,7 @@ export function QiProgrammesPage() {
                       {p.delivery_mode || "—"}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                      {inr(p.price_cents ?? 0)}
+                      {formatInrShort(p.price_cents ?? 0)}
                     </td>
                     <td className="border border-slate-200 px-3 py-2.5 text-center">
                       <button
@@ -3369,7 +3407,7 @@ export function QiTrainingRequestsPage() {
     row: TrainingRequest & { programme_title?: string },
   ) {
     if (row.programme_title?.trim()) return row.programme_title.trim();
-    return row.title.replace(/^Request:\s*/i, "").trim() || "Training";
+    return plainTrainingTitle(row.title) || "Training";
   }
 
   async function load() {
@@ -3442,7 +3480,7 @@ export function QiTrainingRequestsPage() {
     return rows.filter((r) => {
       if (orgFilter) {
         if (orgFilter === "__individual__") {
-          if (r.org_id) return false;
+          if (r.org_name) return false;
         } else if (r.org_id !== orgFilter) {
           return false;
         }
@@ -3533,12 +3571,21 @@ export function QiTrainingRequestsPage() {
     }
   }
 
-  async function setStatus(id: string, status: string) {
+  async function setStatus(row: TrainingRequest, status: string) {
     setMessage(null);
+    // The date asked for is the starting point in Assign Programmes.
+    const takesDate =
+      status === "approved" &&
+      !row.training_date &&
+      (row.preferred_date ?? "") >= todayIso();
     const { error } = await firebaseClient
       .from("training_requests")
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq("id", id);
+      .update({
+        status,
+        ...(takesDate ? { training_date: row.preferred_date } : null),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", row.id);
     if (error) {
       setMessage(error.message);
       return;
@@ -3796,7 +3843,7 @@ export function QiTrainingRequestsPage() {
                         {title}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center text-slate-700">
-                        {r.org_id ? (
+                        {r.org_id && r.org_name ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -3804,10 +3851,10 @@ export function QiTrainingRequestsPage() {
                             }
                             className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                           >
-                            View
+                            {r.org_name}
                           </button>
                         ) : (
-                          r.requester_name || "—"
+                          individualsLabel(r, r.requester_name)
                         )}
                       </td>
                       <td className="border border-slate-200 px-3 py-2.5 text-center">
@@ -3849,14 +3896,20 @@ export function QiTrainingRequestsPage() {
                               setConfirmDeleteRow(r);
                               return;
                             }
-                            void setStatus(r.id, e.target.value);
+                            void setStatus(r, e.target.value);
                           }}
                         >
                           <option value="pending">Pending</option>
                           <option value="approved">Approved</option>
                           <option value="rejected">Rejected</option>
-                          {r.status === "scheduled" ? (
-                            <option value="scheduled">Scheduled</option>
+                          {["hold", "scheduled", "completed"].includes(r.status) ? (
+                            <option value={r.status}>
+                              {r.status === "hold"
+                                ? "Hold"
+                                : r.status === "scheduled"
+                                  ? "Scheduled"
+                                  : "Completed"}
+                            </option>
                           ) : null}
                           <option value="__delete__">Delete</option>
                         </select>

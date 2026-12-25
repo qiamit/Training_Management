@@ -3,25 +3,38 @@ import { Panel } from "@/components/dashboard-shell";
 import { InfoHint } from "@/components/info-hint";
 import { firebaseClient } from "@/lib/firebase/client";
 import type {
+  Organization,
   Profile,
   TrainingParticipantPayment,
   TrainingRequest,
 } from "@/lib/firebase/types";
+import { loadBillingSettings } from "@/lib/invoices/billing-settings";
 import { formatInr } from "@/lib/invoices/money";
+import {
+  computeInvoiceTotals,
+  individualBuyer,
+  organizationBuyer,
+  type BillingConfig,
+  type BuyerInput,
+} from "@/lib/invoices/snapshot";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 import {
   loadPayerGroup,
   openPaymentProof,
   rejectPayerGroup,
   verifyPayerGroup,
 } from "./payment-actions";
-import { paymentMethodLabel } from "./payer-group";
+import { isIndividualPayer, paymentMethodLabel, proofSubmissionKey } from "./payer-group";
 import { formatDate } from "@/lib/format-date";
 
 type Submission = {
   key: string;
   requestId: string;
   trainingLabel: string;
+  /** The organization that pays, or the learner. */
+  payerName: string;
   submittedBy: string;
+  buyer: BuyerInput | null;
   rows: TrainingParticipantPayment[];
   totalCents: number;
 };
@@ -38,6 +51,7 @@ export function PaymentProofQueue({
   onChanged?: () => void | Promise<void>;
 }) {
   const [items, setItems] = useState<Submission[]>([]);
+  const [config, setConfig] = useState<BillingConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -57,44 +71,59 @@ export function PaymentProofQueue({
 
       const requestIds = [...new Set(rows.map((r) => r.training_request_id))];
       const personIds = [
-        ...new Set(rows.map((r) => r.proof_submitted_by || r.user_id)),
+        ...new Set(rows.flatMap((r) => [r.proof_submitted_by || r.user_id, r.user_id])),
       ];
-      const [{ data: requests }, { data: people }] = await Promise.all([
+      const [{ data: requests }, { data: people }, billing] = await Promise.all([
         requestIds.length
           ? firebaseClient.from("training_requests").select("*").in("id", requestIds)
           : Promise.resolve({ data: [] }),
         personIds.length
-          ? firebaseClient
-              .from("profiles")
-              .select("id, full_name, email")
-              .in("id", personIds)
+          ? firebaseClient.from("profiles").select("*").in("id", personIds)
           : Promise.resolve({ data: [] }),
+        rows.length ? loadBillingSettings() : null,
       ]);
+      setConfig(billing?.config ?? null);
       const requestMap = new Map(
         ((requests ?? []) as TrainingRequest[]).map((r) => [r.id, r]),
       );
-      const peopleMap = new Map(
-        ((people ?? []) as Array<Pick<Profile, "id" | "full_name" | "email">>).map(
-          (p) => [p.id, p],
-        ),
+      const profiles = (people ?? []) as Profile[];
+      const peopleMap = new Map(profiles.map((p) => [p.id, p]));
+      const orgIds = [
+        ...new Set(profiles.map((p) => p.org_id).filter((id): id is string => Boolean(id))),
+      ];
+      const { data: orgRows } = orgIds.length
+        ? await firebaseClient.from("organizations").select("*").in("id", orgIds)
+        : { data: [] };
+      const orgMap = new Map(
+        ((orgRows ?? []) as Organization[]).map((o) => [o.id, o]),
       );
 
       const grouped = new Map<string, Submission>();
       for (const row of rows) {
         const submitter = row.proof_submitted_by || row.user_id;
-        const key = `${row.training_request_id}|${submitter}|${row.payment_reference ?? ""}`;
+        const key = proofSubmissionKey(row);
         const request = requestMap.get(row.training_request_id);
         const person = peopleMap.get(submitter);
+        const submittedBy = person?.full_name?.trim() || person?.email || "Payer";
+        const trainee = peopleMap.get(row.user_id);
+        const org = trainee?.org_id ? orgMap.get(trainee.org_id) : undefined;
+        const paidByOrg = trainee && org && !isIndividualPayer(trainee, org.type);
         const entry = grouped.get(key) ?? {
           key,
           requestId: row.training_request_id,
           trainingLabel: [
-            request?.title.replace(/^(Request|Assigned):\s*/i, "") || "Training",
+            plainTrainingTitle(request?.title ?? "") || "Training",
             request?.training_code,
           ]
             .filter(Boolean)
             .join(" · "),
-          submittedBy: person?.full_name?.trim() || person?.email || "Payer",
+          payerName: paidByOrg ? org.name : submittedBy,
+          submittedBy,
+          buyer: paidByOrg
+            ? organizationBuyer(org)
+            : trainee
+              ? individualBuyer(trainee)
+              : null,
           rows: [],
           totalCents: 0,
         };
@@ -180,6 +209,12 @@ export function PaymentProofQueue({
     }
   }
 
+  /** What must have reached the bank: the charges plus GST. */
+  function payableCents(item: Submission): number | null {
+    if (!config || !item.buyer) return null;
+    return computeInvoiceTotals(config, item.buyer, item.totalCents).totalCents;
+  }
+
   if (loading && items.length === 0) return null;
   if (!error && !message && items.length === 0) return null;
 
@@ -188,7 +223,8 @@ export function PaymentProofQueue({
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
         Payment Proofs Awaiting Verification ({items.length})
         <InfoHint label="About verification">
-          Check the reference against the bank statement. “Verify & Mark Paid”
+          Check the reference and the amount, which includes GST, against the
+          bank statement. “Verify & Mark Paid”
           marks only this payer's charges paid and issues their invoice;
           “Reject” sends it back to the payer with your reason.
         </InfoHint>
@@ -200,7 +236,7 @@ export function PaymentProofQueue({
           <table className="w-full border-collapse text-sm">
             <thead className="bg-slate-50 text-xs text-ink-2">
               <tr>
-                {["Training", "Submitted By", "Reference (UTR)", "Method", "Paid On", "Charges (Excl. Tax)", "Proof", "Action"].map(
+                {["Training", "Payer", "Reference (UTR)", "Method", "Paid On", "Amount", "Proof", "Action"].map(
                   (h) => (
                     <th key={h} className="border border-line px-3 py-2 text-left">
                       {h}
@@ -213,13 +249,19 @@ export function PaymentProofQueue({
               {items.map((item) => {
                 const first = item.rows[0];
                 const busy = busyKey === item.key;
+                const payable = payableCents(item) ?? item.totalCents;
                 return (
                   <tr key={item.key}>
                     <td className="border border-line px-3 py-2 text-ink">
                       {item.trainingLabel}
                     </td>
                     <td className="border border-line px-3 py-2 text-ink-2">
-                      {item.submittedBy}
+                      <span className="text-ink">{item.payerName}</span>
+                      {item.payerName !== item.submittedBy ? (
+                        <span className="block text-xs">
+                          Sent by {item.submittedBy}
+                        </span>
+                      ) : null}
                       {item.rows.length > 1 ? (
                         <span className="block text-xs text-ink-2">
                           {item.rows.length} participants
@@ -238,7 +280,12 @@ export function PaymentProofQueue({
                         : "—"}
                     </td>
                     <td className="border border-line px-3 py-2 font-semibold">
-                      {formatInr(item.totalCents)}
+                      {formatInr(payable)}
+                      <span className="block text-xs font-normal text-ink-2">
+                        {payable > item.totalCents
+                          ? `${formatInr(item.totalCents)} + GST`
+                          : "No GST added"}
+                      </span>
                     </td>
                     <td className="border border-line px-3 py-2">
                       {first.proof_storage_path ? (
@@ -287,7 +334,7 @@ export function PaymentProofQueue({
 
       {rejecting ? (
         <RejectProofDialog
-          title={`${rejecting.trainingLabel} — ${rejecting.submittedBy}`}
+          title={`${rejecting.trainingLabel} — ${rejecting.payerName}`}
           reason={reason}
           busy={busyKey === rejecting.key}
           onReason={setReason}

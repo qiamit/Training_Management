@@ -14,6 +14,7 @@ import {
   parseJsonObjectFromAi,
   resolvePlatformAiConfig,
 } from "../lib/aiClient";
+import { correctOptionFrom } from "../lib/answerKey";
 import { escapeHtml } from "../lib/html";
 import { loadMatterSummaries } from "../lib/matterFiles";
 
@@ -34,6 +35,8 @@ type Question = {
   marks: number;
   type?: string;
   options?: string[];
+  /** For staff only: kept with the saved paper, never printed on it. */
+  correctOptionIndex?: number;
 };
 
 type Section = {
@@ -113,10 +116,12 @@ async function runHandler(req: Request): Promise<JsonResult> {
         "You are an expert corporate training assessment designer.",
       "Create a professional training question paper.",
       "Return ONLY valid JSON with this shape:",
-      '{"title":"...","instructions":["..."],"durationMinutes":60,"totalMarks":50,"sections":[{"name":"Section A","questions":[{"number":1,"text":"...","marks":2,"type":"mcq","options":["A","B","C","D"]},{"number":2,"text":"...","marks":3,"type":"clause"},{"number":3,"text":"...","marks":5,"type":"written"}]}]}',
+      '{"title":"...","instructions":["..."],"durationMinutes":60,"totalMarks":50,"sections":[{"name":"Section A","questions":[{"number":1,"text":"...","marks":2,"type":"mcq","options":["A","B","C","D"],"correctOption":"B"},{"number":2,"text":"...","marks":3,"type":"clause"},{"number":3,"text":"...","marks":5,"type":"written"}]}]}',
       "Question types: mcq (checkbox options), clause (clause-number write-in), written/short/long (written answer space).",
       "Follow trainer options for exam duration, language, total marks, question count, difficulty, paper type, answer format, document name, mode, and type when provided.",
-      "Do NOT include answers. Write the paper in the requested language.",
+      "For every mcq question exactly one option is correct: put the full text of that option, copied exactly, in correctOption, and vary its position from question to question.",
+      "correctOption is the only place for answers: never give them away in the title, instructions or question text, and give none for other question types.",
+      "Write the paper in the requested language.",
       "If a document/paper name is provided, use it as the question paper title.",
     ].join("\n");
 
@@ -239,7 +244,7 @@ async function generatePaper(args: {
   return parsePaper(content, args.fallbackTitle);
 }
 
-function parsePaper(content: string, fallbackTitle: string): QuestionPaper {
+export function parsePaper(content: string, fallbackTitle: string): QuestionPaper {
   const parsed = parseJsonObjectFromAi<Record<string, unknown>>(content);
 
   const sectionsRaw = Array.isArray(parsed.sections) ? parsed.sections : [];
@@ -248,14 +253,16 @@ function parsePaper(content: string, fallbackTitle: string): QuestionPaper {
     const questionsRaw = Array.isArray(row.questions) ? row.questions : [];
     const questions: Question[] = questionsRaw.map((q, qi) => {
       const qr = q as Record<string, unknown>;
+      const options = Array.isArray(qr.options)
+        ? qr.options.map((o) => String(o))
+        : undefined;
       return {
         number: Number(qr.number ?? qi + 1),
         text: String(qr.text ?? "").trim(),
         marks: Number(qr.marks ?? 1),
         type: qr.type != null ? String(qr.type) : undefined,
-        options: Array.isArray(qr.options)
-          ? qr.options.map((o) => String(o))
-          : undefined,
+        options,
+        correctOptionIndex: correctOptionFrom(options, qr.correctOption),
       };
     }).filter((q) => q.text);
 
@@ -284,7 +291,7 @@ function parsePaper(content: string, fallbackTitle: string): QuestionPaper {
   };
 }
 
-function buildQuestionPaperHtml(paper: QuestionPaper): string {
+export function buildQuestionPaperHtml(paper: QuestionPaper): string {
   const title = escapeHtml(paper.title);
   const instructions = paper.instructions
     .map((i) => `<li>${escapeHtml(i)}</li>`)

@@ -21,6 +21,7 @@ type Body = {
   traineeName?: string;
   programmeTitle?: string;
   whenLabel?: string;
+  venue?: string;
   platformLabel?: string;
   trainerName?: string;
   meetingLink?: string;
@@ -62,7 +63,10 @@ async function runHandler(req: Request): Promise<JsonResult> {
     const programmeTitle = (body.programmeTitle?.trim() || "Training Programme").slice(0, 200);
     const traineeName = (body.traineeName?.trim() || "Trainee").slice(0, 120);
     const whenLabel = (body.whenLabel?.trim() || "TBD").slice(0, 120);
-    const platformLabel = (body.platformLabel?.trim() || "Online Meeting").slice(0, 80);
+    const venue = (body.venue?.trim() || "").slice(0, 300);
+    const platformLabel = (
+      body.platformLabel?.trim() || (venue ? "" : "Online Meeting")
+    ).slice(0, 80);
     const trainerName = (body.trainerName?.trim() || "Trainer").slice(0, 120);
     const meetingLink = sanitizeHttpUrl(body.meetingLink);
     const meetingPassword = (body.meetingPassword?.trim() || "").slice(0, 120);
@@ -101,14 +105,21 @@ async function runHandler(req: Request): Promise<JsonResult> {
       `Sample trainee name (for preview context): ${traineeName}`,
       `Programme: ${programmeTitle}`,
       `Date & time: ${whenLabel}`,
-      `Platform: ${platformLabel}`,
+      venue ? `Venue: ${venue}` : "",
+      platformLabel
+        ? `Platform: ${platformLabel}`
+        : "In person at the venue; there is no online meeting.",
       `Trainer: ${trainerName}`,
-      meetingLink
-        ? `Meeting link: ${meetingLink}`
-        : "Meeting link: not provided yet",
-      meetingPassword
-        ? `Meeting password/passcode: ${meetingPassword}`
-        : "Meeting password: not required / not provided",
+      !platformLabel
+        ? ""
+        : meetingLink
+          ? `Meeting link: ${meetingLink}`
+          : "Meeting link: not provided yet",
+      !platformLabel
+        ? ""
+        : meetingPassword
+          ? `Meeting password/passcode: ${meetingPassword}`
+          : "Meeting password: not required / not provided",
       "Mention that the training is also available in the learner portal under Assigned Trainings.",
       extraInstructions ? `Extra instructions:\n${extraInstructions}` : "",
     ]

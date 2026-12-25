@@ -54,6 +54,14 @@ describe("a list whose index is not ready", () => {
     expect(page.rows.map((r) => r.code)).toEqual(["B1", "B3", "B5"]);
   });
 
+  it("still leaves out rows before a given one, such as past dates", async () => {
+    const page = await fetchPage<{ code: string }>(
+      { table: "t", orderBy: "code", ascending: true, from: "A6" },
+      10,
+    );
+    expect(page.rows.map((r) => r.code)).toEqual(["A6", "B1", "B3", "B5"]);
+  });
+
   it("passes other errors on", async () => {
     vi.mocked(getDocs).mockRejectedValueOnce(new Error("offline"));
     await expect(fetchPage({ table: "t", orderBy: "code" }, 3)).rejects.toThrow("offline");

@@ -25,6 +25,9 @@ type Body = {
   trainingRequestId?: string;
   participantIds?: string[];
   programmeTitle?: string;
+  /** Address of an onsite or hybrid training. */
+  venue?: string;
+  /** Empty for a purely onsite training. */
   meetingPlatform?: string;
   meetingLink?: string;
   meetingPassword?: string;
@@ -111,7 +114,9 @@ async function runHandler(req: Request): Promise<JsonResult> {
       return json({ error: "Failed to load participants." }, 500);
     }
 
-    const platformLabel = platformName(body.meetingPlatform || "other");
+    const venue = String(body.venue ?? "").trim().slice(0, 300);
+    const platformLabel =
+      venue && !body.meetingPlatform ? "" : platformName(body.meetingPlatform || "other");
     const when = formatStartsAtIst(body.startsAt);
     const title = String(body.programmeTitle || "Training Session").trim().slice(0, 200);
     const link = sanitizeHttpUrl(body.meetingLink);
@@ -132,6 +137,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
         name: person.full_name || "Trainee",
         title,
         when,
+        venue,
         platformLabel,
         trainer,
         link,
@@ -183,6 +189,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
           name,
           title,
           when,
+          venue,
           platformLabel,
           trainer,
           link,
@@ -221,9 +228,9 @@ async function runHandler(req: Request): Promise<JsonResult> {
                 name,
                 title,
                 when,
-                platformLabel,
+                [venue, platformLabel].filter(Boolean).join(" / "),
                 trainer,
-                link || "See your portal",
+                link || (platformLabel ? "See your portal" : "Not required"),
                 password || "Not required",
               ],
             }),
@@ -321,6 +328,7 @@ function buildPlainText(args: {
   name: string;
   title: string;
   when: string;
+  venue: string;
   platformLabel: string;
   trainer: string;
   link: string;
@@ -332,7 +340,8 @@ function buildPlainText(args: {
     "You are invited to the following training:",
     `Programme: ${args.title}`,
     `Date & time: ${args.when}`,
-    `Platform: ${args.platformLabel}`,
+    args.venue ? `Venue: ${args.venue}` : "",
+    args.platformLabel ? `Platform: ${args.platformLabel}` : "",
     `Trainer: ${args.trainer}`,
     args.link ? `Join meeting: ${args.link}` : "",
     args.password ? `Meeting password: ${args.password}` : "",
@@ -347,6 +356,7 @@ function buildEmailHtml(args: {
   name: string;
   title: string;
   when: string;
+  venue: string;
   platformLabel: string;
   trainer: string;
   link: string;
@@ -361,7 +371,12 @@ function buildEmailHtml(args: {
       <ul>
         <li><strong>Programme:</strong> ${escapeHtml(args.title)}</li>
         <li><strong>Date &amp; time:</strong> ${escapeHtml(args.when)}</li>
-        <li><strong>Platform:</strong> ${escapeHtml(args.platformLabel)}</li>
+        ${args.venue ? `<li><strong>Venue:</strong> ${escapeHtml(args.venue)}</li>` : ""}
+        ${
+          args.platformLabel
+            ? `<li><strong>Platform:</strong> ${escapeHtml(args.platformLabel)}</li>`
+            : ""
+        }
         <li><strong>Trainer:</strong> ${escapeHtml(args.trainer)}</li>
         ${
           password

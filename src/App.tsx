@@ -387,6 +387,10 @@ export default function App() {
           <Route path="study-material" element={<StudyMaterialPage />} />
           <Route path="evaluations" element={<TraineeEvaluationsPage />} />
           <Route
+            path="training-conducted"
+            element={<IndividualCompletedTrainingsPage />}
+          />
+          <Route
             path="certificates"
             element={<IndividualCertificatesPage />}
           />

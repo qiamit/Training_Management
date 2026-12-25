@@ -239,6 +239,7 @@ const EVALUATION_FIELDS = [
 const CERTIFICATE_FIELDS = [
   "id",
   "user_id",
+  "training_request_id",
   "programme_id",
   "session_id",
   "title",

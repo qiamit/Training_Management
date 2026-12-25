@@ -26,6 +26,8 @@ import {
 
 /** Highest number of void-and-reissue rounds for one training and payer. */
 const MAX_REVISIONS = 25;
+/** Tries when several staff issue invoices at the same moment. */
+const MAX_NUMBER_ATTEMPTS = 5;
 
 function newId(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -58,6 +60,25 @@ type IssueInput = {
  * (`..._r2`) issued, with a new number — a voided number is never reused.
  */
 async function issueInvoice(
+  input: IssueInput,
+): Promise<{ invoice: Invoice; created: boolean }> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await issueInvoiceOnce(input);
+    } catch (error) {
+      // When someone else takes the next number first, the rules refuse this
+      // one as already used. Nothing was stored, so read the counter again.
+      const code = (error as { code?: string } | null)?.code ?? "";
+      const lostTheNumber = ["permission-denied", "aborted", "failed-precondition"].includes(code);
+      if (!lostTheNumber || attempt >= MAX_NUMBER_ATTEMPTS) throw error;
+      await new Promise((resolve) =>
+        setTimeout(resolve, attempt * 150 + Math.random() * 300),
+      );
+    }
+  }
+}
+
+async function issueInvoiceOnce(
   input: IssueInput,
 ): Promise<{ invoice: Invoice; created: boolean }> {
   return runTransaction(firestore, async (tx) => {

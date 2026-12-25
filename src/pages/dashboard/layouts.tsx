@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { useAuth } from "@/features/auth/AuthProvider";
@@ -9,8 +9,12 @@ import {
   type QiWorkspaceMode,
   roleLabels,
 } from "@/lib/auth/roles";
+import {
+  paymentEvents,
+  proofSubmissionKey,
+} from "@/features/payments/payer-group";
 import { firebaseClient } from "@/lib/firebase/client";
-import type { Organization } from "@/lib/firebase/types";
+import type { Organization, TrainingParticipantPayment } from "@/lib/firebase/types";
 
 export function QiDashboardLayout() {
   const { profile, user, qiMode, setQiMode } = useAuth();
@@ -27,19 +31,33 @@ export function QiDashboardLayout() {
   const isOffice = canUseQiModeSwitch(profile?.role);
 
   // Payment proofs submitted by payers and not yet verified: shown as a
-  // count on Finance Management so staff notice new proofs.
+  // count on Finance Management so staff notice new proofs. One proof can
+  // cover many participants, so the rows are read when their number changes.
+  const proofRowsSeen = useRef(0);
   useEffect(() => {
     if (!isOffice) return;
     let cancelled = false;
-    void firebaseClient
-      .from("training_participant_payments")
-      .select("id", { count: "exact", head: true })
-      .eq("payment_status", "submitted")
-      .then(({ count, error }) => {
-        if (!cancelled && !error) setProofsWaiting(count ?? 0);
-      });
+    const loadCount = async () => {
+      const submitted = () =>
+        firebaseClient.from("training_participant_payments");
+      const { count, error } = await submitted()
+        .select("id", { count: "exact", head: true })
+        .eq("payment_status", "submitted");
+      if (cancelled || error || (count ?? 0) === proofRowsSeen.current) return;
+      const { data, error: rowsError } = await submitted()
+        .select("*")
+        .eq("payment_status", "submitted");
+      if (cancelled || rowsError) return;
+      const rows = (data ?? []) as TrainingParticipantPayment[];
+      proofRowsSeen.current = rows.length;
+      setProofsWaiting(new Set(rows.map(proofSubmissionKey)).size);
+    };
+    const refresh = () => void loadCount();
+    refresh();
+    paymentEvents.addEventListener("updated", refresh);
     return () => {
       cancelled = true;
+      paymentEvents.removeEventListener("updated", refresh);
     };
   }, [isOffice, location.pathname]);
 

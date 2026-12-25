@@ -14,6 +14,9 @@ if (getApps().length === 0) {
 
 export const adminAuth = getAuth();
 export const adminDb = getFirestore();
+// Optional parts of AI replies (e.g. a written question's options) are undefined,
+// which Firestore refuses to save. The website sets the same option.
+adminDb.settings({ ignoreUndefinedProperties: true });
 export const adminBucket = getStorage().bucket(STORAGE_BUCKET);
 
 export function nowIso(): string {

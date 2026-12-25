@@ -273,7 +273,7 @@ Hello {{1}}, you are invited to a training by Quality International.
 
 Programme: {{2}}
 Date and time: {{3}}
-Platform: {{4}}
+Venue or platform: {{4}}
 Trainer: {{5}}
 Join link: {{6}}
 Meeting password: {{7}}

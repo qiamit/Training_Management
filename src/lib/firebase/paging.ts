@@ -27,6 +27,8 @@ export type PagedSource = {
   ascending?: boolean;
   /** Only rows whose `orderBy` text starts with this (capitals matter). */
   prefix?: string;
+  /** Only rows whose `orderBy` text is this or later, such as a date. */
+  from?: string;
 };
 
 export type RowPage<T> = {
@@ -47,10 +49,12 @@ function filtersOf(source: Pick<PagedSource, "where">): QueryConstraint[] {
   );
 }
 
-function prefixOf(
-  source: Pick<PagedSource, "prefix"> & { orderBy?: string },
+function rangeOf(
+  source: Pick<PagedSource, "prefix" | "from"> & { orderBy?: string },
 ): QueryConstraint[] {
-  if (!source.prefix || !source.orderBy) return [];
+  if (!source.orderBy) return [];
+  if (source.from) return [where(source.orderBy, ">=", source.from)];
+  if (!source.prefix) return [];
   return [
     where(source.orderBy, ">=", source.prefix),
     where(source.orderBy, "<=", `${source.prefix}\uf8ff`),
@@ -86,7 +90,7 @@ export async function fetchPage<T>(
       query(
         table,
         ...filters,
-        ...prefixOf(source),
+        ...rangeOf(source),
         orderBy(source.orderBy, source.ascending ? "asc" : "desc"),
         ...(cursor ? [startAfter(cursor.doc)] : []),
         ...(Number.isFinite(pageSize) ? [limit(pageSize + 1)] : []),
@@ -108,7 +112,11 @@ export async function fetchPage<T>(
       String(row[source.orderBy] ?? "");
     const rows = snap.docs
       .map((d): Record<string, unknown> => ({ id: d.id, ...d.data() }))
-      .filter((row) => sortKey(row).startsWith(source.prefix ?? ""))
+      .filter(
+        (row) =>
+          sortKey(row).startsWith(source.prefix ?? "") &&
+          sortKey(row) >= (source.from ?? ""),
+      )
       .sort((a, b) => direction * sortKey(a).localeCompare(sortKey(b)));
     return pageFrom(rows as T[], pageSize);
   }
@@ -123,7 +131,7 @@ export async function countRows(
       query(
         collection(firestore, source.table),
         ...filtersOf(source),
-        ...prefixOf(source),
+        ...rangeOf(source),
       ),
     );
     return snap.data().count;

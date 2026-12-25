@@ -66,6 +66,23 @@ export function paymentMethodLabel(method: string | null | undefined): string {
 export const PAYMENT_REFERENCE_MAX = 64;
 export const PROOF_MAX_BYTES = 5 * 1024 * 1024;
 
+/** The rows a payer sent one proof for share this key. */
+export function proofSubmissionKey(
+  row: Pick<
+    TrainingParticipantPayment,
+    "training_request_id" | "proof_submitted_by" | "user_id" | "payment_reference"
+  >,
+): string {
+  return [
+    row.training_request_id,
+    row.proof_submitted_by || row.user_id,
+    row.payment_reference ?? "",
+  ].join("|");
+}
+
+/** Sends "updated" after staff verify or reject a payment, so counts follow. */
+export const paymentEvents = new EventTarget();
+
 export type PayerState =
   | "none"
   | "awaiting"

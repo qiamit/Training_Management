@@ -9,6 +9,7 @@ import type {
 } from "@/lib/firebase/types";
 import { loadBillingSettings } from "@/lib/invoices/billing-settings";
 import { formatInr } from "@/lib/invoices/money";
+import { plainTrainingTitle } from "@/lib/trainings/title";
 import {
   individualBuyer,
   organizationBuyer,
@@ -22,6 +23,7 @@ import {
   isIndividualPayer,
   isSubmittable,
   payerGroupUserIds,
+  paymentEvents,
   validateProofInput,
 } from "./payer-group";
 
@@ -173,7 +175,7 @@ export async function loadPayerGroup(
   );
   const programmeTitle =
     (programme.data as { title?: string } | null)?.title?.trim() ||
-    request.title.replace(/^(Request|Assigned):\s*/i, "") ||
+    plainTrainingTitle(request.title) ||
     "Training";
 
   return {
@@ -275,6 +277,7 @@ export async function verifyPayerGroup(
     updated.push(data as TrainingParticipantPayment);
   }
 
+  paymentEvents.dispatchEvent(new Event("updated"));
   return { payments: updated, invoice };
 }
 
@@ -307,6 +310,7 @@ export async function rejectPayerGroup(
     if (error) throw new Error(error.message);
     updated.push(data as TrainingParticipantPayment);
   }
+  paymentEvents.dispatchEvent(new Event("updated"));
 
   const recipientIds = new Set<string>();
   for (const row of rows) {

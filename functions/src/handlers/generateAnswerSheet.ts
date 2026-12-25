@@ -179,7 +179,7 @@ async function runHandler(req: Request): Promise<JsonResult> {
       '{"title":"...","notes":["For examiner use only"],"totalMarks":50,"answers":[{"number":1,"question":"...","marks":2,"type":"mcq","answer":"...","markingPoints":["..."]}]}',
       "Follow trainer options for language, total marks, question count, difficulty, document name, mode, and type when provided.",
       "If an existing question paper is provided, answer those questions in order.",
-      "For MCQ include the correct option clearly. For short/long answers give a complete model answer plus marking points.",
+      "For MCQ include the correct option clearly. When a question has correctOptionIndex, that option is the answer (0 is the first option). For short/long answers give a complete model answer plus marking points.",
       "Write everything in the requested language.",
       "If a document/sheet name is provided, use it as the answer sheet title.",
     ].join("\n");

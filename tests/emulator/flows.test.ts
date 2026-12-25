@@ -133,9 +133,9 @@ describe("payment to invoice", () => {
       loadPayerGroup("training", "worker1"),
       loadPayerGroup("training", "solo"),
     ]);
-    // One that loses the race may be refused; it must then work when pressed
-    // again, as the message on screen says.
     const verify = (group: typeof org) => verifyPayerGroup(group, staff);
+    // The second press of the same payment may be refused, and then finds the
+    // first one's invoice.
     await Promise.allSettled([verify(org), verify(org), verify(solo)]);
     const invoices = [await verify(org), await verify(org), await verify(solo)].map(
       (r) => r.invoice!.invoice,
@@ -144,6 +144,27 @@ describe("payment to invoice", () => {
     expect(new Set(invoices.map((i) => i.invoice_number)).size).toBe(2);
     const counters = await getDoc(doc(firestore, "counters", `invoice_${invoices[0].financial_year}`));
     expect(counters.data()?.last_number).toBe(2);
+  });
+
+  it("several payments verified at the same moment each get their own number", async () => {
+    const payers = ["a", "b", "c", "d", "e"];
+    await seed(
+      env,
+      Object.fromEntries(
+        payers.flatMap((id) => [
+          [`profiles/${id}`, profile(id, "individual", "independent-org", { state: "Delhi" })],
+          [
+            `training_participant_payments/${id}`,
+            payment(id, id, "independent-org", { payment_status: "submitted" }),
+          ],
+        ]),
+      ),
+    );
+    const staff = await signInAs("employee", "platform-org");
+    const groups = await Promise.all(payers.map((id) => loadPayerGroup("training", id)));
+    const results = await Promise.all(groups.map((group) => verifyPayerGroup(group, staff)));
+    const numbers = results.map((r) => r.invoice!.invoice.sequence_number).sort();
+    expect(numbers).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("nothing is marked paid while the GST settings are incomplete", async () => {

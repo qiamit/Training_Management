@@ -56,9 +56,11 @@ export async function handleListUpcomingTrainings(
     ]);
 
     const programmeTitle = new Map<string, string>();
+    const programmeMode = new Map<string, string>();
     progSnap.forEach((d) => {
-      const title = d.data().title;
+      const { title, delivery_mode: mode } = d.data();
       if (typeof title === "string") programmeTitle.set(d.id, title);
+      if (typeof mode === "string") programmeMode.set(d.id, mode.trim());
     });
     const sessionMode = new Map<string, string>();
     sessSnap.forEach((d) => {
@@ -77,9 +79,9 @@ export async function handleListUpcomingTrainings(
         ? (programmeTitle.get(String(tr.programme_id)) ?? null)
         : null;
       const ownTitle = typeof tr.title === "string" ? tr.title.trim() : "";
-      const mode = tr.session_id
-        ? (sessionMode.get(String(tr.session_id)) ?? "")
-        : "";
+      const mode =
+        sessionMode.get(String(tr.session_id)) ||
+        programmeMode.get(String(tr.programme_id));
       rows.push({
         training_code: String(tr.training_code ?? ""),
         title: ownTitle || progTitle || "Assigned training",
